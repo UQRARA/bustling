@@ -4,8 +4,8 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Blocks;
 
 /** Water-column queries and water locomotion for the local crowd simulation. */
 final class CrowdWater {
@@ -23,6 +23,11 @@ final class CrowdWater {
         cacheLevel = null;
     }
 
+    private static boolean fullWater(ClientLevel level, BlockPos pos) {
+        var block = level.getBlockState(pos);
+        return block.is(Blocks.WATER) && block.getFluidState().isSource();
+    }
+
     static double surface(ClientLevel level, double x, double y, double z) {
         long tick = level.getGameTime();
         if (cacheLevel != level || cacheTick != tick) {
@@ -32,9 +37,9 @@ final class CrowdWater {
         }
         var pos = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(y), Mth.floor(z));
         if (!level.hasChunkAt(pos)) return Double.NaN;
-        if (!level.getFluidState(pos).is(FluidTags.WATER)) {
+        if (!fullWater(level, pos)) {
             int below = Mth.floor(y - CONTACT_HEIGHT);
-            if (below == pos.getY() || !level.getFluidState(pos.setY(below)).is(FluidTags.WATER)) return Double.NaN;
+            if (below == pos.getY() || !fullWater(level, pos.setY(below))) return Double.NaN;
         }
         long key = pos.asLong();
         Double cached = SURFACES.get(key);
@@ -45,7 +50,7 @@ final class CrowdWater {
             int levelY = pos.getY();
             int topY = levelY;
             while (topY < level.getMaxBuildHeight() - 1
-                    && level.getFluidState(pos.setY(topY + 1)).is(FluidTags.WATER)) {
+                    && fullWater(level, pos.setY(topY + 1))) {
                 topY++;
             }
             top = topY + level.getFluidState(pos.setY(topY)).getHeight(level, pos);
@@ -60,7 +65,7 @@ final class CrowdWater {
         double feet = surface - Math.min(1.4, height * .66);
         // Shallow water supports the actor at the bottom of the filled column.
         var pos = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(feet), Mth.floor(z));
-        while (!level.getFluidState(pos).is(FluidTags.WATER) && pos.getY() + 1 < surface) {
+        while (!fullWater(level, pos) && pos.getY() + 1 < surface) {
             feet = pos.getY() + 1;
             pos.setY(pos.getY() + 1);
         }

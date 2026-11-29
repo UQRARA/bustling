@@ -47,6 +47,15 @@ public final class CrowdSpacingRegression {
         require(CrowdSpacing.yieldForRetreat(actor, nearby, 2.18, 0, 0, 0, push), "outer neighbor recognizes a blocked exit");
         require(push[0] > 0 && Math.abs(push[1]) > push[0], "yielding is primarily sideways and stays outside the player ring");
         require(!CrowdSpacing.yieldForRetreat(actor, nearby, 2.18, 2, 0, 0, push), "actors clear of the exit keep their own route");
+
+        grid.clear();
+        grid.add(actor, 0, 0, 0, .30, 1.875, 0, 0);
+        grid.add(neighbor, .6, 0, .5, .30, 1.875, .6, .5);
+        grid.nearby(actor, 0, 0, 0, nearby);
+        require(CrowdSpacing.approachSide(actor, nearby, 0, 0, 1, 0, 1) == -1, "a blocked actor prefers the open flank");
+        grid.reserve(neighbor, .6, -.5);
+        require(CrowdSpacing.approachSide(actor, nearby, 0, 0, 1, 0, -1) == 1, "packing respects neighbors' reserved steps");
+        require(CrowdSpacing.approachSide(actor, java.util.List.of(), 0, 0, 1, 0, -1) == -1, "ties preserve the local direction");
         System.out.println("PASS crowd body clearance, swept reservations, vertical layers, overlap recovery and player exit priority");
     }
 

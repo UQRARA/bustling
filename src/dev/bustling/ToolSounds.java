@@ -56,6 +56,7 @@ public final class ToolSounds {
             case AREA -> 1.12f;
             case PATH -> 1.42f;
             case DELETE -> .80f;
+            case NODES -> 1.27f;
         };
         play(Cue.MODE, SoundEvents.NOTE_BLOCK_BIT.value(), .37f, pitch);
     }

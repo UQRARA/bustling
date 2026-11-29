@@ -151,6 +151,22 @@ final class CrowdSpacing {
         return best > 0;
     }
 
+    /** Find the less occupied flank of the crowd facing inward toward the player. */
+    static int approachSide(Body actor, List<Body> neighbors, double x, double z,
+                            double inwardX, double inwardZ, int preferred) {
+        double balance = 0;
+        for (Body other : neighbors) {
+            double dx = other.targetX - x, dz = other.targetZ - z;
+            double ahead = dx * inwardX + dz * inwardZ;
+            double across = -dx * inwardZ + dz * inwardX;
+            double gap = clearance(actor, other);
+            if (ahead < -gap * .35 || ahead > gap * 2.5 || Math.abs(across) > gap * 2.5) continue;
+            double weight = Math.clamp(1 - Math.abs(ahead - gap) / (1.5 * gap), 0, 1);
+            balance += weight * Math.clamp(across / gap, -1, 1);
+        }
+        return Math.abs(balance) < .25 ? preferred : balance > 0 ? -1 : 1;
+    }
+
     private static boolean entersClearance(double x, double z, double dx, double dz, double limit) {
         if (x * x + z * z < limit - EPSILON) return false;
         double length = dx * dx + dz * dz;

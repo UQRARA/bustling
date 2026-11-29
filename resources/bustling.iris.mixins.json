@@ -10,7 +10,9 @@
     "ToolItemModelMixin",
     "DeviceModelMixin",
     "ClientDevicePlacementMixin",
-    "DynamicTextureUploadMixin"
+    "DynamicTextureUploadMixin",
+    "NodeMouseMixin",
+    "NodeAttackMixin"
   ],
   "injectors": {
     "defaultRequire": 0

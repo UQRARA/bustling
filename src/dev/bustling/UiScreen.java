@@ -66,6 +66,7 @@ public abstract class UiScreen extends Screen {
 
     protected void resetDefaults() {}
     protected String resetTip() { return tr("common.reset"); }
+    protected boolean showReset() { return true; }
     protected boolean canReset() { return true; }
     protected String resetLockReason() { return tr("common.mode_locked"); }
     protected Screen parentScreen() { return null; }
@@ -101,9 +102,12 @@ public abstract class UiScreen extends Screen {
         int headerStep = HEADER_BUTTON_W + HEADER_GAP;
         addHeaderButton(closeX, UiIcons.ACT_CLOSE, tr("common.close_panels"), this::closePanels);
         int nextX = closeX - headerStep;
-        headerReset = addHeaderButton(nextX, UiIcons.ACT_RESET, resetTip(), this::requestReset);
-        headerReset.lock(!canReset(), resetLockReason());
-        nextX -= headerStep;
+        headerReset = null;
+        if (showReset()) {
+            headerReset = addHeaderButton(nextX, UiIcons.ACT_RESET, resetTip(), this::requestReset);
+            headerReset.lock(!canReset(), resetLockReason());
+            nextX -= headerStep;
+        }
         if (hasSettingsShortcut()) {
             addHeaderButton(nextX, UiIcons.WORLD_PANEL, tr("common.settings"), () -> {
                 cancelFocusedValue();
@@ -116,7 +120,7 @@ public abstract class UiScreen extends Screen {
         }
     }
 
-    private boolean hasSettingsShortcut() {
+    protected boolean hasSettingsShortcut() {
         return !(this instanceof WorldScreen);
     }
 
@@ -151,7 +155,7 @@ public abstract class UiScreen extends Screen {
                 button.accent(this.accent);
             }
         }
-        headerReset.lock(!canReset(),resetLockReason());
+        if (headerReset != null) headerReset.lock(!canReset(),resetLockReason());
         // 背景（模糊）只做一次：不能调用 super.render()，否则它会再次执行
         // renderBackground 的模糊 pass，把我们刚画好的面板糊掉。
         this.renderBackground(gg, mouseX, mouseY, partialTick);
@@ -218,6 +222,11 @@ public abstract class UiScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this instanceof ToolScreen && ToolConfig.mode == ToolConfig.Mode.PATH && PathContinuation.shortcut(keyCode, modifiers)
+                && !(getFocused() instanceof UiValue value && value.editing())) {
+            PathContinuation.step(keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_Y);
+            return true;
+        }
         // Vanilla Screen handles Escape before dispatching to its focused child.
         if (keyCode == 256 && getFocused() instanceof UiValue value
                 && value.keyPressed(keyCode, scanCode, modifiers)) return true;

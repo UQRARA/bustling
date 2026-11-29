@@ -2,14 +2,9 @@ package dev.bustling;
 
 import static dev.bustling.Texts.tr;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -71,9 +66,9 @@ public final class EditScreen extends UiScreen {
     private int scroll;
     private int hoverRow = -1;
 
-    private final DiffuserScreen parent;
+    private final Screen parent;
     public EditScreen() { this(null); }
-    EditScreen(DiffuserScreen parent) {
+    EditScreen(Screen parent) {
         super(tr("common.editor"));
         this.parent = parent;
     }
@@ -750,22 +745,12 @@ public final class EditScreen extends UiScreen {
     }
 
     private void renderPackPreview(GuiGraphics gg, SkinLibrary.Skin skin, int x, int y) {
-        PoseStack pose = gg.pose();
-        var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
-        var layer = RenderType.entityCutoutNoCull(skin.texture());
         gg.enableScissor(x + 2, y + 15, x + previewWidth - 2, y + listHeight - 2);
-        pose.pushPose();
         try {
-            pose.translate(x + previewWidth / 2.0, y + listHeight - 7.0, 200.0);
             float scale = Math.min(22, (listHeight - 24) * .5f);
-            pose.scale(scale, scale, scale);
-            pose.mulPose(Axis.YP.rotationDegrees((System.currentTimeMillis() % 5000) * (360.0f / 5000.0f)));
-            pose.translate(0, -1.5, 0);
-            ClientSkinPacks.renderPlayer(ClientSkinPacks.previewModel(skin.slim()), pose, buffers.getBuffer(layer),
-                    0xf000f0, OverlayTexture.NO_OVERLAY, -1, true);
-            buffers.endBatch(layer);
+            float spin = (System.currentTimeMillis() % 5000) * (360.0f / 5000.0f);
+            ModelPreview.skin(gg, skin, x + previewWidth / 2.0, y + listHeight - 7.0, scale, spin);
         } finally {
-            pose.popPose();
             gg.disableScissor();
         }
     }
@@ -776,35 +761,13 @@ public final class EditScreen extends UiScreen {
                     ? YsmClientModels.instance("ysm-preview", 0, weight.id, "")
                     : AppearanceModes.preview(weight);
             if (entity == null) return false;
-            entity.setPos(0.0, 0.0, 0.0);
-            entity.setYRot(0.0f);
-            entity.setXRot(0.0f);
-            entity.yRotO = 0.0f;
-            entity.xRotO = 0.0f;
-            entity.setOldPosAndRot();
-            entity.setCustomName(null);
-            entity.setCustomNameVisible(false);
             long now = System.currentTimeMillis();
-            entity.tickCount = (int) (now % 100000L / 50L);
             float spin = (now % 5000L) * (360.0f / 5000.0f);
-            Minecraft minecraft = Minecraft.getInstance();
-            PoseStack pose = gg.pose();
-            MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
             gg.enableScissor(x + 2, y + 15, x + previewWidth - 2, y + listHeight - 2);
-            pose.pushPose();
             try {
-                pose.translate(x + previewWidth / 2.0, y + listHeight - 8.0, 200.0);
-                pose.scale(13.5f, -13.5f, 13.5f);
-                pose.mulPose(Axis.YP.rotationDegrees(spin));
-                RenderPolicy.renderNpcAware(minecraft.getEntityRenderDispatcher(), entity,
-                        0, 0, 0, 0, 1, pose, buffers, 0xF000F0);
+                ModelPreview.entity(gg, entity, x + previewWidth / 2.0, y + listHeight - 8.0, 13.5f, spin, now);
             } finally {
-                pose.popPose();
-                try {
-                    buffers.endBatch();
-                } finally {
-                    gg.disableScissor();
-                }
+                gg.disableScissor();
             }
             return true;
         } catch (RuntimeException | LinkageError failure) {

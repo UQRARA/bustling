@@ -51,6 +51,8 @@ public class UiValue extends AbstractWidget {
         this.compact = compact;
     }
 
+    boolean editing() { return editing; }
+
     public UiValue tip(String tip) {
         this.tooltip = tip;
         return this;

@@ -100,6 +100,11 @@ public final class YsmClientModels {
         return List.copyOf(models.values());
     }
 
+    static ClientSkinPacks.Listing firstListing() {
+        var items = models.values().iterator();
+        return items.hasNext() ? items.next().listing() : null;
+    }
+
     static boolean addModels(CrowdData.Emitter group, List<Model> selected) {
         if (group == null || AppearanceModes.isWhite(group) || selected.isEmpty()) return false;
         if (group.mobs == null) group.mobs = new ArrayList<>();
@@ -202,6 +207,10 @@ public final class YsmClientModels {
 
     static void clearProxies() {
         PROXIES.clear();
+    }
+
+    static void releasePreview(String group) {
+        PROXIES.remove(new ProxyKey(group, 0));
     }
 
     private static void disable(Throwable failure) {

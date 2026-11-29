@@ -4,6 +4,7 @@
 /deps/
 *.jar
 *.class
+/*.zip
 __pycache__/
 .idea/
 .vscode/

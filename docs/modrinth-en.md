@@ -10,7 +10,7 @@ Bustling adds decorative crowds to Minecraft. Use paths, polygonal areas, or red
 ## Getting started
 
 1. Find the tools in the **Bustling** tab of the Creative inventory.
-2. With the **Region Editor** in hand, hold Shift and scroll to switch modes. In Area or Path mode, left-click to place points and right-click to finish.
+2. With the **Region Editor** in hand, hold Alt and scroll to switch modes. In Area or Path mode, left-click to place points and right-click to finish.
 3. Right-click a crowd with the **Object Editor** to configure its appearance. To edit a placed **Diffusion Device**, right-click the block with an empty hand.
 4. With the **Copy Tool**, left-click a layout or device to copy its settings and right-click another to paste them.
 
@@ -20,4 +20,4 @@ Requires **Minecraft Java Edition 1.21.1** and **NeoForge 21.1.x**. In multiplay
 
 **Optional integration.** With **Yes Steve Model 2.6.5** installed, available YSM models can be selected from the skin pack picker in the Object Editor.
 
-[Download the current release](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.19)
+[Download Beta 24](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.24)

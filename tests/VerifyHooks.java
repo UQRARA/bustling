@@ -28,7 +28,7 @@ public class VerifyHooks {
                     }
                     check(dispatches == 1, "exactly one server edit dispatch");
                 }
-                if (root.name.equals("dev/bustling/CopyTool") && method.name.equals("copy")) {
+                if (root.name.equals("dev/bustling/CopyTool") && method.name.equals("copySettings")) {
                     boolean ready = false;
                     int plays = 0;
                     for (var insn : method.instructions) {

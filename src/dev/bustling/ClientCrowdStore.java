@@ -9,6 +9,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Objects;
 import com.google.gson.Gson;
@@ -17,6 +20,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -24,9 +28,18 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public final class ClientCrowdStore {
     private static final Gson GSON = new Gson();
     private static final Map<String, JsonElement> DIFFUSER_SYNC = new LinkedHashMap<>();
-    private static final ArrayDeque<CrowdEdits.Request> PENDING_EDITS = new ArrayDeque<>();
+    private static final ArrayDeque<PendingEdit> PENDING_EDITS = new ArrayDeque<>();
+    private static final LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter> SERVER_ROWS = new LinkedHashMap<>();
+    private static final LayoutTransfer.Assembly SYNC = new LayoutTransfer.Assembly();
+    private static final int MAX_PENDING = 32;
+    private static long serverRevision = -1;
+    private static long refreshSentAt;
+    private static String syncNotice = "";
+    private record PendingEdit(CrowdEdits.Request request, long sentAt) {}
     private static Map<CrowdEdits.Key, JsonObject> known = Map.of();
     private static boolean synchronizedEdits;
+    private static Path worldFile;
+    private static boolean localWritable = true;
     private static long editSequence;
     private static final long REMOVAL_TIMEOUT = 2_000_000_000L;
     private static PendingRemoval pendingRemoval;
@@ -48,7 +61,7 @@ public final class ClientCrowdStore {
         packet.add("removedDiffusers", removals);
         pendingRemoval = new PendingRemoval(id, level, now);
         try {
-            PacketDistributor.sendToServer(new EditPayload(GSON.toJson(packet)));
+            sendEdit(GSON.toJson(packet));
         } catch (RuntimeException unavailable) {
             pendingRemoval = null;
         }
@@ -56,66 +69,140 @@ public final class ClientCrowdStore {
 
     public static void applyJson(String json) {
         try {
-            CrowdEdits.Snapshot snapshot = GSON.fromJson(json, CrowdEdits.Snapshot.class);
-            if (snapshot == null || snapshot.emitters() == null) return;
-            var effective = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
-            var devices = new LinkedHashMap<String, JsonElement>();
-            for (CrowdData.Emitter emitter : snapshot.emitters()) {
-                if (emitter == null) return;
-                emitter.normalizeType();
-                if (emitter.dim == null || emitter.dim.isBlank()) emitter.dim = "minecraft:overworld";
-                if (!CrowdEdits.valid(emitter) || effective.putIfAbsent(CrowdEdits.key(emitter), emitter) != null) return;
-                if (DiffuserData.isDiffuser(emitter)) devices.put(emitter.id, GSON.toJsonTree(emitter));
-            }
-
+            var snapshot = GSON.fromJson(json, CrowdEdits.Snapshot.class);
+            if (snapshot == null) return;
+            var decoded = rows(snapshot.emitters());
+            if (decoded == null) return;
+            SERVER_ROWS.clear();
+            SERVER_ROWS.putAll(decoded);
             synchronizedEdits = snapshot.editProtocol() == CrowdEdits.PROTOCOL;
             if (!synchronizedEdits) PENDING_EDITS.clear();
-            boolean rejected = false;
-            while (!PENDING_EDITS.isEmpty() && PENDING_EDITS.getFirst().sequence() <= snapshot.editAck()) {
-                CrowdEdits.Request request = PENDING_EDITS.removeFirst();
-                if (request.sequence() == snapshot.editAck()) rejected = !snapshot.editAccepted();
-            }
-            for (CrowdEdits.Request request : PENDING_EDITS) {
-                for (CrowdEdits.Change change : request.changes()) {
-                    CrowdData.Emitter previous = effective.get(change.key());
-                    if (!Objects.equals(change.before(), CrowdEdits.value(previous))) continue;
-                    if (change.after() == null) {
-                        effective.remove(change.key());
-                    } else {
-                        var next = GSON.fromJson(change.after(), CrowdData.Emitter.class);
-                        if (DiffuserData.isDiffuser(previous)) {
-                            next.enabled = previous.enabled;
-                        }
-                        effective.put(change.key(), next);
-                    }
-                }
-            }
-
-            var existing = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
-            for (CrowdData.Emitter emitter : CrowdData.EMITTERS) existing.put(CrowdEdits.key(emitter), emitter);
-            effective.replaceAll((key, incoming) -> {
-                CrowdData.Emitter before = existing.get(key);
-                return before != null && GSON.toJsonTree(before).equals(GSON.toJsonTree(incoming)) ? before : incoming;
-            });
-            var rows = new ArrayList<>(effective.values());
-            if (!CrowdData.EMITTERS.equals(rows)) {
-                CrowdData.EMITTERS.clear();
-                CrowdData.EMITTERS.addAll(rows);
-                if (CrowdData.reloadListener != null) CrowdData.reloadListener.run();
-                WorldSystem.invalidate();
-            }
-            known = CrowdEdits.values(rows);
-            DIFFUSER_SYNC.clear();
-            DIFFUSER_SYNC.putAll(devices);
-            ToolModels.refreshDevices();
-            if (rejected) System.getLogger("Bustling").log(System.Logger.Level.WARNING,
-                    "A layout edit conflicted with server state or was rejected. The current server layout was restored.");
+            reconcile(snapshot.editAck(), snapshot.editAccepted(), null);
         } catch (RuntimeException malformed) {
             System.getLogger("Bustling").log(System.Logger.Level.WARNING, "Could not read crowd synchronization", malformed);
-            return;
         }
+    }
+
+    static void applyPart(LayoutTransfer.Part part) {
+        String json = SYNC.append(part, System.nanoTime(), LayoutTransfer.SYNC_BYTES);
+        if (json == null) return;
+        try {
+            var delta = GSON.fromJson(json, CrowdEdits.Delta.class);
+            if (delta == null || delta.revision() < 0 || delta.removals() == null) return;
+            if (refreshSentAt != 0 && !delta.full()) return;
+            var upserts = rows(delta.upserts());
+            if (upserts == null) return;
+            Set<CrowdEdits.Key> removals = new LinkedHashSet<>();
+            for (var key : delta.removals()) {
+                if (!CrowdEdits.validKey(key) || !removals.add(key) || upserts.containsKey(key)) return;
+            }
+            if (delta.full()) {
+                if (!removals.isEmpty() || delta.revision() < serverRevision) return;
+                SERVER_ROWS.clear();
+            } else {
+                boolean changed = !upserts.isEmpty() || !removals.isEmpty();
+                if (serverRevision < 0 || delta.revision() != serverRevision + (changed ? 1 : 0)) {
+                    recover("notice.layout_resync");
+                    return;
+                }
+                for (var key : removals) SERVER_ROWS.remove(key);
+            }
+            SERVER_ROWS.putAll(upserts);
+            serverRevision = delta.revision();
+            synchronizedEdits = true;
+            refreshSentAt = 0;
+            removals.addAll(upserts.keySet());
+            reconcile(delta.editAck(), delta.editAccepted(), delta.full() ? null : removals);
+        } catch (RuntimeException malformed) {
+            System.getLogger("Bustling").log(System.Logger.Level.WARNING, "Could not read layout update", malformed);
+            recover("notice.layout_resync");
+        }
+    }
+
+    private static Map<CrowdEdits.Key, CrowdData.Emitter> rows(List<CrowdData.Emitter> rows) {
+        if (rows == null) return null;
+        var decoded = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
+        for (var emitter : rows) {
+            if (emitter == null) return null;
+            emitter.normalizeType();
+            if (emitter.dim == null || emitter.dim.isBlank()) emitter.dim = "minecraft:overworld";
+            if (!CrowdEdits.valid(emitter) || decoded.putIfAbsent(CrowdEdits.key(emitter), emitter) != null) return null;
+        }
+        return decoded;
+    }
+
+    private static void reconcile(long ack, boolean accepted, Set<CrowdEdits.Key> affected) {
+        // A pending multi-row command is replayed as one unit, including when a remote edit conflicts.
+        if (affected != null) {
+            for (var pending : PENDING_EDITS) for (var change : pending.request().changes()) affected.add(change.key());
+        }
+        boolean mine = false;
+        while (!PENDING_EDITS.isEmpty() && PENDING_EDITS.getFirst().request().sequence() <= ack) {
+            if (PENDING_EDITS.removeFirst().request().sequence() == ack) mine = true;
+        }
+        if (mine && !accepted) {
+            syncNotice = "notice.layout_rejected";
+            ToolHud.notify(Texts.tr(syncNotice));
+        } else if (mine && PENDING_EDITS.isEmpty() && syncNotice.isEmpty()) {
+            syncNotice = "planner.saved";
+        }
+
+        var effective = new LinkedHashMap<>(SERVER_ROWS);
+        for (var pending : PENDING_EDITS) {
+            var changes = pending.request().changes();
+            if (!changes.stream().allMatch(change -> Objects.equals(change.before(), CrowdEdits.value(effective.get(change.key()))))) continue;
+            for (var change : changes) {
+                if (change.after() == null) {
+                    effective.remove(change.key());
+                } else {
+                    var previous = effective.get(change.key());
+                    var next = GSON.fromJson(change.after(), CrowdData.Emitter.class);
+                    if (DiffuserData.isDiffuser(previous)) next.enabled = previous.enabled;
+                    effective.put(change.key(), next);
+                }
+            }
+        }
+
+        var existing = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
+        for (var emitter : CrowdData.EMITTERS) existing.put(CrowdEdits.key(emitter), emitter);
+        var display = new ArrayList<CrowdData.Emitter>(effective.size());
+        var versions = new LinkedHashMap<CrowdEdits.Key, JsonObject>(known);
+        if (affected == null) {
+            versions.clear();
+            DIFFUSER_SYNC.clear();
+        } else {
+            for (var key : affected) {
+                versions.remove(key);
+                if (key.id().startsWith("diffuser:")) DIFFUSER_SYNC.remove(key.id());
+            }
+        }
+        for (var entry : effective.entrySet()) {
+            var key = entry.getKey();
+            var before = existing.get(key);
+            if (before != null && affected != null && !affected.contains(key)) {
+                display.add(before);
+                continue;
+            }
+            var serialized = GSON.toJsonTree(entry.getValue());
+            // Keep live rows separate from the server's copy, as the tools edit them in place.
+            var row = before != null && GSON.toJsonTree(before).equals(serialized)
+                    ? before : GSON.fromJson(serialized, CrowdData.Emitter.class);
+            display.add(row);
+            versions.put(key, CrowdEdits.value(row));
+            var confirmed = SERVER_ROWS.get(key);
+            if (DiffuserData.isDiffuser(confirmed)) DIFFUSER_SYNC.put(row.id, GSON.toJsonTree(confirmed));
+        }
+        if (!CrowdData.EMITTERS.equals(display)) {
+            CrowdData.EMITTERS.clear();
+            CrowdData.EMITTERS.addAll(display);
+            if (CrowdData.reloadListener != null) CrowdData.reloadListener.run();
+            WorldSystem.invalidate();
+        }
+        known = versions;
+        LayoutHistory.sync(known);
+        ToolModels.refreshDevices();
         if (pendingRemoval != null) {
-            PendingRemoval attempt = pendingRemoval;
+            var attempt = pendingRemoval;
             boolean current = attempt.level() == Minecraft.getInstance().level
                     && System.nanoTime() - attempt.sentAt() < REMOVAL_TIMEOUT;
             if (!current || !DIFFUSER_SYNC.containsKey(attempt.id())) {
@@ -125,9 +212,45 @@ public final class ClientCrowdStore {
         }
     }
 
+    private static void recover(String key) {
+        PENDING_EDITS.clear();
+        reconcile(0, true, null);
+        syncNotice = key;
+        ToolHud.notify(Texts.tr(key));
+        if (!fragmented()) return;
+        synchronizedEdits = false;
+        long now = System.nanoTime();
+        if (refreshSentAt != 0 && now - refreshSentAt < LayoutTransfer.TIMEOUT) return;
+        refreshSentAt = now;
+        try {
+            sendEdit("{\"refresh\":true}");
+        } catch (RuntimeException unavailable) {
+            // Tick will retry after the timeout while the connection remains open.
+        }
+    }
+
+    static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+        long now = System.nanoTime();
+        if (!PENDING_EDITS.isEmpty() && now - PENDING_EDITS.getFirst().sentAt() >= LayoutTransfer.TIMEOUT
+                || refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
+            recover("notice.layout_timeout");
+        }
+    }
+
+    static String syncStatus() {
+        if (!PENDING_EDITS.isEmpty()) return Texts.tr("notice.layout_sending");
+        return syncNotice.isEmpty() || syncNotice.equals("planner.saved") ? "" : Texts.tr(syncNotice);
+    }
+
     static void applyDevicePower(String id, boolean powered) {
         JsonElement snapshot = DIFFUSER_SYNC.get(id);
         if (snapshot == null) return;
+        for (var authoritative : SERVER_ROWS.values()) {
+            if (id.equals(authoritative.id) && DiffuserData.isDiffuser(authoritative)) {
+                authoritative.enabled = powered;
+                break;
+            }
+        }
         for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
             if (!id.equals(emitter.id) || !DiffuserData.isDiffuser(emitter) || !Boolean.TRUE.equals(emitter.redstoneControlled)) continue;
             snapshot.getAsJsonObject().addProperty("enabled", powered);
@@ -145,13 +268,21 @@ public final class ClientCrowdStore {
     }
 
     public static void resetSession() {
+        worldFile = null;
+        localWritable = true;
         pendingRemoval = null;
         DIFFUSER_SYNC.clear();
         PENDING_EDITS.clear();
+        SERVER_ROWS.clear();
+        SYNC.clear();
+        serverRevision = -1;
+        refreshSentAt = 0;
+        syncNotice = "";
         known = Map.of();
         synchronizedEdits = false;
         editSequence = 0;
         CrowdData.EMITTERS.clear();
+        LayoutHistory.reset();
         SelectionTool.areaPoints().clear();
         SelectionTool.activePath = null;
         EditTool.clear();
@@ -167,8 +298,24 @@ public final class ClientCrowdStore {
         return connection != null && connection.hasChannel(EditPayload.TYPE);
     }
 
-    private static void sendChanges() {
-        Map<CrowdEdits.Key, JsonObject> current = CrowdEdits.values(CrowdData.EMITTERS);
+    private static boolean fragmented() {
+        var connection = Minecraft.getInstance().getConnection();
+        return connection != null && connection.hasChannel(LayoutPayloads.Edit.TYPE)
+                && connection.hasChannel(LayoutPayloads.Sync.TYPE);
+    }
+
+    private static void sendEdit(String json) {
+        if (fragmented()) {
+            for (var part : LayoutTransfer.split(json, LayoutTransfer.EDIT_BYTES)) {
+                PacketDistributor.sendToServer(new LayoutPayloads.Edit(part));
+            }
+        } else {
+            if (json.length() > LayoutTransfer.LEGACY_CHARACTERS) throw new IllegalArgumentException("Layout edit exceeds legacy limit");
+            PacketDistributor.sendToServer(new EditPayload(json));
+        }
+    }
+
+    private static void sendChanges(Map<CrowdEdits.Key, JsonObject> current) {
         var changes = new ArrayList<CrowdEdits.Change>();
         current.forEach((key, after) -> {
             JsonObject before = known.get(key);
@@ -181,18 +328,16 @@ public final class ClientCrowdStore {
             }
         });
         if (changes.isEmpty()) return;
-        for (int from = 0; from < changes.size(); from += CrowdEdits.MAX_CHANGES) {
-            var request = new CrowdEdits.Request(++editSequence,
-                    new ArrayList<>(changes.subList(from, Math.min(changes.size(), from + CrowdEdits.MAX_CHANGES))));
-            PacketDistributor.sendToServer(new EditPayload(GSON.toJson(request)));
-            PENDING_EDITS.addLast(request);
-            var sent = new LinkedHashMap<>(known);
-            for (CrowdEdits.Change change : request.changes()) {
-                if (change.after() == null) sent.remove(change.key());
-                else sent.put(change.key(), change.after());
-            }
-            known = sent;
+        int limit = fragmented() ? CrowdEdits.MAX_TRANSACTION : CrowdEdits.MAX_CHANGES;
+        if (changes.size() > limit || PENDING_EDITS.size() >= MAX_PENDING) {
+            recover("notice.layout_limit");
+            return;
         }
+        var request = new CrowdEdits.Request(++editSequence, changes);
+        sendEdit(GSON.toJson(request));
+        PENDING_EDITS.addLast(new PendingEdit(request, System.nanoTime()));
+        syncNotice = "";
+        known = new LinkedHashMap<>(current);
     }
 
     public static void selectSettings(CrowdData.Emitter e) {
@@ -204,29 +349,103 @@ public final class ClientCrowdStore {
         ToolConfig.groundMax = e.groundMax;
     }
 
-    public static Path file() { return FMLPaths.CONFIGDIR.get().resolve("bustling/client/data.json"); }
+    private static Path clientFolder() { return FMLPaths.CONFIGDIR.get().resolve("bustling/client"); }
+
+    private static Path legacyFile() { return clientFolder().resolve("data.json"); }
+
+    public static Path file() { return worldFile == null ? legacyFile() : worldFile; }
+
+    static boolean planningReady() {
+        return synchronizedEdits || !canSend(Minecraft.getInstance()) && worldFile != null && localWritable;
+    }
+
+    static boolean canImportLegacy() {
+        return worldFile != null && localWritable && !canSend(Minecraft.getInstance()) && Files.isRegularFile(legacyFile());
+    }
+
+    static int importLegacy(String dimension) throws IOException {
+        if (!canImportLegacy()) return 0;
+        var existing = CrowdEdits.values(CrowdData.EMITTERS);
+        var incoming = read(legacyFile()).values().stream().filter(row -> dimension.equals(row.dim)
+                && !DiffuserData.isDiffuser(row) && !existing.containsKey(CrowdEdits.key(row))).toList();
+        if (incoming.isEmpty()) return 0;
+        CrowdData.EMITTERS.addAll(incoming);
+        try {
+            write(worldFile, CrowdData.toJson());
+        } catch (IOException error) {
+            CrowdData.EMITTERS.removeAll(incoming);
+            throw error;
+        }
+        WorldSystem.invalidate();
+        LayoutHistory.record();
+        return incoming.size();
+    }
+
+    static void openWorld(Minecraft mc) {
+        var integrated = mc.getSingleplayerServer();
+        var remote = mc.getCurrentServer();
+        var connection = mc.getConnection();
+        String address = remote != null ? remote.ip : connection == null ? null
+                : String.valueOf(connection.getConnection().getRemoteAddress());
+        worldFile = ClientLayoutScope.file(clientFolder(),
+                integrated == null ? null : integrated.getWorldPath(LevelResource.ROOT), address);
+        if (worldFile == null || canSend(mc) || !Files.isRegularFile(worldFile)) return;
+        try {
+            CrowdData.EMITTERS.addAll(read(worldFile).values());
+            LayoutHistory.sync();
+            WorldSystem.invalidate();
+            if (CrowdData.reloadListener != null) CrowdData.reloadListener.run();
+        } catch (IOException | RuntimeException error) {
+            localWritable = false;
+            System.getLogger("Bustling").log(System.Logger.Level.WARNING, "Could not load world-specific crowd metadata", error);
+        }
+    }
+
+    private static Map<CrowdEdits.Key, CrowdData.Emitter> read(Path path) throws IOException {
+        var saved = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), CrowdData.Root.class);
+        if (saved == null || saved.emitters == null) throw new IOException("Missing saved layouts");
+        var loaded = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
+        for (var emitter : saved.emitters) {
+            if (emitter == null) continue;
+            emitter.normalizeType();
+            if (emitter.dim == null || emitter.dim.isBlank()) emitter.dim = "minecraft:overworld";
+            if (CrowdEdits.valid(emitter)) loaded.putIfAbsent(CrowdEdits.key(emitter), emitter);
+        }
+        return loaded;
+    }
 
     public static void save() {
+        var current = LayoutHistory.record();
         WorldSystem.invalidate();
-        String json = CrowdData.toJson();
-        try {
-            Path path = file();
-            Files.createDirectories(path.getParent());
-            Path temp = path.resolveSibling("data.json.tmp");
-            Files.writeString(temp, json, StandardCharsets.UTF_8);
+        if (canSend(Minecraft.getInstance())) {
+            if (!synchronizedEdits) return;
             try {
-                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unavailable) {
-                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+                sendChanges(current);
+            } catch (RuntimeException unavailable) {
+                recover("notice.layout_limit");
+            }
+            return;
+        }
+        try {
+            if (worldFile != null && localWritable) {
+                write(worldFile, CrowdData.toJson());
+                syncNotice = "";
             }
         } catch (IOException error) {
+            syncNotice = "notice.layout_disk_error";
+            ToolHud.notify(Texts.tr(syncNotice));
             System.getLogger("Bustling").log(System.Logger.Level.ERROR, "Could not save local crowd metadata", error);
         }
-        if (!synchronizedEdits || !canSend(Minecraft.getInstance())) return;
+    }
+
+    private static void write(Path path, String json) throws IOException {
+        Files.createDirectories(path.getParent());
+        Path temp = path.resolveSibling("data.json.tmp");
+        Files.writeString(temp, json, StandardCharsets.UTF_8);
         try {
-            sendChanges();
-        } catch (RuntimeException unavailable) {
-            // The optional server channel may be unavailable.
+            Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException unavailable) {
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 }

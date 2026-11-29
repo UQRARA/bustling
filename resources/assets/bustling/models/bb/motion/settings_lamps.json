@@ -21,91 +21,6 @@
         "north": {
           "texture": "#atlas",
           "uv": [
-            6.375,
-            7.25,
-            6.875,
-            7.5
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "east": {
-          "texture": "#atlas",
-          "uv": [
-            6.375,
-            7.25,
-            6.875,
-            7.5
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "south": {
-          "texture": "#atlas",
-          "uv": [
-            6.375,
-            7.25,
-            6.875,
-            7.5
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "west": {
-          "texture": "#atlas",
-          "uv": [
-            6.375,
-            7.25,
-            6.875,
-            7.5
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "up": {
-          "texture": "#atlas",
-          "uv": [
-            2.375,
-            5.375,
-            2.875,
-            5.875
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        }
-      },
-      "shade": false
-    },
-    {
-      "from": [
-        11.09,
-        4.15,
-        12.5
-      ],
-      "to": [
-        12.010000000000002,
-        4.45,
-        13.47
-      ],
-      "faces": {
-        "north": {
-          "texture": "#atlas",
-          "uv": [
             7.375,
             7.25,
             7.875,
@@ -178,12 +93,12 @@
     },
     {
       "from": [
-        9.819999999999999,
+        11.09,
         4.15,
         12.5
       ],
       "to": [
-        10.74,
+        12.010000000000002,
         4.45,
         13.47
       ],
@@ -250,6 +165,91 @@
             4.375,
             5.375,
             4.875,
+            5.875
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        }
+      },
+      "shade": false
+    },
+    {
+      "from": [
+        9.819999999999999,
+        4.15,
+        12.5
+      ],
+      "to": [
+        10.74,
+        4.45,
+        13.47
+      ],
+      "faces": {
+        "north": {
+          "texture": "#atlas",
+          "uv": [
+            6.375,
+            7.25,
+            6.875,
+            7.5
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "east": {
+          "texture": "#atlas",
+          "uv": [
+            6.375,
+            7.25,
+            6.875,
+            7.5
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "south": {
+          "texture": "#atlas",
+          "uv": [
+            6.375,
+            7.25,
+            6.875,
+            7.5
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "west": {
+          "texture": "#atlas",
+          "uv": [
+            6.375,
+            7.25,
+            6.875,
+            7.5
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "up": {
+          "texture": "#atlas",
+          "uv": [
+            2.375,
+            5.375,
+            2.875,
             5.875
           ],
           "neoforge_data": {

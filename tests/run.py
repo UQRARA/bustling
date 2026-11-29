@@ -18,13 +18,19 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     str(here/"ToolAndDeviceRegression.java"), str(here/"EnvironmentPopulationRegression.java"),
                     str(here/"DevicePowerRegression.java"), str(here/"YsmImportRegression.java"),
                     str(here/"PlayerApproachRegression.java"), str(here/"CrowdSpacingRegression.java"),
-                    str(here/"CopySettingsRegression.java"), str(here/"CrowdStorageRegression.java")], check=True)
+                    str(here/"CopySettingsRegression.java"), str(here/"CrowdStorageRegression.java"),
+                    str(here/"NodeGeometryRegression.java"), str(here/"PlannerRegression.java"),
+                    str(here/"LayoutHistoryRegression.java"), str(here/"LayoutTransferRegression.java")], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={config}", "-cp",
                     join([classes, *cp]), "ToolAndDeviceRegression"], check=True)
     environment = ["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'environment-config'}", "-cp",
                    join([classes, *cp]), "dev.bustling.EnvironmentPopulationRegression"]
     subprocess.run(environment, check=True)
     subprocess.run([*environment, "reload"], check=True)
+    preset = ["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'preset-config'}", "-cp",
+              join([classes, *cp]), "dev.bustling.EnvironmentPopulationRegression"]
+    subprocess.run([*preset, "preset"], check=True)
+    subprocess.run([*preset, "preset-reload"], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'power-config'}", "-cp",
                     join([classes, *cp]), "dev.bustling.DevicePowerRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
@@ -37,3 +43,11 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     "-cp", join([classes, *cp]), "dev.bustling.CopySettingsRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'storage-config'}", "-cp",
                     join([classes, *cp]), "dev.bustling.CrowdStorageRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.NodeGeometryRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.PlannerRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.LayoutHistoryRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.LayoutTransferRegression"], check=True)

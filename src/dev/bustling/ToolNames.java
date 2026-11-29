@@ -66,9 +66,9 @@ public final class ToolNames {
         lines.add(index++, Component.empty());
         lines.add(index++, styledDescription(key + ".summary"));
         String[] actions = switch (kind) {
-            case REGION -> new String[]{"switch", "left", "right", "undo"};
+            case REGION -> new String[]{"switch", "left", "right", "undo", "nodes"};
             case OBJECT -> new String[]{"right", "pick"};
-            case COPY -> new String[]{"left", "right"};
+            case COPY -> new String[]{"left", "right", "undo"};
             case SETTINGS -> new String[]{"right"};
             case DEVICE -> new String[]{"place", "right"};
         };
@@ -105,6 +105,7 @@ public final class ToolNames {
                 case AREA -> 0x83CDE2;
                 case PATH -> 0xEAC477;
                 case DELETE -> 0xED897F;
+                case NODES -> NodeTool.COLOR;
             };
             case OBJECT -> 0x8ED2AC;
             case COPY -> 0xE3B681;

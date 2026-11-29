@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.stream.Collectors;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +37,7 @@ public final class WorldSystem {
     public static int activeRadius = 12;
     public static int navigationBudget = 1;
     public static boolean footsteps = false;
+    static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
     public static final double DEFAULT_STANDING_FRACTION = .35;
     public static final int MAX_ACTIVE_RADIUS = 64;
@@ -55,6 +58,34 @@ public final class WorldSystem {
     private static final Map<CrowdData.Emitter, Integer> ALLOCATION = new IdentityHashMap<>();
     private static long requestedTotal;
     private static long plannedTotal = -1;
+    private static PerformancePreset preset;
+    private static Preferences custom;
+
+    private record Preferences(boolean enabled, boolean useEmitterCounts, boolean shadows, boolean activeEnabled,
+                               boolean environmentEnabled, boolean avoidBlocks, boolean avoidPlayers, boolean footsteps,
+                               int maxTotal, int activeRadius, int navigationBudget, double standingFraction) {
+        static Preferences capture() {
+            return new Preferences(WorldSystem.enabled, WorldSystem.useEmitterCounts, WorldSystem.shadows,
+                    WorldSystem.activeEnabled, WorldSystem.environmentEnabled, WorldSystem.avoidBlocks, WorldSystem.avoidPlayers,
+                    WorldSystem.footsteps, WorldSystem.maxTotal, WorldSystem.activeRadius,
+                    WorldSystem.navigationBudget, WorldSystem.standingFraction);
+        }
+
+        void apply() {
+            WorldSystem.enabled = enabled;
+            WorldSystem.useEmitterCounts = useEmitterCounts;
+            WorldSystem.shadows = shadows;
+            WorldSystem.activeEnabled = activeEnabled;
+            WorldSystem.environmentEnabled = environmentEnabled;
+            WorldSystem.avoidBlocks = avoidBlocks;
+            WorldSystem.avoidPlayers = avoidPlayers;
+            WorldSystem.footsteps = footsteps;
+            WorldSystem.maxTotal = maxTotal;
+            WorldSystem.activeRadius = activeRadius;
+            WorldSystem.navigationBudget = navigationBudget;
+            WorldSystem.standingFraction = standingFraction;
+        }
+    }
 
     private WorldSystem() {}
 
@@ -73,6 +104,28 @@ public final class WorldSystem {
 
     static int playerInfluenceRadius() {
         return avoidPlayers ? (playerRadius < 0 ? Math.max(2, -playerRadius) : playerRadius) : 0;
+    }
+
+    static PerformancePreset performancePreset() { return preset; }
+
+    static void togglePreset(PerformancePreset next) {
+        if (next == preset) {
+            if (custom == null) return;
+            custom.apply();
+            custom = null;
+            preset = null;
+        } else applyPreset(next);
+        save();
+    }
+
+    private static void applyPreset(PerformancePreset next) {
+        if (custom == null) {
+            normalize();
+            custom = Preferences.capture();
+        }
+        preset = next;
+        new Preferences(true, false, next.shadows, true, true, true, true, next.footsteps,
+                next.count, next.radius, next.budget, next.standing).apply();
     }
 
     private static boolean bool(Properties p, String name, boolean fallback) {
@@ -108,8 +161,12 @@ public final class WorldSystem {
                 activeRadius = integer(p, "activeRadius", activeRadius);
                 navigationBudget = integer(p, "navigationBudget", 1);
                 footsteps = bool(p, "footsteps", false);
+                var disabled = java.util.Arrays.asList(p.getProperty("copyTool.disabledFields", "").split(","));
+                copyFields.removeIf(field -> disabled.contains(field.name()));
                 try { standingFraction = Double.parseDouble(p.getProperty("worldSystem.standingFraction", Double.toString(standingFraction))); }
                 catch (NumberFormatException bad) { standingFraction = .35; }
+                var storedPreset = PerformancePreset.read(p.getProperty("worldSystem.performancePreset", ""));
+                if (storedPreset != null) applyPreset(storedPreset);
             } catch (IOException | IllegalArgumentException bad) {
                 System.getLogger("Bustling").log(System.Logger.Level.WARNING,
                         "Could not read local world-panel settings: " + bad);
@@ -122,19 +179,20 @@ public final class WorldSystem {
     }
 
     public static void setEnabled(boolean value) {
+        if (preset != null) return;
         enabled = value;
         save();
     }
 
     /** Global overrides are locked while the original region/path counts are selected. */
     public static void setMaxTotal(int value) {
-        if (useEmitterCounts) return;
+        if (useEmitterCounts || preset != null) return;
         maxTotal = value;
         save();
     }
 
     public static void setStandingFraction(double value) {
-        if (useEmitterCounts) return;
+        if (useEmitterCounts || preset != null) return;
         standingFraction = value;
         save();
     }
@@ -146,8 +204,16 @@ public final class WorldSystem {
                 ? Math.max(0, Math.min(1, standingFraction)) : DEFAULT_STANDING_FRACTION;
     }
 
+    static EnumSet<CrowdSettings.Field> disabledCopyFields() {
+        var disabled = CrowdSettings.copyOptions();
+        disabled.removeAll(copyFields);
+        return disabled;
+    }
+
     /** Restore and persist local defaults in one transaction. */
     public static void resetDefaults() {
+        preset = null;
+        custom = null;
         enabled = true;
         useEmitterCounts = true;
         shadows = false;
@@ -169,30 +235,35 @@ public final class WorldSystem {
         appliedEnabled = enabled;
         invalidate();
         if (reset && onRuntimeReset != null) onRuntimeReset.run();
+        Preferences stored = custom == null ? Preferences.capture() : custom;
         String text = "# Bustling client-local world panel; restart the client after editing this file.\n"
                 + "# These preferences are never sent to the server.\n"
-                + "worldSystem.enabled=" + enabled + "\n"
+                + "# Values below are the retained custom settings. A preset overrides them while selected.\n"
+                + "worldSystem.performancePreset=" + (preset == null ? "custom" : preset.key()) + "\n"
+                + "worldSystem.enabled=" + stored.enabled + "\n"
                 + "# Original-count mode locks global maxTotal and standingFraction overrides.\n"
-                + "worldSystem.useEmitterCounts=" + useEmitterCounts + "\n"
+                + "worldSystem.useEmitterCounts=" + stored.useEmitterCounts + "\n"
                 + "# maxTotal applies only when useEmitterCounts=false; 0 hides all crowds.\n"
-                + "worldSystem.maxTotal=" + maxTotal + "\n"
+                + "worldSystem.maxTotal=" + stored.maxTotal + "\n"
                 + "# Active simulation radius: 1..64 blocks, measured from the local player.\n"
-                + "worldSystem.activeEnabled=" + activeEnabled + "\n"
-                + "worldSystem.activeRadius=" + activeRadius + "\n"
+                + "worldSystem.activeEnabled=" + stored.activeEnabled + "\n"
+                + "worldSystem.activeRadius=" + stored.activeRadius + "\n"
                 + "# Local collision budget multiplier: 1..4. Higher settings use more CPU.\n"
-                + "worldSystem.navigationBudget=" + navigationBudget + "\n"
-                + "worldSystem.footsteps=" + footsteps + "\n"
+                + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
+                + "worldSystem.footsteps=" + stored.footsteps + "\n"
+                + "copyTool.disabledFields=" + disabledCopyFields().stream().map(Enum::name)
+                        .collect(Collectors.joining(",")) + "\n"
                 + "# Scale the planned population with daylight and local precipitation.\n"
-                + "worldSystem.environmentEnabled=" + environmentEnabled + "\n"
+                + "worldSystem.environmentEnabled=" + stored.environmentEnabled + "\n"
                 + "# Shadows are off by default. Shader packs control their final appearance.\n"
-                + "worldSystem.shadows=" + shadows + "\n"
-                + "worldSystem.avoidBlocks=" + avoidBlocks + "\n"
-                + "worldSystem.avoidPlayers=" + avoidPlayers + "\n"
+                + "worldSystem.shadows=" + stored.shadows + "\n"
+                + "worldSystem.avoidBlocks=" + stored.avoidBlocks + "\n"
+                + "worldSystem.avoidPlayers=" + stored.avoidPlayers + "\n"
                 + "# Player radius: positive avoids, negative approaches, 0 disables interaction.\n"
                 + "worldSystem.playerRadius=" + playerRadius + "\n"
                 + "# Custom-mode standing share: 0..1; preserved but inactive in original-count mode.\n"
                 + "# Original-count mode uses the fixed neutral standing share 0.35.\n"
-                + "worldSystem.standingFraction=" + standingFraction + "\n";
+                + "worldSystem.standingFraction=" + stored.standingFraction + "\n";
         Path path = file();
         try {
             Files.createDirectories(path.getParent());
@@ -322,7 +393,7 @@ public final class WorldSystem {
             GROUPS.clear();
             String dimension = level.dimension().location().toString();
             for (CrowdData.Emitter e : CrowdData.EMITTERS) {
-                if (e == null || !e.enabled || e.count <= 0) continue;
+                if (e == null || !e.enabled || e.count <= 0 || NodeGeometry.openBoundary(e)) continue;
                 boolean legacyDimension = useEmitterCounts && (e.dim == null || e.dim.isBlank());
                 if (!legacyDimension && !dimension.equals(e.dim)) continue;
                 if (e.isLine() && (e.path == null || e.path.size() < 2)) continue;

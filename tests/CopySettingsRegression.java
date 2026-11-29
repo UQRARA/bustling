@@ -2,6 +2,7 @@ package dev.bustling;
 
 import com.google.gson.Gson;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 
 public final class CopySettingsRegression {
@@ -67,7 +68,42 @@ public final class CopySettingsRegression {
         other.mobs.getFirst().weight = 1;
         other.groundBlocks.clear();
         checkShared(device);
-        System.out.println("PASS compatible crowd clipboard fields, separate geometry, detached models and server sync");
+        var selective = EnumSet.of(CrowdSettings.Field.DENSITY, CrowdSettings.Field.CLIMB, CrowdSettings.Field.WIDTH);
+        var partial = CrowdSettings.snapshot(strip, selective);
+        var receiving = DiffuserData.create(DIM, 8, 63, 8);
+        receiving.speed = 5;
+        receiving.width = 9;
+        receiving.density = 11;
+        selective.remove(CrowdSettings.Field.DENSITY);
+        check(CrowdSettings.paste(receiving, partial, selective)
+                && receiving.stepHeight == 1.5 && receiving.density == 11 && receiving.width == 9 && receiving.speed == 5,
+                "paste applies only compatible selected fields");
+        check(!CrowdSettings.paste(receiving, partial, EnumSet.of(CrowdSettings.Field.WIDTH)),
+                "incompatible fields never paste");
+
+        var options = CrowdSettings.copyOptions();
+        check(options.size() == 12 && !options.contains(CrowdSettings.Field.SIZE)
+                && !options.contains(CrowdSettings.Field.OPACITY) && !options.contains(CrowdSettings.Field.AVOIDANCE)
+                && !options.contains(CrowdSettings.Field.PLAYER) && !options.contains(CrowdSettings.Field.ENABLED),
+                "clipboard only offers settings from the current editors");
+        var all = EnumSet.allOf(CrowdSettings.Field.class);
+        var stripOptions = CrowdSettings.clipboardFieldsFor(all, strip);
+        var areaOptions = CrowdSettings.clipboardFieldsFor(all, area);
+        var diffuserOptions = CrowdSettings.clipboardFieldsFor(all, device);
+        check(stripOptions.size() == 8 && stripOptions.contains(CrowdSettings.Field.WIDTH)
+                && !stripOptions.contains(CrowdSettings.Field.REDSTONE), "path fields include width only for paths");
+        check(areaOptions.size() == 7 && !areaOptions.contains(CrowdSettings.Field.WIDTH),
+                "area fields do not include path width");
+        check(diffuserOptions.size() == 11 && diffuserOptions.contains(CrowdSettings.Field.REDSTONE)
+                && !diffuserOptions.contains(CrowdSettings.Field.WIDTH), "only diffusers carry device settings");
+        double sizeBefore = receiving.size;
+        var clipboard = CrowdSettings.snapshot(strip, stripOptions);
+        stripOptions.retainAll(diffuserOptions);
+        check(CrowdSettings.paste(receiving, clipboard, stripOptions) && receiving.size == sizeBefore
+                && receiving.density == strip.density && receiving.speed == strip.speed,
+                "clipboard leaves hidden settings unchanged");
+
+        System.out.println("PASS clipboard options, compatible settings, separate geometry, filtered snapshots, detached models and server sync");
     }
 
     private static void checkShared(CrowdData.Emitter emitter) {

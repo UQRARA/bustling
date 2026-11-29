@@ -38,7 +38,7 @@ final class CrowdPresence {
             level = current;
         }
         frustum = event.getFrustum();
-        if (current != null) CrowdNavigation.beginFrame(current.getGameTime(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        if (current != null) CrowdNavigation.beginFrame(event.getPartialTick().getGameTimeDeltaPartialTick(false));
         frame++;
         if (!WorldSystem.environmentEnabled) {
             VISIBLE.clear();
