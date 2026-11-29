@@ -11,6 +11,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import org.joml.Quaterniondc;
+import org.joml.Quaterniond;
 import org.joml.Matrix3d;
 import org.joml.Matrix3dc;
 import org.joml.Vector3d;
@@ -65,7 +66,7 @@ final class SablePlots {
         }
     }
 
-    record Structure(UUID id, Frame frame, AABB bounds, AABB plotBounds) {}
+    record Structure(UUID id, Frame frame, AABB bounds, AABB plotBounds, Vec3 motion, double edgeSpeed) {}
 
     private SablePlots() {}
 
@@ -103,8 +104,9 @@ final class SablePlots {
     }
 
     private static Frame readFrame(Api api, Object pose) {
-        return pose == null ? null : new Frame((Vector3dc) invoke(api.position, pose), (Vector3dc) invoke(api.pivot, pose),
-                (Quaterniondc) invoke(api.orientation, pose), (Vector3dc) invoke(api.scale, pose));
+        return pose == null ? null : new Frame(new Vector3d((Vector3dc) invoke(api.position, pose)),
+                new Vector3d((Vector3dc) invoke(api.pivot, pose)), new Quaterniond((Quaterniondc) invoke(api.orientation, pose)),
+                new Vector3d((Vector3dc) invoke(api.scale, pose)));
     }
 
     static Frame frame(Level level, CrowdData.Emitter row, boolean rendering) {
@@ -132,7 +134,18 @@ final class SablePlots {
             var frame = readFrame(api, invoke(api.logicalPose, plot));
             if (frame == null) continue;
             var plotBounds = (AABB) invoke(queries.localAabb, invoke(queries.localBounds, invoke(queries.plot, plot)));
-            structures.add(new Structure((UUID) invoke(api.id, plot), frame, bounds, plotBounds));
+            var previous = queries.previous == null ? null : readFrame(api, invoke(queries.previous, plot));
+            var movement = previous == null ? Vec3.ZERO : frame.toWorld(plotBounds.getCenter()).subtract(previous.toWorld(plotBounds.getCenter()));
+            if (!Double.isFinite(movement.lengthSqr()) || movement.lengthSqr() > 64) movement = Vec3.ZERO;
+            double rimSpeed = 0;
+            if (previous != null) {
+                var a = frame.rotation;
+                var b = previous.rotation;
+                double similarity = Math.abs(a.x() * b.x() + a.y() * b.y() + a.z() * b.z() + a.w() * b.w());
+                double diameter = Math.hypot(Math.hypot(bounds.getXsize(), bounds.getYsize()), bounds.getZsize());
+                rimSpeed = diameter * Math.acos(Math.clamp(similarity, 0, 1));
+            }
+            structures.add(new Structure((UUID) invoke(api.id, plot), frame, bounds, plotBounds, movement, rimSpeed));
         }
         return structures;
     }
@@ -196,7 +209,7 @@ final class SablePlots {
     }
 
     private record Queries(MethodHandle intersecting, MethodHandle box, MethodHandle bounds, MethodHandle toAabb,
-                           MethodHandle plot, MethodHandle localBounds, MethodHandle localAabb) {
+                           MethodHandle plot, MethodHandle localBounds, MethodHandle localAabb, MethodHandle previous) {
         static final Queries INSTANCE = find();
 
         private static Queries find() {
@@ -207,10 +220,16 @@ final class SablePlots {
                 Class<?> bounds = Class.forName("dev.ryanhcode.sable.companion.math.BoundingBox3dc");
                 Class<?> levelPlot = Class.forName("dev.ryanhcode.sable.sublevel.plot.LevelPlot");
                 Class<?> local = Class.forName("dev.ryanhcode.sable.companion.math.BoundingBox3ic");
+                MethodHandle previous;
+                try {
+                    previous = Api.method(plot, "lastPose");
+                } catch (NoSuchMethodException unavailable) {
+                    previous = null;
+                }
                 return new Queries(Api.method(Api.INSTANCE.helper.getClass(), "getAllIntersecting", Level.class, bounds),
                         MethodHandles.publicLookup().unreflectConstructor(box.getConstructor(AABB.class)),
                         Api.method(plot, "boundingBox"), Api.method(bounds, "toMojang"), Api.method(plot, "getPlot"),
-                        Api.method(levelPlot, "getBoundingBox"), Api.method(local, "toAABB"));
+                        Api.method(levelPlot, "getBoundingBox"), Api.method(local, "toAABB"), previous);
             } catch (ReflectiveOperationException | LinkageError failure) {
                 LOGGER.log(System.Logger.Level.WARNING, "Sable collision API is unavailable", failure);
                 return null;

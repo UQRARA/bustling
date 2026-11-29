@@ -24,6 +24,7 @@ public final class WorldClient {
         WorldHooks.openPanel = WorldClient::openWorldPanel;
         WorldHooks.openDiffuser = DiffuserScreen::open;
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
+        NeoForge.EVENT_BUS.addListener(ClientToolInput::tick);
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogin);
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogout);
         NeoForge.EVENT_BUS.addListener(DiffuserClient::draw);

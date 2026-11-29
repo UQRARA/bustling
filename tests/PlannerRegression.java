@@ -88,7 +88,9 @@ public final class PlannerRegression {
         check(area.ready());
         var shape = area.preview();
         check(shape.a[0] == 6 && shape.a[2] == 5 && shape.b[0] == 10 && shape.b[2] == 10);
-        check(shape.polygon.get(2)[1] == 73 && shape.a[1] == 72.5);
+        check(shape.polygon.get(0)[1] == 72.5 && shape.polygon.get(2)[1] == 73
+                && shape.a[1] == 71 && shape.b[1] == 73);
+        check(Math.abs(LayoutSurface.height(shape, 8, 6.25) - 72.375) < .001);
         PlannerTopology.arc(area, 1, area.nodes.size(), false).apply(area, false);
         var open = area.preview();
         check(Boolean.TRUE.equals(open.openBoundary) && CrowdEdits.valid(open));

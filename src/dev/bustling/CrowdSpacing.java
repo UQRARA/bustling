@@ -46,6 +46,11 @@ final class CrowdSpacing {
         longestReservation = Math.max(longestReservation, body.reservationLength);
     }
 
+    void remove(Body body) {
+        var bucket = cells.get(key(cell(body.x), cell(body.z)));
+        if (bucket != null) bucket.remove(body);
+    }
+
     void nearby(Body actor, double x, double y, double z, List<Body> out) {
         out.clear();
         // Account for the other body's radius and both remaining swept steps.

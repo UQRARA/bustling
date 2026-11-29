@@ -161,19 +161,7 @@ final class PlannerLayout {
             }
         } else {
             row.polygon = points;
-            if (!points.isEmpty()) {
-                double minX = Double.POSITIVE_INFINITY, minZ = minX;
-                double maxX = Double.NEGATIVE_INFINITY, maxZ = maxX;
-                for (double[] node : points) {
-                    minX = Math.min(minX, node[0]);
-                    minZ = Math.min(minZ, node[2]);
-                    maxX = Math.max(maxX, node[0]);
-                    maxZ = Math.max(maxZ, node[2]);
-                }
-                double y = points.getFirst()[1];
-                row.a = new double[]{minX, y, minZ};
-                row.b = new double[]{maxX, y, maxZ};
-            }
+            if (!points.isEmpty()) LayoutSurface.bounds(row);
         }
 
         var cleaned = new HashMap<Integer, Double>();

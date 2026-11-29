@@ -153,10 +153,9 @@ public final class ToolAim {
             if (emitter.subLevel != null ? !emitter.subLevel.equals(plot)
                     : plot != null && !SablePlots.validSpace(level, emitter, plot)) continue;
             if (!nearby && (!emitter.enabled || !CrowdBounds.inside(emitter, point.x, point.z, 0))) continue;
-            double distance = DeleteTool.distance(emitter, point);
-            double limit = !nearby && emitter.isLine()
-                    ? Math.hypot(DeleteTool.HIT_RADIUS, Math.max(.5, emitter.width) / 2) : DeleteTool.HIT_RADIUS;
-            if (!(distance <= limit && distance < bestDistance)) continue;
+            double distance = LayoutSurface.hitDistance(emitter, point, nearby);
+            if (!Double.isFinite(distance) || distance > bestDistance
+                    || distance == bestDistance && (!emitter.isLine() || closest.isLine())) continue;
             bestDistance = distance;
             closest = emitter;
         }
