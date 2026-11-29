@@ -8,9 +8,16 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 final class ClientToolInput {
+    private static boolean deleteHeld;
     private ClientToolInput() {}
+
+    static void tick(ClientTickEvent.Post event) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || mc.screen != null || !mc.options.keyAttack.isDown()) deleteHeld = false;
+    }
 
     static void use(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft mc = Minecraft.getInstance();
@@ -18,6 +25,13 @@ final class ClientToolInput {
         if (NodeTool.active(mc) && (event.isAttack() || event.isUseItem())) {
             if (event.isUseItem()) NodeTool.resetCorner(mc);
             cancel(event);
+            return;
+        }
+        if (event.isAttack() && ToolConfig.mode == ToolConfig.Mode.DELETE && ToolItems.isRegion(mc.player.getMainHandItem())) {
+            cancel(event);
+            if (deleteHeld) return;
+            deleteHeld = true;
+            ClientOnly.place(mc.player);
             return;
         }
         if (!event.isUseItem()) return;

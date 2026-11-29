@@ -75,6 +75,43 @@ final class SableObstacles {
         return nearby(owner, space, around) ? NEARBY.get(id) : null;
     }
 
+    record Approach(SablePlots.Structure obstacle, double heading, double urgency) {}
+
+    static double clearance(SablePlots.Structure obstacle) {
+        double size = Math.max(obstacle.bounds().getXsize(), obstacle.bounds().getZsize());
+        return 1.15 + Math.min(2.8, size * .065 + obstacle.edgeSpeed() * 4);
+    }
+
+    static double speed(SablePlots.Structure obstacle) {
+        return obstacle.motion().length() + obstacle.edgeSpeed();
+    }
+
+    static Approach approaching(AABB body) {
+        if (level == null || !collect(null, body.inflate(15, 9, 15))) return null;
+        Approach closest = null;
+        for (var obstacle : NEARBY.values()) {
+            var caution = approach(body, obstacle);
+            if (caution != null && (closest == null || caution.urgency > closest.urgency)) closest = caution;
+        }
+        return closest;
+    }
+
+    private static Approach approach(AABB body, SablePlots.Structure obstacle) {
+        var prediction = obstacle.motion().scale(10);
+        if (prediction.lengthSqr() > 121) prediction = prediction.normalize().scale(11);
+        double buffer = clearance(obstacle);
+        var hazard = obstacle.bounds().expandTowards(prediction).inflate(buffer, .08, buffer);
+        if (!hazard.intersects(body)) return null;
+        var center = body.getCenter();
+        AABB protectedArea = hazard.inflate(body.getXsize() * .5, 0, body.getZsize() * .5);
+        double left = center.x - protectedArea.minX, right = protectedArea.maxX - center.x;
+        double front = center.z - protectedArea.minZ, back = protectedArea.maxZ - center.z;
+        double nearest = Math.min(Math.min(left, right), Math.min(front, back));
+        double heading = nearest == left ? -Math.PI / 2 : nearest == right ? Math.PI / 2 : nearest == front ? Math.PI : 0;
+        double urgency = Math.min(1, nearest * .45 + speed(obstacle) * .9);
+        return new Approach(obstacle, heading, urgency);
+    }
+
     record Bypass(UUID id, double heading, int side, int stage) {}
 
     /** Front and side limits of the hull projected onto the actor's approach axes. */

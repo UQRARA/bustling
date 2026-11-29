@@ -1,0 +1,82 @@
+package dev.bustling;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+
+/** Resolves the block that actually supports a crowd body, including partial collision shapes. */
+final class CrowdGround {
+    private static final double EPSILON = 1e-5;
+    private static final Map<Long, BlockSurface> BLOCKS = new HashMap<>();
+    private record BlockSurface(String id, List<AABB> shapes) {}
+    private static final BlockSurface EMPTY = new BlockSurface("", List.of());
+    private static final String WATER = "minecraft:water";
+
+    private CrowdGround() {}
+
+    static void clear() { BLOCKS.clear(); }
+
+    private static BlockSurface block(ClientLevel world, BlockPos pos) {
+        return BLOCKS.computeIfAbsent(pos.asLong(), ignored -> {
+            if (!world.hasChunkAt(pos)) return EMPTY;
+            var state = world.getBlockState(pos);
+            if (state.isAir()) return EMPTY;
+            var shape = state.getCollisionShape(world, pos);
+            var boxes = shape.isEmpty() ? List.<AABB>of()
+                    : shape.move(pos.getX(), pos.getY(), pos.getZ()).toAabbs();
+            return new BlockSurface(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(), boxes);
+        });
+    }
+
+    static boolean allowed(ClientLevel world, Set<String> filter, boolean exclude,
+                           double x, double y, double z, double radius, boolean swimming) {
+        if (filter.isEmpty()) return true;
+        if (swimming) return filter.contains(WATER) != exclude;
+        int top = Mth.floor(y - EPSILON);
+        double nearest = Double.POSITIVE_INFINITY;
+        boolean matched = false;
+        var pos = new BlockPos.MutableBlockPos();
+        for (int ix = Mth.floor(x - radius); ix <= Mth.floor(x + radius); ix++) {
+            for (int iz = Mth.floor(z - radius); iz <= Mth.floor(z + radius); iz++) {
+                for (int iy = top; iy >= top - 1; iy--) {
+                    var block = block(world, pos.set(ix, iy, iz));
+                    for (var shape : block.shapes) {
+                        if (Math.abs(shape.maxY - y) > .026 || shape.minX >= x + radius || shape.maxX <= x - radius
+                                || shape.minZ >= z + radius || shape.maxZ <= z - radius) continue;
+                        double dx = Math.max(0, Math.max(shape.minX - x, x - shape.maxX));
+                        double dz = Math.max(0, Math.max(shape.minZ - z, z - shape.maxZ));
+                        double distance = dx * dx + dz * dz;
+                        if (distance > nearest + EPSILON) continue;
+                        if (distance < nearest - EPSILON) matched = false;
+                        nearest = Math.min(nearest, distance);
+                        matched |= filter.contains(block.id);
+                    }
+                }
+            }
+        }
+        return Double.isFinite(nearest) && matched != exclude;
+    }
+
+    static boolean occupied(ClientLevel world, AABB body) {
+        var pos = new BlockPos.MutableBlockPos();
+        if (!world.hasChunkAt(BlockPos.containing(body.getCenter()))) return false;
+        // One block below also covers taller collision shapes such as fences and walls.
+        for (int y = Mth.floor(body.minY) - 1; y <= Mth.floor(body.maxY); y++) {
+            for (int x = Mth.floor(body.minX); x <= Mth.floor(body.maxX); x++) {
+                for (int z = Mth.floor(body.minZ); z <= Mth.floor(body.maxZ); z++) {
+                    for (var shape : block(world, pos.set(x, y, z)).shapes) {
+                        if (shape.intersects(body)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+}

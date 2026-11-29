@@ -97,6 +97,55 @@ public final class PatchSkinPacks implements Opcodes {
         }
         presence(render);
         sableRenderSpace(render);
+        // Navigation validates the actual support under the body, including steps and slabs.
+        for (var insn : render.instructions.toArray()) {
+            if (insn instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
+                    && field.owner.equals(MOD + "CrowdData$Emitter") && field.name.equals("groundBlocks")) {
+                render.instructions.insertBefore(field, new InsnNode(POP));
+                render.instructions.set(field, new InsnNode(ACONST_NULL));
+                return;
+            }
+        }
+        throw new IllegalStateException("Missing legacy render-only ground filter");
+    }
+
+    private static void mobAnimation(ClassNode owner) {
+        var animate = method(owner, "animate");
+        for (var insn : animate.instructions.toArray()) {
+            if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "WorldSystem")
+                    && call.name.equals("active") && call.desc.equals("(DDD)Z")) {
+                var actor = new InsnList();
+                actor.add(new VarInsnNode(ALOAD, 1));
+                actor.add(new VarInsnNode(ALOAD, 2));
+                animate.instructions.insertBefore(call, actor);
+                call.owner = MOD + "CrowdNavigation";
+                call.name = "activeAnimation";
+                call.desc = "(DDD" + EMITTER + GHOST + ")Z";
+                return;
+            }
+        }
+        throw new IllegalStateException("Missing legacy world-only animation check");
+    }
+
+    private static void polygonSurface(ClassNode owner) {
+        var commit = method(owner, "commitArea");
+        commit.instructions.clear();
+        commit.tryCatchBlocks.clear();
+        commit.localVariables = null;
+        commit.instructions.add(new MethodInsnNode(INVOKESTATIC, owner.name, "draft", "()" + LIST, false));
+        commit.instructions.add(new MethodInsnNode(INVOKESTATIC, MOD + "AreaPlacement", "commit", "(" + LIST + ")V", false));
+        commit.instructions.add(new InsnNode(RETURN));
+        var draw = method(owner, "drawRegion");
+        int heights = 0;
+        for (var insn : draw.instructions.toArray()) {
+            if (!(insn instanceof VarInsnNode height) || height.getOpcode() != FLOAD
+                    || !(height.getNext() instanceof VarInsnNode point) || point.getOpcode() != ALOAD
+                    || point.getNext().getOpcode() != ICONST_2 || height.getPrevious().getOpcode() != D2F) continue;
+            draw.instructions.insertBefore(height, new VarInsnNode(ALOAD, point.var));
+            draw.instructions.set(height, new MethodInsnNode(INVOKESTATIC, MOD + "LayoutSurface", "renderHeight", "([D)F", false));
+            heights++;
+        }
+        if (heights != 4) throw new IllegalStateException("Unexpected polygon triangle vertices: " + heights);
     }
 
     private static void sableRenderSpace(MethodNode render) {
@@ -404,7 +453,7 @@ public final class PatchSkinPacks implements Opcodes {
     public static void main(String[] args) throws Exception {
         Path output = Path.of(args[1]);
         try (ZipFile base = new ZipFile(args[0])) {
-            for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "RenderPolicy", "ClientOnly",
+            for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "MobMotion", "RenderPolicy", "ClientOnly",
                     "CrowdData$Emitter", "CrowdFlow", "CrowdBounds", "DeleteTool", "SelectionRenderer", "SelectionVisuals",
                     "PolygonTool", "SelectionTool", "ToolScreen", "ClientInit"}) {
                 String name = MOD + simpleName + ".class";
@@ -415,6 +464,7 @@ public final class PatchSkinPacks implements Opcodes {
                 switch (simpleName) {
                     case "CommonInit" -> common(node);
                     case "CrowdRenderer" -> renderer(node);
+                    case "MobMotion" -> mobAnimation(node);
                     case "RenderPolicy" -> groundShadowCamera(node);
                     case "ClientOnly" -> layoutRaycast(node);
                     case "CrowdData$Emitter" -> {
@@ -428,6 +478,7 @@ public final class PatchSkinPacks implements Opcodes {
                     case "DeleteTool", "SelectionRenderer" -> nodeGeometry(node);
                     case "PolygonTool" -> {
                         toolModifier(node);
+                        polygonSurface(node);
                         nodeGeometry(node);
                         pathEditorHook(node, "pathPoint", "place", 0, IRETURN);
                     }
