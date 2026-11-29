@@ -151,6 +151,7 @@ public final class NodeTool {
         if (edit == null || edit.movement == null || !active(mc) || !ClientCrowdStore.planningReady()) return;
         Vec3 point = ToolAim.layoutRay(mc.player, REACH);
         if (point == null || !mc.level.getWorldBorder().isWithinBounds(point.x, point.z)) return;
+        if (SablePlots.reserved(mc.level, point.x, point.z)) return;
         if (edit.movement.move(edit.target.index, new double[]{point.x, point.y, point.z})) {
             edit.movingPreview = edit.movement.preview();
         }
@@ -261,11 +262,12 @@ public final class NodeTool {
         Vec3 direction = player.getViewVector(1);
         Vec3 end = eye.add(direction.scale(REACH));
         var hit = mc.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-        double reach = hit.getType() == HitResult.Type.BLOCK ? Math.min(REACH, hit.getLocation().distanceTo(eye) + .75) : REACH;
+        double reach = hit.getType() == HitResult.Type.BLOCK
+                ? Math.min(REACH, SablePlots.project(mc.level, hit.getLocation()).distanceTo(eye) + .75) : REACH;
         String dimension = mc.level.dimension().location().toString();
         double best = Double.POSITIVE_INFINITY;
         for (var layout : CrowdData.EMITTERS) {
-            if (!dimension.equals(layout.dim) || layout == SelectionTool.activePath) continue;
+            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath) continue;
             List<double[]> controls = NodeGeometry.controls(layout);
             for (int index = 0; index < controls.size(); index++) {
                 double[] node = controls.get(index);
@@ -285,7 +287,7 @@ public final class NodeTool {
         }
         if (hover != null) return;
         for (var layout : CrowdData.EMITTERS) {
-            if (!dimension.equals(layout.dim) || layout == SelectionTool.activePath || DiffuserData.isDiffuser(layout)) continue;
+            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath || DiffuserData.isDiffuser(layout)) continue;
             var segment = LayoutSegments.aim(layout, eye, direction, reach, .65);
             if (segment == null) continue;
             double score = segment.distanceSquared() + segment.depth() * 1e-5;
@@ -330,7 +332,7 @@ public final class NodeTool {
         var matrix = pose.last().pose();
         String dimension = mc.level.dimension().location().toString();
         for (var layout : CrowdData.EMITTERS) {
-            if (!dimension.equals(layout.dim) || layout == SelectionTool.activePath) continue;
+            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath) continue;
             List<double[]> controls = NodeGeometry.controls(layout);
             boolean editing = edit != null && edit.target.layout == layout;
             if (editing && edit.movement != null) controls = edit.movement.nodes;
@@ -364,7 +366,7 @@ public final class NodeTool {
     }
 
     static boolean visibleEmitter(CrowdData.Emitter layout) {
-        return !NodeGeometry.openBoundary(layout) && SelectionVisuals.visibleEmitter(layout);
+        return layout.subLevel == null && !NodeGeometry.openBoundary(layout) && SelectionVisuals.visibleEmitter(layout);
     }
 
     static List<double[]> previewPath(CrowdData.Emitter layout) {

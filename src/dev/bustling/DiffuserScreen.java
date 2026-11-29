@@ -4,6 +4,7 @@ import static dev.bustling.Texts.tr;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.ObjDoubleConsumer;
@@ -11,19 +12,27 @@ import java.util.function.ToDoubleFunction;
 
 public final class DiffuserScreen extends UiScreen {
     private final String emitterId;
+    private final Screen parent;
     private final List<UiValue> fields = new ArrayList<>();
     private UiButton walk, redstone;
     private int col, right, topRow, pitch, valueWidth;
     private CrowdData.Emitter displayed;
 
-    private DiffuserScreen(String emitterId) {
+    private DiffuserScreen(String emitterId, Screen parent) {
         super(tr("common.device"));
         this.emitterId = emitterId;
+        this.parent = parent;
     }
 
     public static void open(String emitterId) {
-        Minecraft.getInstance().setScreen(new DiffuserScreen(emitterId));
+        open(emitterId, null);
     }
+
+    static void open(String emitterId, Screen parent) {
+        Minecraft.getInstance().setScreen(new DiffuserScreen(emitterId, parent));
+    }
+
+    @Override protected Screen parentScreen() { return parent; }
 
     CrowdData.Emitter emitter() {
         for (CrowdData.Emitter e : CrowdData.EMITTERS) {

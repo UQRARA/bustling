@@ -373,6 +373,7 @@ public class CrowdData {
         public List<double[]> polygon;
         public Map<Integer, Double> nodeRadii;
         public Boolean openBoundary;
+        public java.util.UUID subLevel;
         public double diffuserRadius, diffuserDecay, stepHeight;
         public double speed = 1, size = 1.875, spacing = .9, spread = 1.2, width = 3, alpha = .35, maxDist = 96, pushRadius = 6;
         public int diffuserLimit, density, count, groundMode;
@@ -401,6 +402,15 @@ public class CrowdData {
             public SkinWeight(String id, double weight) { this.id = id; this.weight = weight; }
         }
     }
+}
+''',
+'dev.bustling.SablePlots': '''
+import java.util.UUID;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+final class SablePlots {
+    static boolean validSpace(Level level, CrowdData.Emitter row, UUID id) { return id == null; }
+    static Vec3 project(Level level, Vec3 pos) { return pos; }
 }
 ''',
 'dev.bustling.LayoutPayloads': '''

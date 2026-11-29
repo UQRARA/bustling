@@ -394,9 +394,11 @@ public final class WorldSystem {
             String dimension = level.dimension().location().toString();
             for (CrowdData.Emitter e : CrowdData.EMITTERS) {
                 if (e == null || !e.enabled || e.count <= 0 || NodeGeometry.openBoundary(e)) continue;
+                if (e.subLevel != null && !DiffuserData.isDiffuser(e)) continue;
                 boolean legacyDimension = useEmitterCounts && (e.dim == null || e.dim.isBlank());
                 if (!legacyDimension && !dimension.equals(e.dim)) continue;
                 if (e.isLine() && (e.path == null || e.path.size() < 2)) continue;
+                if (e.subLevel == null && !SablePlots.validSpace(level, e, null)) continue;
                 GROUPS.add(e);
                 requestedTotal += e.count;
             }

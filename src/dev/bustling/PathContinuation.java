@@ -18,6 +18,7 @@ final class PathContinuation {
     static boolean place(Vec3 hit) {
         var mc = Minecraft.getInstance();
         if (mc.level == null) return false;
+        if (SablePlots.reserved(mc.level, hit.x, hit.z)) return invalid("notice.sable_devices_only");
         String dimension = mc.level.dimension().location().toString();
         var row = SelectionTool.activePath;
         if (row != null && !dimension.equals(row.dim)) {
@@ -138,7 +139,7 @@ final class PathContinuation {
         double best = .75 * .75;
         End chosen = null;
         for (var row : CrowdData.EMITTERS) {
-            if (row == active || !dimension.equals(row.dim) || !row.isLine() || row.path.size() < 2) continue;
+            if (row == active || row.subLevel != null || !dimension.equals(row.dim) || !row.isLine() || row.path.size() < 2) continue;
             if (NodeGeometry.controls(row).size() != row.path.size()) continue;
             for (int i : new int[]{0, row.path.size() - 1}) {
                 double[] p = row.path.get(i);

@@ -29,7 +29,8 @@ public final class DeviceBlocks {
         InteractionResult result = CommonHooks.onPlaceItemIntoWorld(context);
         if (result.consumesAction() && level.getBlockEntity(pos) instanceof SpawnerBlockEntity spawner) {
             disableSpawner(level, pos, spawner);
-            ServerCrowdStore.placeDiffuser(level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ());
+            ServerCrowdStore.placeDiffuser(level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ(),
+                    SablePlots.plotAt(level, pos.getX() + .5, pos.getZ() + .5));
         }
         return result;
     }

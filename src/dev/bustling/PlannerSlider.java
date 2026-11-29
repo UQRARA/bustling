@@ -3,10 +3,12 @@ package dev.bustling;
 import java.util.function.DoubleConsumer;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
 final class PlannerSlider extends AbstractSliderButton {
     private final DoubleConsumer change;
+    private String tooltip;
 
     PlannerSlider(int x, int y, int width, DoubleConsumer change) {
         super(x, y, width, 14, Component.empty(), 0);
@@ -15,8 +17,16 @@ final class PlannerSlider extends AbstractSliderButton {
 
     void sync(double current, String label, boolean enabled) {
         value = Math.clamp(current, 0, 1);
-        setMessage(Component.literal(label));
+        if (!getMessage().getString().equals(label)) setMessage(Component.literal(label));
         active = enabled;
+    }
+
+    void details(String hint) {
+        String text = getMessage().getString() + "\n" + hint;
+        if (!text.equals(tooltip)) {
+            tooltip = text;
+            setTooltip(Tooltip.create(Component.literal(text)));
+        }
     }
 
     @Override protected void updateMessage() {}

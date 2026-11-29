@@ -61,7 +61,10 @@ public final class ToolAim {
 
     public static Vec3 previewRay(Player player, double reach) {
         Minecraft mc = Minecraft.getInstance();
-        if (player == mc.player && reach == REACH && isDrawing(mc)) return current(mc).hit();
+        if (player == mc.player && reach == REACH && isDrawing(mc)) {
+            Vec3 hit = current(mc).hit();
+            return hit != null && selectionMode() != ToolConfig.Mode.DELETE && SablePlots.reserved(mc.level, hit.x, hit.z) ? null : hit;
+        }
         return layoutRay(player, reach);
     }
 
@@ -73,7 +76,12 @@ public final class ToolAim {
             if (solid != null && DiffuserClient.target(mc.level.dimension().location().toString(),
                     player.getEyePosition(), player.getViewVector(1), solid) != null) return solid;
         }
-        return layoutRay(player, reach);
+        Vec3 hit = layoutRay(player, reach);
+        if (hit != null && ToolConfig.mode == ToolConfig.Mode.AREA && SablePlots.reserved(mc.level, hit.x, hit.z)) {
+            ToolHud.notify(Texts.tr("notice.sable_devices_only"));
+            return null;
+        }
+        return hit;
     }
 
     public static Vec3 layoutRay(Player player, double reach) {
@@ -135,10 +143,15 @@ public final class ToolAim {
 
     private static CrowdData.Emitter shapeAt(String dimension, Vec3 point, boolean nearby) {
         if (point == null) return null;
+        var level = Minecraft.getInstance().level;
+        var plot = SablePlots.plotAt(level, point.x, point.z);
+        if (plot != null && (!nearby || selectionMode() != ToolConfig.Mode.DELETE)) return null;
         CrowdData.Emitter closest = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
             if (!dimension.equals(emitter.dim) || DiffuserData.isDiffuser(emitter)) continue;
+            if (emitter.subLevel != null ? !emitter.subLevel.equals(plot)
+                    : plot != null && !SablePlots.validSpace(level, emitter, plot)) continue;
             if (!nearby && (!emitter.enabled || !CrowdBounds.inside(emitter, point.x, point.z, 0))) continue;
             double distance = DeleteTool.distance(emitter, point);
             double limit = !nearby && emitter.isLine()

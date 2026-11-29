@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -156,7 +157,9 @@ public final class ServerCrowdStore {
             CrowdData.Emitter next = change.after() == null ? null : GSON.fromJson(change.after(), CrowdData.Emitter.class);
             if (next != null) {
                 next.normalizeType();
-                if (!CrowdEdits.valid(next) || !change.key().equals(CrowdEdits.key(next))) return null;
+                if (!CrowdEdits.valid(next) || !change.key().equals(CrowdEdits.key(next))
+                        || next.subLevel != null && !DiffuserData.isDiffuser(next)
+                        || !SablePlots.validSpace(sender.serverLevel(), next, next.subLevel)) return null;
             }
             if (previous == null && next == null) return null;
             if (!canEdit(sender, previous == null ? next : previous) || next != null && !canEdit(sender, next)) return null;
@@ -202,7 +205,7 @@ public final class ServerCrowdStore {
         if (!level.dimension().location().toString().equals(emitter.dim)) return false;
         if (DiffuserData.isDiffuser(emitter)) {
             BlockPos pos = BlockPos.containing(emitter.a[0], emitter.a[1] - .5, emitter.a[2]);
-            return sender.distanceToSqr(emitter.a[0], emitter.a[1] - .5, emitter.a[2]) <= MAX_DEVICE_REACH_SQUARED
+            return deviceReach(sender, emitter)
                     && level.hasChunkAt(pos) && level.mayInteract(sender, pos) && level.getBlockState(pos).is(Blocks.SPAWNER);
         }
         List<double[]> points = emitter.isLine() && !emitter.path.isEmpty() ? emitter.path
@@ -245,7 +248,7 @@ public final class ServerCrowdStore {
             if (!id.equals(e.id) || !DiffuserData.isDiffuser(e) || !DiffuserData.valid(e)
                     || !dimension.equals(e.dim)) continue;
             double centerY = e.a[1] - .5;
-            if (sender.distanceToSqr(e.a[0], centerY, e.a[2]) > MAX_DEVICE_REACH_SQUARED) return;
+            if (!deviceReach(sender, e)) return;
             BlockPos pos = BlockPos.containing(e.a[0], centerY, e.a[2]);
             if (!level.hasChunkAt(pos) || !level.mayInteract(sender, pos)) return;
             BlockState state = level.getBlockState(pos);
@@ -259,10 +262,28 @@ public final class ServerCrowdStore {
         }
     }
 
+    private static boolean deviceReach(ServerPlayer sender, CrowdData.Emitter device) {
+        if (!SablePlots.validSpace(sender.serverLevel(), device, device.subLevel)) return false;
+        var local = new Vec3(device.a[0], device.a[1] - .5, device.a[2]);
+        var pos = SablePlots.project(sender.serverLevel(), local);
+        return sender.distanceToSqr(pos.x, pos.y, pos.z) <= MAX_DEVICE_REACH_SQUARED;
+    }
+
     public static void placeDiffuser(String dimension, int x, int y, int z) {
+        placeDiffuser(dimension, x, y, z, null);
+    }
+
+    static void placeDiffuser(String dimension, int x, int y, int z, UUID subLevel) {
         String id = DiffuserData.key(dimension, x, y, z);
-        if (!writable || DEVICES.containsKey(id)) return;
+        if (!writable) return;
+        var previous = DEVICES.get(id);
+        if (previous != null) {
+            if (Objects.equals(previous.subLevel, subLevel)) return;
+            data.emitters.remove(previous);
+            PENDING_POWER.remove(id);
+        }
         CrowdData.Emitter device = DiffuserData.create(dimension, x, y, z);
+        device.subLevel = subLevel;
         DEVICES.put(id, device);
         data.emitters.add(device);
         saveDeviceChange(List.of(device), List.of());
@@ -277,7 +298,8 @@ public final class ServerCrowdStore {
     }
 
     public static boolean hasDevice(ServerLevel level, BlockPos pos) {
-        return DEVICES.containsKey(DeviceBlocks.key(level, pos));
+        var device = DEVICES.get(DeviceBlocks.key(level, pos));
+        return device != null && SablePlots.validSpace(level, device, device.subLevel);
     }
 
     public static void load() {

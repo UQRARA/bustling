@@ -5,13 +5,14 @@ import net.minecraft.world.phys.Vec3;
 
 /** Picks the displayed segment and reports its corresponding control edge. */
 final class LayoutSegments {
+    private static final PlannerDashes.Range WHOLE = new PlannerDashes.Range(0, 1);
     record Hit(int edge, double x, double y, double z, double distanceSquared, double depth) {
         double[] point() { return new double[]{x, y, z}; }
     }
 
     private LayoutSegments() {}
 
-    private static List<double[]> contour(CrowdData.Emitter layout) {
+    static List<double[]> contour(CrowdData.Emitter layout) {
         var outline = layout.isLine() ? NodeGeometry.path(layout) : NodeGeometry.polygon(layout);
         return outline == null ? NodeGeometry.controls(layout) : outline;
     }
@@ -21,20 +22,33 @@ final class LayoutSegments {
     }
 
     static Hit nearest(CrowdData.Emitter layout, double x, double z) {
+        return nearest(layout, x, z, Double.POSITIVE_INFINITY);
+    }
+
+    static PlannerDashes.Range below(double[] a, double[] b, double ceiling) {
+        if (a[1] <= ceiling && b[1] <= ceiling) return WHOLE;
+        if (a[1] > ceiling && b[1] > ceiling) return null;
+        return PlannerDashes.clipHeight(WHOLE, a[1], b[1], Double.NEGATIVE_INFINITY, ceiling);
+    }
+
+    static Hit nearest(CrowdData.Emitter layout, double x, double z, double ceiling) {
         var points = contour(layout);
         if (points.size() < 2) return null;
         Hit best = null;
         for (int i = 0; i < segmentCount(layout, points); i++) {
             var a = points.get(i);
             var b = points.get((i + 1) % points.size());
+            var range = below(a, b, ceiling);
+            if (range == null) continue;
             double sx = b[0] - a[0], sz = b[2] - a[2], lengthSquared = sx * sx + sz * sz;
             if (lengthSquared < 1e-8) continue;
-            double t = Math.clamp(((x - a[0]) * sx + (z - a[2]) * sz) / lengthSquared, 0, 1);
+            double t = Math.clamp(((x - a[0]) * sx + (z - a[2]) * sz) / lengthSquared, range.start(), range.end());
             double px = a[0] + sx * t, pz = a[2] + sz * t;
+            double py = a[1] + (b[1] - a[1]) * t;
             double dx = x - px, dz = z - pz;
             double distance = dx * dx + dz * dz;
-            if (best == null || distance < best.distanceSquared) {
-                best = new Hit(NodeGeometry.controlEdge(points, i), px, a[1] + (b[1] - a[1]) * t, pz, distance, 0);
+            if (best == null || distance < best.distanceSquared || distance == best.distanceSquared && py > best.y) {
+                best = new Hit(NodeGeometry.controlEdge(points, i), px, py, pz, distance, 0);
             }
         }
         return best;

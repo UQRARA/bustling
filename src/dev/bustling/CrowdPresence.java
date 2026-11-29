@@ -20,6 +20,7 @@ final class CrowdPresence {
 
     private static final class Seen {
         AABB box;
+        BlockPos support;
         long frame;
     }
 
@@ -32,6 +33,7 @@ final class CrowdPresence {
     }
 
     static void begin(RenderLevelStageEvent event) {
+        CrowdRenderSpace.clear();
         ClientLevel current = Minecraft.getInstance().level;
         if (level != current) {
             clear();
@@ -56,11 +58,13 @@ final class CrowdPresence {
             double reach = .4 * actor.size() * swim;
             bounds = bounds.inflate(reach, 0, reach);
         }
-        boolean visible = camera.isVisible(bounds);
+        AABB projected = CrowdRenderSpace.bounds(bounds);
+        boolean visible = camera.isVisible(projected);
         if (visible && WorldSystem.environmentEnabled) {
             Map<Integer, Seen> actors = VISIBLE.computeIfAbsent(emitter, ignored -> new HashMap<>());
             Seen seen = actors.computeIfAbsent(actor.idx(), ignored -> new Seen());
-            seen.box = bounds;
+            seen.box = projected;
+            seen.support = BlockPos.containing(actor.x(), actor.y(), actor.z());
             seen.frame = frame;
         } else if (!visible) {
             Map<Integer, Seen> actors = VISIBLE.get(emitter);
@@ -69,17 +73,17 @@ final class CrowdPresence {
         return visible;
     }
 
-    static boolean outsideSpawnView(double x, double y, double z, float size) {
+    static boolean outsideSpawnView(double x, double y, double z, float size, SablePlots.Frame space) {
         if (frustum == null) return false;
         double halfWidth = .45 * (size / 1.875) + SPAWN_MARGIN;
-        return !frustum.isVisible(new AABB(x - halfWidth, y - SPAWN_MARGIN, z - halfWidth,
-                x + halfWidth, y + size + SPAWN_MARGIN, z + halfWidth));
+        var box = new AABB(x - halfWidth, y - SPAWN_MARGIN, z - halfWidth,
+                x + halfWidth, y + size + SPAWN_MARGIN, z + halfWidth);
+        return !frustum.isVisible(CrowdRenderSpace.bounds(box, space));
     }
 
     static boolean keep(CrowdData.Emitter emitter, int index) {
         Map<Integer, Seen> actors = VISIBLE.get(emitter);
         Seen seen = actors == null ? null : actors.get(index);
-        return seen != null && frustum != null && level != null && frustum.isVisible(seen.box) && level.hasChunkAt(BlockPos.containing(
-                (seen.box.minX + seen.box.maxX) / 2, seen.box.minY, (seen.box.minZ + seen.box.maxZ) / 2));
+        return seen != null && frustum != null && level != null && frustum.isVisible(seen.box) && level.hasChunkAt(seen.support);
     }
 }
