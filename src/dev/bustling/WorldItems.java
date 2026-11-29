@@ -39,9 +39,11 @@ public final class WorldItems {
 
         if (FMLEnvironment.dist.isClient()) registerToolsTab(bus);
         bus.addListener(DiffuserPowerPayload::register);
+        bus.addListener(LayoutPayloads::register);
         NeoForge.EVENT_BUS.addListener(WorldItems::registerCommands);
         NeoForge.EVENT_BUS.addListener(DeviceBlocks::drop);
         NeoForge.EVENT_BUS.addListener(ServerCrowdStore::flushDevicePower);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdStore::checkpointIdle);
     }
 
     private static void alias(DeferredRegister<?> registry, String old, String vanilla) {

@@ -1,11 +1,13 @@
 package dev.bustling;
 
+import java.util.EnumSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 public final class CopyTool {
     private static CrowdData.Emitter template;
+    private static EnumSet<CrowdSettings.Field> captured = EnumSet.noneOf(CrowdSettings.Field.class);
     private static long actionUntil;
     private static boolean pasted;
 
@@ -18,29 +20,47 @@ public final class CopyTool {
     public static void copy(Player player) {
         Vec3 hit = ClientOnly.raycast(player, 70);
         CrowdData.Emitter target = target(player, hit);
-        if (target == null) return;
-        template = CrowdSettings.snapshot(target);
+        copySettings(target);
+    }
+
+    static boolean copySettings(CrowdData.Emitter source) {
+        if (source == null) return false;
+        var fields = CrowdSettings.clipboardFieldsFor(WorldSystem.copyFields, source);
+        if (fields.isEmpty()) {
+            ToolHud.notify(Texts.tr("copy.no_fields"));
+            return false;
+        }
+        template = CrowdSettings.snapshot(source, fields);
+        captured = fields;
         pasted = false;
         actionUntil = System.currentTimeMillis() + 2000;
         ToolUi.flash();
         ToolSounds.copied();
+        return true;
     }
 
     public static void paste(Player player) {
         if (template == null) return;
         Vec3 hit = ClientOnly.raycast(player, 70);
         CrowdData.Emitter target = target(player, hit);
-        if (target == null) return;
-        CrowdSettings.paste(target, template);
-        if (DiffuserData.isDiffuser(target) && DiffuserData.isDiffuser(template) && ClientCrowdStore.supportsDevicePower()) {
-            target.redstoneControlled = Boolean.TRUE.equals(template.redstoneControlled);
+        if (pasteSettings(target)) PasteEffects.committed(player, hit, target);
+    }
+
+    static boolean pasteSettings(CrowdData.Emitter target) {
+        if (template == null || target == null) return false;
+        var fields = captured.clone();
+        fields.retainAll(CrowdSettings.clipboardFieldsFor(WorldSystem.copyFields, target));
+        if (!ClientCrowdStore.supportsDevicePower()) fields.remove(CrowdSettings.Field.REDSTONE);
+        if (!CrowdSettings.paste(target, template, fields)) {
+            ToolHud.notify(Texts.tr("copy.no_fields"));
+            return false;
         }
         CrowdData.save();
         ToolSounds.pasted();
-        PasteEffects.committed(player, hit, target);
         pasted = true;
         actionUntil = System.currentTimeMillis() + 2000;
         ToolUi.flash();
+        return true;
     }
 
     private static CrowdData.Emitter target(Player player, Vec3 hit) {

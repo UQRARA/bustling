@@ -8,7 +8,8 @@
 ```sh
 python3 tools/compile_skin_packs.py deps/bustling-0.1.0-beta.4.jar /path/to/libraries /path/to/build-tools
 python3 tools/package_release.py deps/bustling-0.1.0-beta.4.jar
-python3 tests/run.py classes build/bustling-0.1.0-beta.19.jar /path/to/build-tools
+version=$(sed -n 's/^mod_version=//p' gradle.properties)
+python3 tests/run.py classes "build/bustling-$version.jar" /path/to/build-tools
 python3 tools/export_bb_models.py validate
 ```
 

@@ -11,12 +11,15 @@ import net.minecraft.resources.ResourceLocation;
 final class CrowdEdits {
     static final int PROTOCOL = 2;
     static final int MAX_CHANGES = 256;
+    static final int MAX_TRANSACTION = 4096;
     private static final Gson GSON = new Gson();
 
     record Key(String dimension, String id) {}
     record Change(Key key, JsonObject before, JsonObject after) {}
     record Request(long sequence, List<Change> changes) {}
     record Snapshot(List<CrowdData.Emitter> emitters, int editProtocol, long editAck, boolean editAccepted) {}
+    record Delta(long revision, boolean full, List<CrowdData.Emitter> upserts, List<Key> removals,
+                 long editAck, boolean editAccepted) {}
 
     private CrowdEdits() {}
 
@@ -47,18 +50,22 @@ final class CrowdEdits {
 
     static boolean valid(CrowdData.Emitter emitter) {
         if (emitter == null || !validKey(key(emitter)) || !point(emitter.a) || !point(emitter.b)) return false;
+        if (NodeGeometry.openBoundary(emitter) && !"region".equals(emitter.type)) return false;
         if (DiffuserData.isDiffuser(emitter)) {
             if (!DiffuserData.valid(emitter)) return false;
         } else {
             if (emitter.id.startsWith("diffuser:") || !(emitter.isLine() || "region".equals(emitter.type))) return false;
             if (emitter.isLine() && (emitter.path == null || emitter.path.size() > 1024
                     || emitter.path.stream().anyMatch(p -> !point(p)))) return false;
+            boolean open = NodeGeometry.openBoundary(emitter);
+            if (open && (emitter.polygon == null || emitter.polygon.isEmpty())) return false;
             if (emitter.polygon != null && !emitter.polygon.isEmpty()
-                    && (emitter.polygon.size() < 3 || emitter.polygon.size() > 64
-                    || emitter.polygon.stream().anyMatch(p -> !point(p)) || !CrowdBounds.validPolygon(emitter.polygon))) return false;
+                    && (emitter.polygon.size() < (open ? 2 : 3) || emitter.polygon.size() > 64
+                    || emitter.polygon.stream().anyMatch(p -> !point(p))
+                    || !(open ? PlannerTopology.simpleChain(emitter.polygon) : CrowdBounds.validPolygon(emitter.polygon)))) return false;
             if (emitter.count < 0 || emitter.count > 20_000) return false;
         }
-        return Double.isFinite(emitter.width) && Double.isFinite(emitter.size)
+        return NodeGeometry.valid(emitter) && Double.isFinite(emitter.width) && Double.isFinite(emitter.size)
                 && Double.isFinite(emitter.speed) && Double.isFinite(emitter.spread)
                 && Double.isFinite(emitter.spacing) && Double.isFinite(emitter.alpha)
                 && Double.isFinite(emitter.maxDist) && Double.isFinite(emitter.stepHeight)

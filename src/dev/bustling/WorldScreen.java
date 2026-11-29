@@ -14,13 +14,13 @@ public final class WorldScreen extends UiScreen {
     private UiValue radiusValue, totalValue, standingValue, pushRadiusValue;
     private static final int W = FRAME_W, H = FRAME_H;
     private int columnWidth, rightColumn, fieldWidth;
-    private int firstY, secondY, thirdY, fourthY, firstRuleY, secondRuleY, footerY, behaviorY, rowHeight;
+    private int firstY, secondY, thirdY, fourthY, secondRuleY, footerY, behaviorY, rowHeight;
     private int radiusWidth, standingWidth;
     private int displayedEnvironmentPercent;
     private boolean showFooter;
     private UiButton footstepsButton;
     private UiValue budgetValue;
-    private int soundY;
+    private int soundY, plannerX;
 
     public WorldScreen() { this(null); }
     public WorldScreen(Screen parent) { super(tr("common.settings")); this.parent = parent; }
@@ -38,6 +38,8 @@ public final class WorldScreen extends UiScreen {
 
     @Override protected void resetDefaults(){WorldSystem.resetDefaults();syncLocks();}
     @Override protected String resetTip(){return tr("world.reset");}
+    @Override protected boolean canReset() { return WorldSystem.performancePreset() == null; }
+    @Override protected String resetLockReason() { return tr("world.preset_lock"); }
     @Override protected void buildWidgets() {
         // Screen GUI width may be only 320; UiScreen reserves a 6px outer margin.
         // Work from its actual rectangle so the right-hand controls remain inside it.
@@ -50,7 +52,7 @@ public final class WorldScreen extends UiScreen {
         showFooter = panelH >= 182;
         secondRuleY = panelH - 31;
         footerY = panelH - 19;
-        int bodyBottom = showFooter ? secondRuleY - 4 : panelH - 4;
+        int bodyBottom = showFooter ? secondRuleY - 4 : panelH - 12;
         int rowPitch = Math.clamp((bodyBottom - 26) / 7, 12, 22);
         rowHeight = Math.min(18, rowPitch);
         firstY = Math.min(58, bodyBottom - 6 * rowPitch - rowHeight);
@@ -59,7 +61,6 @@ public final class WorldScreen extends UiScreen {
         fourthY = thirdY + rowPitch;
         behaviorY = fourthY + rowPitch;
         soundY = behaviorY + 2 * rowPitch;
-        firstRuleY = firstY - 5;
         boolean narrow = panelW < 280;
         systemButton = row(8, firstY, columnWidth, narrow ? tr("world.system_short") : tr("world.system"), UiIcons.WORLD_POWER,
                 () -> WorldSystem.setEnabled(!WorldSystem.enabled),
@@ -105,17 +106,41 @@ public final class WorldScreen extends UiScreen {
                 () -> WorldSystem.navigationBudget,
                 v -> { WorldSystem.navigationBudget = (int)Math.round(v); WorldSystem.save(); },
                 tr("world.cpu_budget_tip"));
+        int plannerSize = showFooter ? 30 : Math.min(28, rowHeight + 8);
+        plannerX = panelW - 8 - plannerSize;
+        int presetSize = Math.min(14, rowHeight);
+        int firstPreset = rightColumn + 6;
+        int presetStep = Math.min(24, (plannerX - firstPreset - presetSize - 4) / 2);
+        for (var preset : PerformancePreset.values()) {
+            addRenderableWidget(new PresetButton(px(firstPreset + preset.ordinal() * presetStep),
+                    py(soundY + (rowHeight - presetSize) / 2), presetSize, preset, () -> {
+                        WorldSystem.togglePreset(preset);
+                        syncLocks();
+                    }));
+        }
+        addRenderableWidget(new PlannerEntryButton(px(plannerX), py(soundY), plannerSize,
+                () -> MapPlannerScreen.open(this)));
         displayedEnvironmentPercent = 0;
         syncLocks();
     }
     private void syncLocks() {
         if (radiusValue == null) return;
-        pushRadiusValue.lock(!WorldSystem.avoidPlayers, tr("world.push_locked"));
-        radiusValue.lock(!WorldSystem.activeEnabled, tr("world.active_locked"));
-        budgetValue.lock(!WorldSystem.activeEnabled, tr("world.active_locked"));
-        String reason = tr("world.original_locked");
-        totalValue.lock(WorldSystem.useEmitterCounts, reason);
-        standingValue.lock(WorldSystem.useEmitterCounts, reason);
+        boolean locked = WorldSystem.performancePreset() != null;
+        String presetReason = tr("world.preset_lock");
+        systemButton.lock(locked, presetReason);
+        shadowButton.lock(locked, presetReason);
+        activityButton.lock(locked, presetReason);
+        originalButton.lock(locked, presetReason);
+        avoidButton.lock(locked, presetReason);
+        pushButton.lock(locked, presetReason);
+        environmentButton.lock(locked, presetReason);
+        footstepsButton.lock(locked, presetReason);
+        String activeReason = locked ? presetReason : tr("world.active_locked");
+        radiusValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
+        budgetValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
+        String countReason = locked ? presetReason : tr("world.original_locked");
+        totalValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
+        standingValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
     }
     private UiButton row(int x, int y, int w, String label, int icon, UiButton.Press press, String tip) {
         UiButton button = new UiButton(px(x), py(y), w, rowHeight, label, icon,
@@ -142,7 +167,6 @@ public final class WorldScreen extends UiScreen {
             environmentButton.setLabel(percent == 0 ? tr("world.environment") : tr("world.environment_percent", percent));
         }
         syncLocks();
-        UiKit.rule(gg, px(8), py(firstRuleY), panelW - 16);
         int labelInset = (rowHeight - 8) / 2;
         label(gg, tr("common.radius"), UiIcons.WORLD_ACTIVE, rightColumn, secondY + labelInset, radiusWidth);
         label(gg, tr("common.people"), UiIcons.STAT_PEOPLE, rightColumn, thirdY + labelInset, fieldWidth);
@@ -150,7 +174,7 @@ public final class WorldScreen extends UiScreen {
         label(gg, panelW < 260 ? tr("common.radius") : tr("world.push_radius"), UiIcons.BEHAVIOR_PUSH, rightColumn, behaviorY + labelInset, radiusWidth);
         label(gg, tr("world.cpu_budget"), UiIcons.WORLD_CPU, 8, soundY + labelInset, radiusWidth);
         if (showFooter) {
-            UiKit.rule(gg, px(8), py(secondRuleY), panelW - 16);
+            UiKit.rule(gg, px(8), py(secondRuleY), plannerX - 14);
             String state = !WorldSystem.enabled ? tr("world.disabled") : WorldSystem.activeEnabled
                     ? tr("common.active_radius", WorldSystem.activeRadius) : tr("world.static");
             String budget = tr("common.planned", WorldSystem.totalPlanned());

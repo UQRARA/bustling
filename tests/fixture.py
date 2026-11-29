@@ -28,6 +28,12 @@ public record BlockPos(int x, int y, int z) {
     }
 }
 ''',
+'net.minecraft.world.phys.Vec3': '''
+public class Vec3 {
+    public final double x, y, z;
+    public Vec3(double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
+}
+''',
 'net.minecraft.core.Holder': '''
 public interface Holder<T> {
     T value();
@@ -162,7 +168,9 @@ public class Minecraft {
 ''',
 'net.minecraft.client.multiplayer.ClientPacketListener': '''
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-public class ClientPacketListener { public boolean hasChannel(CustomPacketPayload.Type<?> kind) { return true; } }
+public class ClientPacketListener {
+    public boolean hasChannel(CustomPacketPayload.Type<?> kind) { return !kind.id().startsWith("layout_"); }
+}
 ''',
 'net.minecraft.world.item.Item': 'public class Item {}',
 'net.minecraft.world.item.ItemStack': '''
@@ -223,7 +231,7 @@ public class ServerLifecycleHooks {
     public static net.minecraft.server.MinecraftServer getCurrentServer() { return currentServer; }
 }
 ''',
-'dev.bustling.CrowdBounds': 'public class CrowdBounds { public static boolean validPolygon(java.util.List<double[]> points) { return true; } }',
+'dev.bustling.CrowdBounds': 'public class CrowdBounds { public static boolean validPolygon(java.util.List<double[]> points) { return true; } public static double area(java.util.List<double[]> points) { double area=0; for (int i=0; i<points.size(); i++) { var a=points.get(i); var b=points.get((i+1)%points.size()); area+=a[0]*b[2]-b[0]*a[2]; } return Math.abs(area)*.5; } }',
 'net.minecraft.server.level.ServerLevel': '''
 import dev.bustling.*;
 import net.minecraft.core.BlockPos;
@@ -338,7 +346,7 @@ public class WorldItems { public static final DeferredBlock DIFFUSER = new Defer
 ''',
 'dev.bustling.ToolConfig': '''
 public class ToolConfig {
-    public enum Mode { AREA, PATH, DELETE }
+    public enum Mode { AREA, PATH, DELETE, NODES }
     public static Mode mode = Mode.AREA;
     public static boolean pushEnabled;
     public static int slowLevel;
@@ -348,12 +356,14 @@ public class ToolConfig {
 'dev.bustling.CrowdData': '''
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import com.google.gson.Gson;
 public class CrowdData {
     public static List<Emitter> EMITTERS = new ArrayList<>();
     public static Runnable reloadListener;
     public static void applyJson(String json) { EMITTERS = new Gson().fromJson(json, Root.class).emitters; }
     public static String toJson() { Root root = new Root(); root.emitters = EMITTERS; return new Gson().toJson(root); }
+    public static void save() { ClientCrowdStore.save(); }
     public static String worldKey() { return "qa-world"; }
     public static class Root { public List<Emitter> emitters = new ArrayList<>(); }
     public static class Emitter {
@@ -361,6 +371,8 @@ public class CrowdData {
         public String dim = "minecraft:overworld";
         public double[] a = {0, 64, 0}, b = {8, 64, 8};
         public List<double[]> polygon;
+        public Map<Integer, Double> nodeRadii;
+        public Boolean openBoundary;
         public double diffuserRadius, diffuserDecay, stepHeight;
         public double speed = 1, size = 1.875, spacing = .9, spread = 1.2, width = 3, alpha = .35, maxDist = 96, pushRadius = 6;
         public int diffuserLimit, density, count, groundMode;
@@ -391,6 +403,20 @@ public class CrowdData {
     }
 }
 ''',
+'dev.bustling.LayoutPayloads': '''
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+final class LayoutPayloads {
+    static void resetServer() {}
+    record Sync(LayoutTransfer.Part part) implements CustomPacketPayload {
+        static final Type<Sync> TYPE = new Type<>("layout_sync");
+    }
+    record Edit(LayoutTransfer.Part part) implements CustomPacketPayload {
+        static final Type<Edit> TYPE = new Type<>("layout_edit");
+    }
+}
+''',
+'net.neoforged.neoforge.client.event.ClientTickEvent': 'public class ClientTickEvent { public static class Post {} }',
+'dev.bustling.ToolHud': 'public class ToolHud { public static void notify(String text) {} }',
 'dev.bustling.BustlingNet': '''
 import java.util.Map;
 import net.minecraft.server.MinecraftServer;
@@ -399,7 +425,11 @@ public class BustlingNet {
     public static int powerSyncs;
     public static Map<String, Boolean> lastPower;
     public static void broadcast() { syncs++; }
-    public static void broadcastExcept(net.minecraft.server.level.ServerPlayer player) { broadcast(); }
+    static void sendLayouts(net.minecraft.server.level.ServerPlayer player) {}
+    static void publish(CrowdEdits.Delta delta, net.minecraft.server.level.ServerPlayer sender, long sequence) {
+        if (sender != null) accepted = true;
+        broadcast();
+    }
     public static boolean accepted;
     public static void acknowledge(net.minecraft.server.level.ServerPlayer player, long sequence, boolean success) { accepted = success; }
     public static void broadcastDevicePower(MinecraftServer server, Map<String, Boolean> changes) {

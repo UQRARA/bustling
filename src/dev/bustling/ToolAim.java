@@ -11,7 +11,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /** Read-only target for the crosshair preview. Committed selections belong to the edit panel. */
 public final class ToolAim {
-    private static final double REACH = 70;
+    static final double REACH = 70;
     private static Preview preview;
 
     private ToolAim() {}
@@ -24,6 +24,7 @@ public final class ToolAim {
 
     static void beginFrame(RenderFrameEvent.Pre event) {
         preview = null;
+        NodeTool.resetAim();
     }
 
     static Preview current(Minecraft mc) {
@@ -66,7 +67,7 @@ public final class ToolAim {
 
     public static Vec3 placementRay(Player player, double reach) {
         Minecraft mc = Minecraft.getInstance();
-        if (player == null || mc.level == null) return null;
+        if (player == null || mc.level == null || ToolConfig.mode == ToolConfig.Mode.NODES) return null;
         if (ToolConfig.mode == ToolConfig.Mode.DELETE) {
             Vec3 solid = ClientOnly.raycast(player, reach);
             if (solid != null && DiffuserClient.target(mc.level.dimension().location().toString(),
@@ -96,6 +97,7 @@ public final class ToolAim {
     public static CrowdData.Emitter highlightShape(double[] point) {
         Minecraft mc = Minecraft.getInstance();
         if (!isDrawing(mc)) return PolygonTool.pickAt(point);
+        if (selectionMode() == ToolConfig.Mode.NODES) return NodeTool.highlight(mc);
         return fixedSelectionMode() ? null : current(mc).shape();
     }
 

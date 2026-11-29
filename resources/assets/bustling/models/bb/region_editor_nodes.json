@@ -1,0 +1,5 @@
+{
+  "ambientocclusion": false,
+  "parent": "bustling:bb/region_editor_path",
+  "render_type": "minecraft:solid"
+}

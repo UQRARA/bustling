@@ -57,7 +57,9 @@ public final class ToolHud {
                 case AREA -> "common.area";
                 case PATH -> "common.path";
                 case DELETE -> "common.delete";
+                case NODES -> "node.title";
             });
+            if (ToolConfig.mode == ToolConfig.Mode.NODES) return tr("hud.separator", mode, NodeTool.status(mc));
             CrowdData.Emitter target = ToolAim.current(mc).target();
             String label = group(target);
             if (ToolConfig.mode == ToolConfig.Mode.AREA && !SelectionTool.areaPoints().isEmpty()) {
@@ -84,7 +86,7 @@ public final class ToolHud {
     }
 
     private static int accent(ItemStack item){
-        if(ToolItems.isRegion(item))return switch(ToolConfig.mode){case AREA->AREA;case PATH->PATH;case DELETE->DELETE;};
+        if(ToolItems.isRegion(item))return switch(ToolConfig.mode){case AREA->AREA;case PATH->PATH;case DELETE->DELETE;case NODES->NodeTool.COLOR;};
         if(ToolItems.isObject(item))return EDIT;
         return ToolItems.isSettings(item)?WORLD:COPY;
     }
@@ -120,7 +122,8 @@ public final class ToolHud {
         String first=fit(mc.font,state,available-PADDING*2);
         boolean visible=!notice.isEmpty() && noticeWorld==mc.level && mc.level.getGameTime()<noticeUntilTick
                 && System.nanoTime()-noticeUntilNanos<0;
-        String second=visible&&availableHeight>=34?fit(mc.font,notice,available-PADDING*2):"";
+        String hint = NodeTool.active(mc) ? NodeTool.hint() : "";
+        String second=availableHeight>=34?fit(mc.font,visible ? notice : hint,available-PADDING*2):"";
         int width=Math.min(available,Math.max(mc.font.width(first),mc.font.width(second))+PADDING*2);
         int height=second.isEmpty()?20:34;
         int left=(gg.guiWidth()-width)/2;

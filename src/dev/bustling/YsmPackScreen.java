@@ -24,6 +24,7 @@ final class YsmPackScreen extends UiScreen {
     private final String groupId;
     private final String prefix;
     private final Map<Entry, UiButton> rowButtons = new LinkedHashMap<>();
+    private final PackPreview preview = new PackPreview();
     private List<Entry> entries = List.of();
     private Entry selected;
     private UiButton addButton;
@@ -186,5 +187,20 @@ final class YsmPackScreen extends UiScreen {
                 : prefix.isEmpty() ? tr("ysm_pack.select") : prefix;
         UiKit.text(gg, UiKit.ellipsis(Minecraft.getInstance().font, status, panelW - 2 * PAD),
                 px(PAD), py(27), UiTheme.muted);
+    }
+
+    @Override protected void drawTooltips(GuiGraphics g, int mouseX, int mouseY) {
+        ClientSkinPacks.Listing row = null;
+        int y = mouseY - py(LIST_TOP);
+        if (mouseX >= px(PAD) && mouseX < px(panelW - PAD) && y >= 0 && y % ROW_PITCH < 18) {
+            int index = y / ROW_PITCH;
+            if (index < visibleRows && index + offset < entries.size()) row = entries.get(index + offset).models().getFirst().listing();
+        }
+        if (!preview.draw(g, mouseX, mouseY, row)) super.drawTooltips(g, mouseX, mouseY);
+    }
+
+    @Override public void removed() {
+        preview.clear();
+        super.removed();
     }
 }

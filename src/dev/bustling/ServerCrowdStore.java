@@ -2,6 +2,7 @@ package dev.bustling;
 
 import com.google.gson.Gson;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -27,10 +28,15 @@ public final class ServerCrowdStore {
     private static final Gson GSON = new Gson();
     private static CrowdData.Root data = new CrowdData.Root();
     private static boolean writable = true;
+    private static long revision;
+    private static long journalBytes, journalChangedAt, lastCheckpointAttempt;
+    private static boolean checkpointRequired;
     private static final Map<String, CrowdData.Emitter> DEVICES = new LinkedHashMap<>();
     private static final Map<String, Boolean> PENDING_POWER = new LinkedHashMap<>();
+    private static final Map<ServerPlayer, Long> LAST_REFRESH = new WeakHashMap<>();
 
-    private record ClientEdit(long sequence, List<CrowdEdits.Change> changes, List<String> removedDiffusers) {}
+    private record ClientEdit(long sequence, List<CrowdEdits.Change> changes, List<String> removedDiffusers,
+                              boolean refresh) {}
 
     private ServerCrowdStore() {}
 
@@ -53,6 +59,12 @@ public final class ServerCrowdStore {
 
     static String networkJson(long acknowledged, boolean accepted) {
         return GSON.toJson(new CrowdEdits.Snapshot(data.emitters, CrowdEdits.PROTOCOL, acknowledged, accepted));
+    }
+
+    static long revision() { return revision; }
+
+    static CrowdEdits.Delta fullSnapshot() {
+        return new CrowdEdits.Delta(revision, true, data.emitters, List.of(), 0, true);
     }
 
     static boolean writable() {
@@ -104,43 +116,52 @@ public final class ServerCrowdStore {
     public static void handleClientEdit(String input, ServerPlayer sender) {
         if (sender == null) return;
         long sequence = 0;
-        boolean accepted = false;
+        CrowdEdits.Delta delta = null;
         try {
             ClientEdit packet = GSON.fromJson(input, ClientEdit.class);
             if (packet == null) return;
             sequence = packet.sequence();
+            if (packet.refresh() && sequence == 0) {
+                long now = System.nanoTime();
+                Long last = LAST_REFRESH.get(sender);
+                if (last == null || now - last >= 2_000_000_000L) {
+                    LAST_REFRESH.put(sender, now);
+                    BustlingNet.sendLayouts(sender);
+                }
+                return;
+            }
             if (writable && packet.removedDiffusers() != null && packet.removedDiffusers().size() == 1) {
                 removeDeviceBlock(sender, packet.removedDiffusers().getFirst());
                 return;
             }
-            accepted = writable && sequence > 0 && packet.changes() != null && !packet.changes().isEmpty()
-                    && packet.changes().size() <= CrowdEdits.MAX_CHANGES && applyChanges(sender, packet.changes());
-            if (accepted) BustlingNet.broadcastExcept(sender);
+            if (writable && sequence > 0 && packet.changes() != null && !packet.changes().isEmpty()
+                    && packet.changes().size() <= CrowdEdits.MAX_TRANSACTION) delta = applyChanges(sender, packet.changes());
         } catch (RuntimeException | IOException error) {
             System.getLogger("Bustling").log(System.Logger.Level.WARNING, "Rejected malformed crowd edit", error);
         }
-        BustlingNet.acknowledge(sender, sequence, accepted);
+        if (delta == null) BustlingNet.acknowledge(sender, sequence, false);
+        else BustlingNet.publish(delta, sender, sequence);
     }
 
-    private static boolean applyChanges(ServerPlayer sender, List<CrowdEdits.Change> changes) throws IOException {
-        if (sender.isSpectator() || !sender.getAbilities().mayBuild) return false;
+    private static CrowdEdits.Delta applyChanges(ServerPlayer sender, List<CrowdEdits.Change> changes) throws IOException {
+        if (sender.isSpectator() || !sender.getAbilities().mayBuild) return null;
         var current = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
         for (CrowdData.Emitter emitter : data.emitters) current.put(CrowdEdits.key(emitter), emitter);
         var seen = new HashSet<CrowdEdits.Key>();
         var deviceChanges = new ArrayList<CrowdData.Emitter>();
         for (CrowdEdits.Change change : changes) {
-            if (change == null || !CrowdEdits.validKey(change.key()) || !seen.add(change.key())) return false;
+            if (change == null || !CrowdEdits.validKey(change.key()) || !seen.add(change.key())) return null;
             CrowdData.Emitter previous = current.get(change.key());
-            if (!Objects.equals(change.before(), CrowdEdits.value(previous))) return false;
+            if (!Objects.equals(change.before(), CrowdEdits.value(previous))) return null;
             CrowdData.Emitter next = change.after() == null ? null : GSON.fromJson(change.after(), CrowdData.Emitter.class);
             if (next != null) {
                 next.normalizeType();
-                if (!CrowdEdits.valid(next) || !change.key().equals(CrowdEdits.key(next))) return false;
+                if (!CrowdEdits.valid(next) || !change.key().equals(CrowdEdits.key(next))) return null;
             }
-            if (previous == null && next == null) return false;
-            if (!canEdit(sender, previous == null ? next : previous) || next != null && !canEdit(sender, next)) return false;
+            if (previous == null && next == null) return null;
+            if (!canEdit(sender, previous == null ? next : previous) || next != null && !canEdit(sender, next)) return null;
             if (DiffuserData.isDiffuser(previous) || DiffuserData.isDiffuser(next)) {
-                if (!DiffuserData.isDiffuser(previous) || !DiffuserData.isDiffuser(next)) return false;
+                if (!DiffuserData.isDiffuser(previous) || !DiffuserData.isDiffuser(next)) return null;
                 var device = GSON.fromJson(GSON.toJsonTree(previous), CrowdData.Emitter.class);
                 CrowdSettings.applyDeviceSettings(device, next);
                 if (next.redstoneControlled != null) device.redstoneControlled = next.redstoneControlled;
@@ -162,10 +183,18 @@ public final class ServerCrowdStore {
         }
         CrowdData.Root next = new CrowdData.Root();
         next.emitters = new ArrayList<>(current.values());
-        persist(next);
+        var upserts = new ArrayList<CrowdData.Emitter>();
+        var removals = new ArrayList<CrowdEdits.Key>();
+        for (var change : changes) {
+            if (change.after() == null) removals.add(change.key());
+            else upserts.add(current.get(change.key()));
+        }
+        var delta = new CrowdEdits.Delta(revision + 1, false, upserts, removals, 0, true);
+        persistEdit(next, delta);
         install(next);
         for (String id : changedPowerModes) PENDING_POWER.remove(id);
-        return true;
+        revision++;
+        return delta;
     }
 
     private static boolean canEdit(ServerPlayer sender, CrowdData.Emitter emitter) {
@@ -236,13 +265,15 @@ public final class ServerCrowdStore {
         CrowdData.Emitter device = DiffuserData.create(dimension, x, y, z);
         DEVICES.put(id, device);
         data.emitters.add(device);
-        save();
+        saveDeviceChange(List.of(device), List.of());
     }
 
     public static void removeDiffuser(String id) {
-        if (!writable || DEVICES.remove(id) == null) return;
+        if (!writable) return;
+        var removed = DEVICES.remove(id);
+        if (removed == null) return;
         PENDING_POWER.remove(id);
-        if (data.emitters.removeIf(e -> DiffuserData.isDiffuser(e) && id.equals(e.id))) save();
+        if (data.emitters.remove(removed)) saveDeviceChange(List.of(), List.of(CrowdEdits.key(removed)));
     }
 
     public static boolean hasDevice(ServerLevel level, BlockPos pos) {
@@ -251,13 +282,20 @@ public final class ServerCrowdStore {
 
     public static void load() {
         writable = false;
+        revision = 0;
+        journalBytes = journalChangedAt = lastCheckpointAttempt = 0;
+        checkpointRequired = false;
+        LayoutPayloads.resetServer();
+        LAST_REFRESH.clear();
         install(new CrowdData.Root());
         PENDING_POWER.clear();
         Path path = file();
         try {
             if (!Files.notExists(path)) {
-                install(decodeSave(Files.readString(path, StandardCharsets.UTF_8)));
+                var checkpoint = decodeSave(Files.readString(path, StandardCharsets.UTF_8));
+                install(replayJournal(checkpoint, journal(path)));
             } else {
+                if (Files.exists(journal(path))) throw new IOException("Missing base layout checkpoint");
                 Path legacy = legacySource(path);
                 if (legacy != null) install(decodeSave(Files.readString(legacy, StandardCharsets.UTF_8)));
                 persist(data);
@@ -292,11 +330,55 @@ public final class ServerCrowdStore {
         return null;
     }
 
+    static Path journal(Path checkpoint) {
+        return checkpoint.resolveSibling(checkpoint.getFileName() + ".journal");
+    }
+
+    private static CrowdData.Root replayJournal(CrowdData.Root checkpoint, Path path) throws IOException {
+        var rows = new LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter>();
+        for (var emitter : checkpoint.emitters) rows.put(CrowdEdits.key(emitter), emitter);
+        journalBytes = LayoutJournal.replay(path, json -> {
+            var delta = GSON.fromJson(json, CrowdEdits.Delta.class);
+            if (delta == null || delta.full() || delta.removals() == null || delta.upserts() == null) {
+                throw new IllegalArgumentException("Invalid layout journal record");
+            }
+            for (var key : delta.removals()) {
+                if (!CrowdEdits.validKey(key)) throw new IllegalArgumentException("Invalid layout journal key");
+                rows.remove(key);
+            }
+            for (var emitter : delta.upserts()) {
+                if (!CrowdEdits.valid(emitter)) throw new IllegalArgumentException("Invalid layout journal row");
+                if (DiffuserData.isDiffuser(emitter)) {
+                    DiffuserData.refresh(emitter);
+                    if (Boolean.TRUE.equals(emitter.redstoneControlled)) emitter.enabled = false;
+                }
+                rows.put(CrowdEdits.key(emitter), emitter);
+            }
+        });
+        checkpoint.emitters = new ArrayList<>(rows.values());
+        return checkpoint;
+    }
+
+    private static void persistEdit(CrowdData.Root next, CrowdEdits.Delta delta) throws IOException {
+        if (checkpointRequired || Files.notExists(file())) {
+            compact(next);
+            return;
+        }
+        try {
+            journalBytes = LayoutJournal.append(journal(file()), GSON.toJson(delta));
+            journalChangedAt = System.nanoTime();
+        } catch (IOException error) {
+            if (error.getSuppressed().length > 0) checkpointRequired = true;
+            throw error;
+        }
+    }
+
     private static void persist(CrowdData.Root snapshot) throws IOException {
         Path path = file();
         Files.createDirectories(path.getParent());
         Path temp = path.resolveSibling("data.json.tmp");
         Files.writeString(temp, GSON.toJson(snapshot), StandardCharsets.UTF_8);
+        try (var file = FileChannel.open(temp, StandardOpenOption.WRITE)) { file.force(true); }
         try {
             Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException e) {
@@ -304,11 +386,43 @@ public final class ServerCrowdStore {
         }
     }
 
+    private static void compact(CrowdData.Root snapshot) throws IOException {
+        persist(snapshot);
+        try {
+            Files.deleteIfExists(journal(file()));
+            journalBytes = 0;
+        } catch (IOException error) {
+            // Replaying the complete journal against its checkpoint is idempotent.
+            System.getLogger("Bustling").log(System.Logger.Level.WARNING, "Could not release the layout journal", error);
+        }
+        checkpointRequired = false;
+    }
+
+    private static void saveDeviceChange(List<CrowdData.Emitter> upserts, List<CrowdEdits.Key> removals) {
+        var delta = new CrowdEdits.Delta(++revision, false, upserts, removals, 0, true);
+        try {
+            persistEdit(data, delta);
+        } catch (IOException error) {
+            checkpointRequired = true;
+            System.getLogger("Bustling").log(System.Logger.Level.ERROR, "Could not save diffusion device metadata", error);
+        }
+        // The placed block has already changed, so keep connected clients aligned with its live state.
+        BustlingNet.publish(delta, null, 0);
+    }
+
+    static void checkpointIdle(ServerTickEvent.Post event) {
+        if (!writable || !checkpointRequired && journalBytes < 4L * 1024 * 1024) return;
+        long now = System.nanoTime();
+        if (lastCheckpointAttempt != 0 && now - lastCheckpointAttempt < LayoutTransfer.TIMEOUT
+                || journalBytes < 16L * 1024 * 1024 && now - journalChangedAt < 2_000_000_000L) return;
+        lastCheckpointAttempt = now;
+        save();
+    }
+
     public static void save() {
         if (!writable) return;
         try {
-            persist(data);
-            BustlingNet.broadcast();
+            compact(data);
         } catch (IOException error) {
             System.getLogger("Bustling").log(System.Logger.Level.ERROR, "Could not save crowd metadata", error);
         }

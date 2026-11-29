@@ -160,6 +160,197 @@ public final class PatchSkinPacks implements Opcodes {
         }
     }
 
+    private static final String CONFIG = MOD + "ToolConfig";
+    private static final String MODE = "L" + CONFIG + "$Mode;";
+    private static final String LIST = "Ljava/util/List;";
+
+    private static void nodeGeometry(ClassNode owner) {
+        int reads = 0;
+        for (MethodNode method : owner.methods) {
+            String hook = switch (owner.name.substring(MOD.length())) {
+                case "CrowdBounds", "CrowdFlow", "DeleteTool" -> "NodeGeometry";
+                case "SelectionRenderer" -> method.name.equals("onRenderLevel") ? "NodeTool" : null;
+                case "PolygonTool" -> switch (method.name) {
+                    case "drawRegion" -> "NodeTool";
+                    case "distance" -> "NodeGeometry";
+                    default -> null;
+                };
+                default -> null;
+            };
+            if (hook == null) continue;
+            int polygonLocal = -1;
+            for (AbstractInsnNode insn : method.instructions.toArray()) {
+                if (insn instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
+                        && field.owner.equals(MOD + "CrowdData$Emitter") && field.desc.equals(LIST)
+                        && (field.name.equals("path") || field.name.equals("polygon"))) {
+                    String name = field.name;
+                    if (hook.equals("NodeTool")) {
+                        name = field.name.equals("path") ? "previewPath" : "previewPolygon";
+                        if (name.equals("previewPolygon") && field.getNext() instanceof VarInsnNode store
+                                && store.getOpcode() == ASTORE) polygonLocal = store.var;
+                    }
+                    method.instructions.set(field, new MethodInsnNode(INVOKESTATIC, MOD + hook, name,
+                            "(" + EMITTER + ")" + LIST, false));
+                    reads++;
+                }
+                if (owner.name.equals(MOD + "SelectionRenderer") && insn instanceof MethodInsnNode call
+                        && call.owner.equals(MOD + "SelectionVisuals") && call.name.equals("visibleEmitter")) {
+                    call.owner = MOD + "NodeTool";
+                }
+                if (method.name.equals("drawRegion") && insn instanceof MethodInsnNode call) {
+                    if (call.owner.equals(MOD + "CrowdBounds") && call.name.equals("polygon")) {
+                        call.owner = MOD + "NodeTool";
+                        call.name = "hasPolygon";
+                    }
+                    if (call.owner.equals("java/util/Map") && call.name.equals("computeIfAbsent")) {
+                        method.instructions.set(call, new MethodInsnNode(INVOKESTATIC, MOD + "NodeTool", "triangles",
+                                "(Ljava/util/Map;" + EMITTER + "Ljava/util/function/Function;)" + LIST, false));
+                    }
+                    if (call.owner.equals(MOD + "SelectionRenderer") && call.name.equals("marker")) {
+                        if (polygonLocal < 0) throw new IllegalStateException("Missing polygon contour local");
+                        marker(method, call, polygonLocal);
+                    }
+                }
+            }
+        }
+        if (reads == 0) throw new IllegalStateException("No geometry reads in " + owner.name);
+    }
+
+    private static void plannerBounds(ClassNode owner) {
+        nodeGeometry(owner);
+        for (MethodNode method : owner.methods) {
+            if (!method.name.equals("inside") && !method.name.equals("segment") && !method.name.equals("project")) continue;
+            if (!method.desc.startsWith("(" + EMITTER)) continue;
+            var enter = new LabelNode();
+            var guard = new InsnList();
+            guard.add(new VarInsnNode(ALOAD, 0));
+            guard.add(new MethodInsnNode(INVOKESTATIC, MOD + "NodeGeometry", "openBoundary", "(" + EMITTER + ")Z", false));
+            guard.add(new JumpInsnNode(IFEQ, enter));
+            boolean project = method.name.equals("project");
+            guard.add(new InsnNode(project ? ACONST_NULL : ICONST_0));
+            guard.add(new InsnNode(project ? ARETURN : IRETURN));
+            guard.add(enter);
+            guard.add(new FrameNode(F_SAME, 0, null, 0, null));
+            method.instructions.insert(guard);
+        }
+    }
+
+    private static void nodeFlow(ClassNode owner) {
+        nodeGeometry(owner);
+        MethodNode at = method(owner, "at");
+        for (AbstractInsnNode instruction : at.instructions.toArray()) {
+            if (!(instruction instanceof FieldInsnNode field) || field.getOpcode() != GETFIELD
+                    || !field.owner.equals(MOD + "CrowdFlow$State") || !field.name.equals("direction")) continue;
+            AbstractInsnNode cast = field.getNext(), offset = cast.getNext();
+            if (cast.getOpcode() != I2D || offset.getOpcode() != DMUL) {
+                throw new IllegalStateException("Unexpected flow lane offset expression");
+            }
+            InsnList hook = new InsnList();
+            hook.add(new VarInsnNode(ALOAD, 0));
+            hook.add(new VarInsnNode(DLOAD, 2));
+            hook.add(new MethodInsnNode(INVOKESTATIC, MOD + "NodeGeometry", "lane", "(D" + EMITTER + "D)D", false));
+            at.instructions.insert(offset, hook);
+            return;
+        }
+        throw new IllegalStateException("Missing flow lane offset");
+    }
+
+    private static void marker(MethodNode method, MethodInsnNode call, int contourLocal) {
+        method.instructions.insertBefore(call, new VarInsnNode(ALOAD, contourLocal));
+        call.owner = MOD + "NodeTool";
+        call.name = "markControl";
+        call.desc = call.desc.replace(")V", LIST + ")V");
+    }
+
+    private static void nodePathPreview(ClassNode owner) {
+        MethodNode draw = method(owner, "drawPath");
+        for (AbstractInsnNode insn : draw.instructions.toArray()) {
+            if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "SelectionRenderer")
+                    && call.name.equals("marker")) marker(draw, call, 3);
+        }
+    }
+
+    private static void replaceWithModeHelper(MethodNode method, String helper, String desc, AbstractInsnNode load) {
+        method.instructions.clear();
+        method.tryCatchBlocks.clear();
+        method.localVariables = null;
+        if (load != null) method.instructions.add(load);
+        method.instructions.add(new MethodInsnNode(INVOKESTATIC, MOD + "ToolModeUi", helper, desc, false));
+        method.instructions.add(new InsnNode(desc.endsWith("I") ? IRETURN : ARETURN));
+    }
+
+    private static void nodeModeTooltip(ClassNode owner) {
+        var candidates = owner.methods.stream().filter(method -> method.name.startsWith("lambda$")
+                && method.desc.equals("()Ljava/lang/String;")
+                && java.util.Arrays.stream(method.instructions.toArray()).anyMatch(PatchSkinPacks::modeField)).toList();
+        if (candidates.size() != 1) throw new IllegalStateException("Unexpected region tooltip");
+        replaceWithModeHelper(candidates.getFirst(), "currentLabel", "()Ljava/lang/String;", null);
+    }
+
+    private static boolean modeField(AbstractInsnNode insn) {
+        return insn instanceof FieldInsnNode field && field.getOpcode() == GETSTATIC
+                && field.owner.equals(CONFIG) && field.name.equals("mode");
+    }
+
+    private static void nodeModeTab(ClassNode owner) {
+        String label = "Ljava/lang/String;";
+        replaceWithModeHelper(method(owner, "modeLabel"), "label", "(" + MODE + ")" + label, new VarInsnNode(ALOAD, 0));
+        replaceWithModeHelper(method(owner, "modeTip"), "tip", "(" + MODE + ")" + label, new VarInsnNode(ALOAD, 0));
+        replaceWithModeHelper(method(owner, "modeIcon"), "icon", "(" + MODE + ")I", new VarInsnNode(ALOAD, 0));
+        replaceWithModeHelper(method(owner, "titleIcon"), "icon", "(" + MODE + ")I", new FieldInsnNode(GETSTATIC, CONFIG, "mode", MODE));
+        replaceWithModeHelper(method(owner, "accentColor"), "accent", "()I", null);
+        replaceWithModeHelper(method(owner, "backgroundMode"), "backdrop", "()" + label, null);
+        replaceWithModeHelper(method(owner, "resetLockReason"), "lockReason", "()" + label, null);
+
+        for (String name : new String[]{"buildWidgets", "drawContent"}) {
+            for (AbstractInsnNode insn : method(owner, name).instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call && call.owner.equals(CONFIG + "$Mode") && call.name.equals("values")) {
+                    call.owner = MOD + "ToolModeUi";
+                    call.name = "panelModes";
+                }
+            }
+        }
+        for (String name : new String[]{"canReset", "syncLocks", "drawContent"}) {
+            MethodNode method = method(owner, name);
+            for (AbstractInsnNode insn : method.instructions.toArray()) {
+                if (modeField(insn) && insn.getNext() instanceof FieldInsnNode compare && compare.name.equals("DELETE")) {
+                    method.instructions.set(insn, new MethodInsnNode(INVOKESTATIC, MOD + "ToolConfig", "settingsMode", "()" + MODE, false));
+                }
+                if (insn instanceof LdcInsnNode key && key.cst.equals("tool.delete_lock")
+                        && insn.getNext() instanceof MethodInsnNode translate && translate.name.equals("tr")) {
+                    method.instructions.remove(insn);
+                    method.instructions.set(translate, new MethodInsnNode(INVOKESTATIC, MOD + "ToolModeUi",
+                            "lockReason", "()Ljava/lang/String;", false));
+                }
+            }
+        }
+    }
+
+    private static void toolModifier(ClassNode owner) {
+        int count = 0;
+        for (MethodNode method : owner.methods) {
+            for (var insn : method.instructions.toArray()) {
+                if (insn instanceof MethodInsnNode call
+                        && call.owner.equals("net/minecraft/client/gui/screens/Screen")
+                        && call.name.equals("hasShiftDown") && call.desc.equals("()Z")) {
+                    call.name = "hasAltDown";
+                    count++;
+                }
+            }
+        }
+        if (count == 0) throw new IllegalStateException("No tool modifier hooks in " + owner.name);
+    }
+
+    private static void pathEditorHook(ClassNode owner, String methodName, String helper, int local, int result) {
+        MethodNode edit = method(owner, methodName);
+        edit.instructions.clear();
+        edit.tryCatchBlocks.clear();
+        edit.localVariables = null;
+        if (local >= 0) edit.instructions.add(new VarInsnNode(ALOAD, local));
+        edit.instructions.add(new MethodInsnNode(INVOKESTATIC, MOD + "PathContinuation", helper, edit.desc, false));
+        edit.instructions.add(new InsnNode(result));
+    }
+
     private static MethodNode method(ClassNode node, String name) {
         return node.methods.stream().filter(method -> method.name.equals(name)).findFirst().orElseThrow();
     }
@@ -167,7 +358,9 @@ public final class PatchSkinPacks implements Opcodes {
     public static void main(String[] args) throws Exception {
         Path output = Path.of(args[1]);
         try (ZipFile base = new ZipFile(args[0])) {
-            for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "ShadowGeometry", "ClientOnly"}) {
+            for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "ShadowGeometry", "ClientOnly",
+                    "CrowdData$Emitter", "CrowdFlow", "CrowdBounds", "DeleteTool", "SelectionRenderer", "SelectionVisuals",
+                    "PolygonTool", "SelectionTool", "ToolScreen", "ClientInit"}) {
                 String name = MOD + simpleName + ".class";
                 ClassNode node = new ClassNode();
                 try (var input = base.getInputStream(base.getEntry(name))) {
@@ -178,6 +371,37 @@ public final class PatchSkinPacks implements Opcodes {
                     case "CrowdRenderer" -> renderer(node);
                     case "ShadowGeometry" -> shadowGeometry(node);
                     case "ClientOnly" -> layoutRaycast(node);
+                    case "CrowdData$Emitter" -> {
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "nodeRadii", "Ljava/util/Map;",
+                                "Ljava/util/Map<Ljava/lang/Integer;Ljava/lang/Double;>;", null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "openBoundary", "Ljava/lang/Boolean;", null, null));
+                    }
+                    case "CrowdFlow" -> nodeFlow(node);
+                    case "CrowdBounds" -> plannerBounds(node);
+                    case "DeleteTool", "SelectionRenderer" -> nodeGeometry(node);
+                    case "PolygonTool" -> {
+                        toolModifier(node);
+                        nodeGeometry(node);
+                        pathEditorHook(node, "pathPoint", "place", 0, IRETURN);
+                    }
+                    case "SelectionTool" -> {
+                        pathEditorHook(node, "pathPoints", "preview", -1, ARETURN);
+                        pathEditorHook(node, "finishPath", "finish", 0, RETURN);
+                        MethodNode slowdown = method(node, "slowPlayerInCrowd");
+                        for (var insn : slowdown.instructions.toArray()) {
+                            if (insn instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
+                                    && field.owner.equals(MOD + "CrowdData$Emitter") && field.name.equals("enabled")) {
+                                slowdown.instructions.set(field, new MethodInsnNode(INVOKESTATIC, MOD + "NodeGeometry",
+                                        "activeLayout", "(" + EMITTER + ")Z", false));
+                            }
+                        }
+                    }
+                    case "SelectionVisuals" -> nodePathPreview(node);
+                    case "ToolScreen" -> nodeModeTab(node);
+                    case "ClientInit" -> {
+                        toolModifier(node);
+                        nodeModeTooltip(node);
+                    }
                     default -> throw new IllegalStateException(simpleName);
                 }
                 var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);

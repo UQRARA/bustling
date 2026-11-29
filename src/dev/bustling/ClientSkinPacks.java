@@ -166,6 +166,11 @@ public final class ClientSkinPacks {
         return pack != null ? pack : EXAMPLES.get(id);
     }
 
+    static SkinLibrary.Skin previewSkin(String rowId) {
+        var pack = find(rowId);
+        return pack == null || pack.skins().isEmpty() ? null : pack.skins().getFirst().skin();
+    }
+
     public static SkinLibrary.Skin pickSkin(CrowdData.Emitter.MobWeight row, String group, int index) {
         LoadedPack pack = row == null ? null : find(row.id);
         if (pack == null) return null;

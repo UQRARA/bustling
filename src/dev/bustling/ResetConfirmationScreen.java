@@ -42,9 +42,9 @@ final class ResetConfirmationScreen extends Screen {
         int buttonWidth = Math.min(78, (panelWidth - 2 * gap - gap) / 2);
         int center = left + panelWidth / 2;
         addRenderableWidget(new UiButton(center - gap / 2 - buttonWidth, top + 30, buttonWidth, 18,
-                tr("common.cancel"), UiIcons.UI_CROSS, UiButton.Style.BUTTON, this::onClose).accent(accent));
-        addRenderableWidget(new UiButton(center + gap / 2, top + 30, buttonWidth, 18,
                 tr("common.confirm"), UiIcons.UI_CHECK, UiButton.Style.BUTTON, this::confirm).accent(accent));
+        addRenderableWidget(new UiButton(center + gap / 2, top + 30, buttonWidth, 18,
+                tr("common.cancel"), UiIcons.UI_CROSS, UiButton.Style.BUTTON, this::onClose).accent(accent));
     }
 
     @Override

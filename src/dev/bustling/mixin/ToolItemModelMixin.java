@@ -34,6 +34,7 @@ public abstract class ToolItemModelMixin {
                                            PoseStack pose, VertexConsumer vertices, CallbackInfo callback) {
         if (!(model instanceof ToolMotion.Part part)) return;
         callback.cancel();
+        if (!part.visible()) return;
         pose.pushPose();
         try {
             part.applyMotion(pose);

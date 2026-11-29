@@ -14,6 +14,16 @@ public final class PlayerApproachRegression {
         check(!PlayerApproach.allowsStep(2, 0, -1, 2), "diagonal trace may not cut through the ring");
         check(PlayerApproach.allowsStep(1.5, 0, .25, 0), "actor already inside can retreat");
         check(!PlayerApproach.allowsStep(1.5, 0, -.1, 0), "actor inside cannot move farther inward");
+        check(PlayerApproach.seesDirection(0, 0, 3, false), "forward player can attract a nearby actor");
+        check(!PlayerApproach.seesDirection(0, 0, -3, true), "even a tracked player cannot attract from behind");
+        check(!PlayerApproach.seesDirection(0, 3, 1, false) && PlayerApproach.seesDirection(0, 3, 1, true),
+                "an acquired target tolerates a wider angle while the actor turns");
+        check(PlayerApproach.seesDirection(Math.PI / 2, 3, 0, false), "the cone follows actor yaw");
+        check(PlayerApproach.dwellTicks(-1) == 200 && PlayerApproach.dwellTicks(1) == 100,
+                "fear completes in half the attraction dwell time");
+        check(PlayerApproach.noticeDelay(0, -1) == 200 && PlayerApproach.noticeDelay(1, -1) > 200,
+                "glances are staggered after the dwell threshold");
+        check(!PlayerApproach.perceptive(0) && PlayerApproach.perceptive(4), "only some individuals react early");
 
         WorldSystem.avoidPlayers = true;
         WorldSystem.playerRadius = -45;

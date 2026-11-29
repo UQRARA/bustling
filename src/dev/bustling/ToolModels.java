@@ -22,21 +22,25 @@ import net.neoforged.neoforge.client.event.ModelEvent;
 public final class ToolModels {
     private static final ModelResourceLocation AREA = model("region_editor_area");
     private static final ModelResourceLocation PATH = model("region_editor_path");
+    private static final ModelResourceLocation NODES = model("region_editor_nodes");
     private static final ModelResourceLocation DELETE = model("region_editor_delete");
     private static final ModelResourceLocation OBJECT = model("object_editor");
     private static final ModelResourceLocation COPY = model("copy_tool");
     private static final ModelResourceLocation COPIED = model("copy_tool_loaded");
     private static final ModelResourceLocation SETTINGS = model("client_settings");
     private static final ModelResourceLocation DEVICE = model("diffusion_device");
-    private static final List<ModelResourceLocation> MODELS = List.of(AREA, PATH, DELETE, OBJECT, COPY, COPIED, SETTINGS, DEVICE);
+    private static final List<ModelResourceLocation> MODELS = List.of(AREA, PATH, NODES, DELETE, OBJECT, COPY, COPIED, SETTINGS, DEVICE);
     private static final Map<ModelResourceLocation, List<PartDefinition>> PARTS = Map.of(
             AREA, staffParts("region_editor_area"),
             PATH, staffParts("region_editor_path"),
+            NODES, staffParts("region_editor_nodes"),
             DELETE, staffParts("region_editor_delete"),
             OBJECT, List.of(part("object_editor_lens", Movement.OBJECT_LENS)),
             SETTINGS, List.of(part("settings_gear_1", Movement.LEFT_GEAR),
                     part("settings_gear_2", Movement.CENTER_GEAR), part("settings_gear_3", Movement.RIGHT_GEAR),
-                    part("settings_lamps", Movement.LAMPS)),
+                    part("settings_lamps", Movement.LAMPS), part("settings_spark", Movement.SPARK),
+                    part("settings_spark", Movement.SPARK_TRAIL), part("settings_spark", Movement.SPARK_ACCENT),
+                    part("settings_spark", Movement.SPARK_EXTRA)),
             COPIED, List.of(part("copy_runes", Movement.RUNES)));
     private static final Map<ModelResourceLocation, BakedModel> assemblies = new HashMap<>();
 
@@ -81,6 +85,7 @@ public final class ToolModels {
             case REGION -> switch (ToolConfig.mode) {
                 case AREA -> AREA;
                 case PATH -> PATH;
+                case NODES -> NODES;
                 case DELETE -> DELETE;
             };
             case OBJECT -> OBJECT;

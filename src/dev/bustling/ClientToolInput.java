@@ -1,6 +1,7 @@
 package dev.bustling;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.Blocks;
@@ -13,7 +14,25 @@ final class ClientToolInput {
 
     static void use(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft mc = Minecraft.getInstance();
-        if (!event.isUseItem() || mc.player == null || mc.level == null || mc.screen != null) return;
+        if (mc.player == null || mc.level == null || mc.screen != null) return;
+        if (NodeTool.active(mc) && (event.isAttack() || event.isUseItem())) {
+            if (event.isUseItem()) NodeTool.resetCorner(mc);
+            cancel(event);
+            return;
+        }
+        if (!event.isUseItem()) return;
+        if (ToolConfig.mode == ToolConfig.Mode.PATH && ToolItems.isRegion(mc.player.getMainHandItem())
+                && (SelectionTool.activePath != null || Screen.hasAltDown())) {
+            cancel(event);
+            if (event.getHand() != InteractionHand.MAIN_HAND) return;
+            if (Screen.hasAltDown()) PathContinuation.step(false);
+            else {
+                SelectionTool.endPathWithFeedback();
+                ToolSounds.commit();
+                ToolHud.notify(Texts.tr("path.finished"));
+            }
+            return;
+        }
         var hand = event.getHand();
         var stack = mc.player.getItemInHand(hand);
         var kind = ToolItems.kind(stack);
@@ -38,7 +57,10 @@ final class ClientToolInput {
         switch (kind) {
             case REGION -> ClientOnly.openToolPanel(mc.player);
             case OBJECT -> ClientOnly.openEditPanel(mc.player);
-            case COPY -> CopyTool.paste(mc.player);
+            case COPY -> {
+                if (Screen.hasAltDown()) mc.setScreen(new CopyFilterScreen());
+                else CopyTool.paste(mc.player);
+            }
             case SETTINGS -> WorldHooks.openPanel.run();
             case DEVICE -> {}
         }

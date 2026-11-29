@@ -61,6 +61,15 @@ public final class CrowdStorageRegression {
         ClientCrowdStore.applyJson(ServerCrowdStore.networkJson(2, true));
         check(stored("street").density == 14, "both same-client edits are committed in order");
 
+        Path journal = ServerCrowdStore.journal(worldA);
+        check(Files.size(journal) > 0 && !Files.readString(worldA).contains("\"density\":14"),
+                "edits append to the journal without rewriting the checkpoint");
+        Files.write(journal, new byte[]{0, 0, 0}, java.nio.file.StandardOpenOption.APPEND);
+        long interrupted = Files.size(journal);
+        ServerCrowdStore.load();
+        check(stored("street").density == 14 && Files.size(journal) == interrupted - 3,
+                "reload replays acknowledged edits and trims an interrupted final write");
+
         useWorld(config.resolve("world-b"));
         check(stored("street") == null && !worldA.equals(ServerCrowdStore.file()),
                 "another world with the same old key is independently initialized");
@@ -71,6 +80,9 @@ public final class CrowdStorageRegression {
         check(!ServerCrowdStore.writable() && Files.readString(worldB).equals("{"), "bad saves are preserved");
         useWorld(config.resolve("world-a"));
         check(ServerCrowdStore.writable() && stored("street").density == 14, "returning to a valid world restores access");
+        ServerCrowdStore.save();
+        check(Files.notExists(journal) && Files.readString(worldA).contains("\"density\":14"),
+                "checkpoint merges the journal into the world file");
 
         WorldSystem.avoidBlocks = WorldSystem.avoidPlayers = false;
         WorldSystem.playerRadius = -7;

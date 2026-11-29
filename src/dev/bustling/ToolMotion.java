@@ -18,10 +18,13 @@ public final class ToolMotion {
     private static final double OPEN_SPEED = 168;
     private static final double SPEED_RESPONSE = 8;
     private static final double TURN = Math.PI * 2;
+    private static final double SPARK_LIFETIME = .27;
     private static long lastFrame;
     private static double elapsed;
     private static double gearAngle;
     private static double gearSpeed = REST_SPEED;
+    private static PerformancePreset previousPreset;
+    private static double presetStartedAt;
 
     private ToolMotion() {}
 
@@ -33,15 +36,36 @@ public final class ToolMotion {
         if (mc.level == null || mc.isPaused()) return;
         boolean open = mc.screen instanceof WorldScreen
                 || mc.screen instanceof ResetConfirmationScreen confirmation && confirmation.isForWorldSettings();
-        double target = open ? OPEN_SPEED : REST_SPEED;
+        var preset = WorldSystem.performancePreset();
+        double target = gearTarget(open, preset);
         double keep = Math.exp(-SPEED_RESPONSE * delta);
         gearAngle += target * delta + (gearSpeed - target) * (1 - keep) / SPEED_RESPONSE;
         gearSpeed = target + (gearSpeed - target) * keep;
         elapsed += delta;
+        if (preset != previousPreset) {
+            previousPreset = preset;
+            presetStartedAt = elapsed;
+        }
+    }
+
+    private static double gearTarget(boolean open, PerformancePreset preset) {
+        if (preset == null) return open ? OPEN_SPEED : REST_SPEED;
+        return open ? preset.openGearSpeed : preset.closedGearSpeed;
     }
 
     public enum Movement {
-        CRYSTAL_CORE, CRYSTAL_SHELL, LEFT_GEAR, CENTER_GEAR, RIGHT_GEAR, OBJECT_LENS, LAMPS, RUNES
+        CRYSTAL_CORE, CRYSTAL_SHELL, LEFT_GEAR, CENTER_GEAR, RIGHT_GEAR, OBJECT_LENS, LAMPS,
+        SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA, RUNES;
+
+        int sparkIndex() {
+            return switch (this) {
+                case SPARK -> 0;
+                case SPARK_TRAIL -> 1;
+                case SPARK_ACCENT -> 2;
+                case SPARK_EXTRA -> 3;
+                default -> -1;
+            };
+        }
     }
 
     static final class Assembly extends BakedModelWrapper<BakedModel> {
@@ -76,6 +100,15 @@ public final class ToolMotion {
             return originalModel;
         }
 
+        public boolean visible() {
+            int index = movement.sparkIndex();
+            if (index < 0) return true;
+            var preset = WorldSystem.performancePreset();
+            if (preset == null || index >= preset.ordinal() + 2) return false;
+            double age = sparkAge(preset, index);
+            return age >= 0 && age < SPARK_LIFETIME;
+        }
+
         public void applyMotion(PoseStack pose) {
             switch (movement) {
                 case CRYSTAL_CORE, CRYSTAL_SHELL -> {
@@ -95,13 +128,14 @@ public final class ToolMotion {
                     pose.mulPose(Axis.YP.rotationDegrees((float) (angle % 360)));
                     pose.translate(-14.55 / 16, -1.35 / 16, -centerZ / 16);
                 }
+                case SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA -> moveSpark(pose, movement.sparkIndex());
                 case OBJECT_LENS, LAMPS, RUNES -> {}
             }
         }
 
         public boolean pulses() {
             return switch (movement) {
-                case CRYSTAL_CORE, CRYSTAL_SHELL, OBJECT_LENS, LAMPS, RUNES -> true;
+                case CRYSTAL_CORE, CRYSTAL_SHELL, OBJECT_LENS, LAMPS, SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA, RUNES -> true;
                 default -> false;
             };
         }
@@ -113,6 +147,39 @@ public final class ToolMotion {
 
     private static float wave(double period, double spatialOffset, float minimum) {
         return minimum + (1 - minimum) * (float) (.5 + .5 * Math.cos(TURN * (elapsed / period - spatialOffset)));
+    }
+
+    private static void moveSpark(PoseStack pose, int index) {
+        var preset = WorldSystem.performancePreset();
+        double age = sparkAge(preset, index) / SPARK_LIFETIME;
+        double cycle = Math.floor((elapsed - presetStartedAt) / preset.blinkInterval);
+        double angle = (cycle + index) * 2.399963;
+        boolean fromLamp = (index & 1) == 0;
+        double x = (fromLamp ? 12.82 - preset.ordinal() * 1.27 : 14.55)
+                + Math.cos(angle) * ((fromLamp ? .25 : 1.3) + 2.55 * age);
+        double y = (fromLamp ? 4.45 : 2.08) + age * (3.8 - 1.55 * age);
+        double z = (fromLamp ? 12.99 : 8) + Math.sin(angle) * ((fromLamp ? .3 : 1.5) + 3.15 * age);
+        pose.translate(x / 16, y / 16, z / 16);
+        float scale = (float)((index == 0 ? 1 : .82) * (1 - age * .75));
+        pose.scale(scale, scale, scale);
+    }
+
+    private static double signalPhase(PerformancePreset preset) {
+        return Math.max(0, elapsed - presetStartedAt) % preset.blinkInterval;
+    }
+
+    private static double sparkAge(PerformancePreset preset, int index) {
+        return signalPhase(preset) - .038 * index;
+    }
+
+    private static float lampBrightness(float x) {
+        var preset = WorldSystem.performancePreset();
+        if (preset == null) return wave(1.84, x * 2.3, .23f);
+        // The held tablet presents the lamps from high to low model X.
+        var lamp = x > 12.2 / 16 ? PerformancePreset.PERFORMANCE
+                : x < 10.9 / 16 ? PerformancePreset.QUALITY : PerformancePreset.BALANCED;
+        if (lamp != preset) return .24f;
+        return signalPhase(preset) < .078 ? .48f : 1;
     }
 
     private static final class WaveLight extends VertexConsumerWrapper {
@@ -141,7 +208,11 @@ public final class ToolMotion {
                 case CRYSTAL_CORE -> wave(1.56, x * 1.5 + y * 2.2 + z * .8, .63f);
                 case CRYSTAL_SHELL -> wave(1.56, x * 1.5 + y * 2.2 + z * .8, .76f);
                 case OBJECT_LENS -> wave(2.4, z * .52, .86f);
-                case LAMPS -> wave(1.84, x * 2.3, .23f);
+                case LAMPS -> lampBrightness(x);
+                case SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA -> {
+                    var preset = WorldSystem.performancePreset();
+                    yield (float)(1 - .65 * Math.clamp(sparkAge(preset, movement.sparkIndex()) / SPARK_LIFETIME, 0, 1));
+                }
                 default -> 1;
             };
             if (movement == Movement.RUNES) {

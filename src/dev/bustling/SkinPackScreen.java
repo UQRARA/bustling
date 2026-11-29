@@ -8,9 +8,7 @@ import java.util.List;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 
 final class SkinPackScreen extends UiScreen {
     private static final int PAD = 6;
@@ -19,6 +17,7 @@ final class SkinPackScreen extends UiScreen {
     private static final int PNG_TOP = LIST_TOP + ROW_PITCH;
     private final EditScreen parent;
     private final String groupId;
+    private final PackPreview preview = new PackPreview();
     private List<ClientSkinPacks.Listing> rows = List.of();
     private int offset;
     private int visibleRows;
@@ -64,9 +63,6 @@ final class SkinPackScreen extends UiScreen {
                     .anyMatch(weight -> weight != null && row.rowId().equals(weight.id));
             button.setSelected(assigned);
             button.lock(assigned, tr("skin_pack.already_added"));
-            if (!assigned && !row.description().isBlank()) {
-                button.setTooltip(Tooltip.create(Component.literal(row.description())));
-            }
             addRenderableWidget(button);
         }
         int footer = panelH - 24;
@@ -144,5 +140,23 @@ final class SkinPackScreen extends UiScreen {
                 : rows.isEmpty() ? "skin_pack.empty" : "skin_pack.select");
         UiKit.text(gg, UiKit.ellipsis(Minecraft.getInstance().font, status, panelW - 2 * PAD),
                 px(PAD), py(27), UiTheme.muted);
+    }
+
+    @Override protected void drawTooltips(GuiGraphics g, int mouseX, int mouseY) {
+        ClientSkinPacks.Listing row = null;
+        if (mouseX >= px(PAD) && mouseX < px(panelW - PAD)) {
+            int y = mouseY - py(LIST_TOP);
+            if (y >= 0 && y % ROW_PITCH < 18) {
+                int index = y / ROW_PITCH - 1;
+                if (index == -1) row = YsmClientModels.firstListing();
+                else if (index < visibleRows && index + offset < rows.size()) row = rows.get(index + offset);
+            }
+        }
+        if (!preview.draw(g, mouseX, mouseY, row)) super.drawTooltips(g, mouseX, mouseY);
+    }
+
+    @Override public void removed() {
+        preview.clear();
+        super.removed();
     }
 }

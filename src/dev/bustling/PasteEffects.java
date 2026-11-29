@@ -100,9 +100,9 @@ public final class PasteEffects {
 
     private static Vec3 landingPoint(CrowdData.Emitter emitter, Vec3 hit) {
         if (DiffuserData.isDiffuser(emitter)) return point(emitter.a);
-        if (emitter.isLine()) return closestEdge(emitter.path, hit, false);
+        if (emitter.isLine()) return closestEdge(NodeGeometry.path(emitter), hit, false);
         if (CrowdBounds.inside(emitter, hit.x, hit.z, 0)) return hit;
-        if (CrowdBounds.polygon(emitter)) return closestEdge(emitter.polygon, hit, true);
+        if (CrowdBounds.polygon(emitter)) return closestEdge(NodeGeometry.polygon(emitter), hit, true);
         return new Vec3(Math.clamp(hit.x, Math.min(emitter.a[0], emitter.b[0]), Math.max(emitter.a[0], emitter.b[0])),
                 Math.min(emitter.a[1], emitter.b[1]),
                 Math.clamp(hit.z, Math.min(emitter.a[2], emitter.b[2]), Math.max(emitter.a[2], emitter.b[2])));
