@@ -1,6 +1,7 @@
 """Compile a clean overlay against the beta.4 release and NeoForge client libraries."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -9,11 +10,18 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 base, libs, tools = map(Path, sys.argv[1:4])
 loose = root / "classes"
-runtime = sorted(libs.rglob("*.jar"))
-game = sorted(libs.rglob("client-*-srg.jar"))
-patched = sorted(libs.rglob("neoforge-*-client.jar"))
+game_jars = set(libs.glob("net/minecraft/client/*/client-*-srg.jar"))
+neoforge_jars = set(libs.glob("net/neoforged/neoforge/*/neoforge-*.jar"))
+game = sorted(jar for jar in game_jars if re.fullmatch(r"1\.21\.1-\d+\.\d+", jar.parent.name))
+patched = sorted(
+    (jar for jar in neoforge_jars if jar.name.endswith("-client.jar") and re.fullmatch(r"21\.1\.\d+", jar.parent.name)),
+    key=lambda jar: int(jar.parent.name.rsplit(".", 1)[-1]),
+)
 if not game or not patched:
-    raise SystemExit("Pass the NeoForge 21.1.x client's installed libraries directory")
+    raise SystemExit("Pass the installed Minecraft 1.21.1 / NeoForge 21.1.x libraries directory")
+loader = patched[-1]
+runtime = sorted(set(libs.rglob("*.jar")) - game_jars - neoforge_jars)
+runtime[:0] = sorted(jar for jar in neoforge_jars if jar != loader and jar.parent == loader.parent)
 join = lambda entries: os.pathsep.join(map(str, entries))
 ecj = ["java", "-jar", str(tools / "ecj.jar"), "-21", "-proc:none", "-nowarn"]
 asm = [tools / "asm.jar", tools / "asm-tree.jar"]
@@ -24,7 +32,7 @@ with TemporaryDirectory(prefix="bustling-build-", dir=root) as temporary:
                     str(root / "tools/PatchSkinPacks.java")], check=True)
     subprocess.run(["java", "-cp", join([hook_dir, *asm]), "PatchSkinPacks",
                     str(base), str(staged)], check=True)
-    subprocess.run([*ecj, "-cp", join([staged, *patched, *game, base, *runtime]), "-d", str(staged),
+    subprocess.run([*ecj, "-cp", join([staged, loader, game[-1], base, *runtime]), "-d", str(staged),
                     *map(str, sorted((root / "src").rglob("*.java")))], check=True)
     if loose.exists():
         shutil.rmtree(loose)

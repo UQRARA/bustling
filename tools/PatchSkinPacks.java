@@ -96,25 +96,71 @@ public final class PatchSkinPacks implements Opcodes {
             throw new IllegalStateException("Unexpected crowd model, entity animation or spacing hooks");
         }
         presence(render);
+        sableRenderSpace(render);
+    }
+
+    private static void sableRenderSpace(MethodNode render) {
+        String space = MOD + "CrowdRenderSpace";
+        String vector = "net/minecraft/world/phys/Vec3";
+        String pose = "com/mojang/blaze3d/vertex/PoseStack";
+        int camera = -1, row = -1, selections = 0, coordinates = 0, translations = 0, shadows = 0;
+        boolean actor = false, lookup = false;
+        for (var insn : render.instructions.toArray()) {
+            if (insn instanceof TypeInsnNode cast && cast.getOpcode() == CHECKCAST
+                    && ("L" + cast.desc + ";").equals(EMITTER) && cast.getNext() instanceof VarInsnNode store) {
+                row = store.var;
+            } else if (insn instanceof MethodInsnNode call) {
+                if (call.owner.equals("net/minecraft/client/Camera") && call.name.equals("getPosition")
+                        && call.getNext() instanceof VarInsnNode store) {
+                    camera = store.var;
+                } else if (call.owner.equals(MOD + "CrowdNavigation") && call.name.equals("sample")) {
+                    if (camera < 0 || row < 0) throw new IllegalStateException("Missing crowd render camera or layout");
+                    var select = new InsnList();
+                    select.add(new VarInsnNode(ALOAD, row));
+                    select.add(new VarInsnNode(ALOAD, camera));
+                    select.add(new MethodInsnNode(INVOKESTATIC, space, "select", "(" + EMITTER + "L" + vector + ";)V", false));
+                    render.instructions.insertBefore(call, select);
+                    selections++;
+                } else if (call.owner.equals(MOD + "CrowdNavigation") && call.name.equals("resolve")) {
+                    actor = lookup = true;
+                } else if (call.owner.equals(PRESENCE) && call.name.equals("visible")) {
+                    lookup = false;
+                } else if (actor && call.owner.equals(pose) && call.name.equals("translate") && call.desc.equals("(DDD)V")) {
+                    render.instructions.set(call, new MethodInsnNode(INVOKESTATIC, space, "translate", "(L" + pose + ";DDD)V", false));
+                    translations++;
+                } else if (call.owner.equals(MOD + "RenderPolicy") && call.name.equals("groundShadow")) {
+                    call.owner = space;
+                    shadows++;
+                } else if (call.owner.equals(MOD + "CachedShadowCaster") && call.name.equals("endFrame")) {
+                    render.instructions.insertBefore(call, new MethodInsnNode(INVOKESTATIC, space, "clear", "()V", false));
+                }
+            } else if (lookup && insn instanceof FieldInsnNode field && field.owner.equals(vector) && field.desc.equals("D")) {
+                render.instructions.insertBefore(field, new MethodInsnNode(INVOKESTATIC, space, "camera", "(L" + vector + ";)L" + vector + ";", false));
+                coordinates++;
+            }
+        }
+        if (selections != 1 || coordinates != 3 || translations != 2 || shadows != 2) {
+            throw new IllegalStateException("Unexpected crowd transform hooks: " + selections + "/" + coordinates + "/" + translations + "/" + shadows);
+        }
+    }
+
+    private static void groundShadowCamera(ClassNode owner) {
+        var method = method(owner, "groundShadow");
+        String vector = "Lnet/minecraft/world/phys/Vec3;";
+        for (var insn : method.instructions.toArray()) {
+            if (insn instanceof MethodInsnNode call && call.owner.equals("net/minecraft/client/Camera")
+                    && call.name.equals("getPosition")) {
+                method.instructions.insert(call, new MethodInsnNode(INVOKESTATIC, MOD + "CrowdRenderSpace", "camera",
+                        "(" + vector + ")" + vector, false));
+                return;
+            }
+        }
+        throw new IllegalStateException("Missing contact shadow camera");
     }
 
     private static MethodInsnNode playerAnimation(MethodInsnNode call) {
         return new MethodInsnNode(INVOKESTATIC, ANIMATION, "renderPlayer",
                 "(L" + PLAYER_MODEL + ";" + call.desc.substring(1, call.desc.length() - 2) + "Z" + GHOST + ")V", false);
-    }
-
-    private static void shadowGeometry(ClassNode owner) {
-        MethodNode render = method(owner, "render");
-        int models = 0;
-        for (AbstractInsnNode insn : render.instructions.toArray()) {
-            if (insn instanceof MethodInsnNode call && call.owner.equals(PLAYER_MODEL) && call.name.equals("renderToBuffer")) {
-                render.instructions.insertBefore(call, new InsnNode(ICONST_0));
-                render.instructions.insertBefore(call, new VarInsnNode(ALOAD, 0));
-                render.instructions.set(call, playerAnimation(call));
-                models++;
-            }
-        }
-        if (models != 1) throw new IllegalStateException("Expected one player shadow model call");
     }
 
     private static void presence(MethodNode render) {
@@ -358,7 +404,7 @@ public final class PatchSkinPacks implements Opcodes {
     public static void main(String[] args) throws Exception {
         Path output = Path.of(args[1]);
         try (ZipFile base = new ZipFile(args[0])) {
-            for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "ShadowGeometry", "ClientOnly",
+            for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "RenderPolicy", "ClientOnly",
                     "CrowdData$Emitter", "CrowdFlow", "CrowdBounds", "DeleteTool", "SelectionRenderer", "SelectionVisuals",
                     "PolygonTool", "SelectionTool", "ToolScreen", "ClientInit"}) {
                 String name = MOD + simpleName + ".class";
@@ -369,12 +415,13 @@ public final class PatchSkinPacks implements Opcodes {
                 switch (simpleName) {
                     case "CommonInit" -> common(node);
                     case "CrowdRenderer" -> renderer(node);
-                    case "ShadowGeometry" -> shadowGeometry(node);
+                    case "RenderPolicy" -> groundShadowCamera(node);
                     case "ClientOnly" -> layoutRaycast(node);
                     case "CrowdData$Emitter" -> {
                         node.fields.add(new FieldNode(ACC_PUBLIC, "nodeRadii", "Ljava/util/Map;",
                                 "Ljava/util/Map<Ljava/lang/Integer;Ljava/lang/Double;>;", null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "openBoundary", "Ljava/lang/Boolean;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "subLevel", "Ljava/util/UUID;", null, null));
                     }
                     case "CrowdFlow" -> nodeFlow(node);
                     case "CrowdBounds" -> plannerBounds(node);

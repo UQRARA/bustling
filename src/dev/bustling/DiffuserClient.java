@@ -72,18 +72,23 @@ public final class DiffuserClient {
     }
 
     static CrowdData.Emitter target(String dimension, Vec3 eye, Vec3 direction, Vec3 hit) {
+        var level = Minecraft.getInstance().level;
+        Vec3 projected = SablePlots.project(level, hit);
         CrowdData.Emitter closest = null;
         double bestDepth = Double.POSITIVE_INFINITY, bestCenter = Double.POSITIVE_INFINITY;
-        double reach = hit == null ? 70 : Math.min(70, (hit.x - eye.x) * direction.x
-                + (hit.y - eye.y) * direction.y + (hit.z - eye.z) * direction.z + .75);
+        double reach = projected == null ? 70 : Math.min(70, projected.subtract(eye).dot(direction) + .75);
         for (CrowdData.Emitter e : CrowdData.EMITTERS) {
             if (!DiffuserData.isDiffuser(e) || !dimension.equals(e.dim) || e.a == null || e.a.length != 3) continue;
+            var frame = SablePlots.frame(level, e, true);
+            if (e.subLevel != null && frame == null) continue;
             double x = e.a[0], y = e.a[1], z = e.a[2];
             if (hit != null && hit.x == x && hit.z == z && hit.y >= y - 1 && hit.y <= y + .001) return e;
-            if ((!e.enabled && !Boolean.TRUE.equals(e.redstoneControlled)) || Math.abs(direction.y) < 1e-6) continue;
-            double depth = (y - .96 - eye.y) / direction.y;
+            Vec3 localEye = frame == null ? eye : frame.toPlot(eye);
+            Vec3 localRay = frame == null ? direction : frame.toPlotDirection(direction);
+            if ((!e.enabled && !Boolean.TRUE.equals(e.redstoneControlled)) || Math.abs(localRay.y) < 1e-6) continue;
+            double depth = (y - .96 - localEye.y) / localRay.y;
             if (depth < 0 || depth > reach || depth > bestDepth + 1e-6) continue;
-            double center = Math.hypot(eye.x + depth * direction.x - x, eye.z + depth * direction.z - z);
+            double center = Math.hypot(localEye.x + depth * localRay.x - x, localEye.z + depth * localRay.z - z);
             if (center > e.diffuserRadius || Math.abs(depth - bestDepth) <= 1e-6 && center >= bestCenter) continue;
             closest = e;
             bestDepth = depth;
@@ -117,14 +122,17 @@ public final class DiffuserClient {
                         || !DiffuserData.isDiffuser(emitter) || !dimension.equals(emitter.dim)
                         || emitter.a == null || emitter.a.length != 3) continue;
                 double x = emitter.a[0], y = emitter.a[1] - .96, z = emitter.a[2], radius = emitter.diffuserRadius;
-                if (Math.abs(camera.y - y) > 48 || Math.hypot(camera.x - x, camera.z - z) > radius + 24) continue;
+                var frame = SablePlots.frame(mc.level, emitter, true);
+                if (emitter.subLevel != null && frame == null) continue;
+                Vec3 localCamera = frame == null ? camera : frame.toPlot(camera);
+                if (Math.abs(localCamera.y - y) > 48 || Math.hypot(localCamera.x - x, localCamera.z - z) > radius + 24) continue;
                 if (vertices == null) {
                     vertices = buffers.getBuffer(type);
                     pose.pushPose();
                     pose.translate(-camera.x, -camera.y, -camera.z);
                     matrix = pose.last().pose();
                 }
-                circle(vertices, matrix, camera, x, y, z, radius, emitter == hovered ? highlighted : Ring.IDLE);
+                circle(vertices, matrix, camera, x, y, z, radius, emitter == hovered ? highlighted : Ring.IDLE, frame);
             }
         } finally {
             if (vertices != null) {
@@ -135,23 +143,29 @@ public final class DiffuserClient {
     }
 
     private static void circle(VertexConsumer vertices, Matrix4f matrix, Vec3 camera,
-                               double x, double y, double z, double radius, Ring ring) {
-        double[] previous = {x + radius, y, z};
-        double[] next = new double[3];
+                               double x, double y, double z, double radius, Ring ring, SablePlots.Frame frame) {
+        double[] center = new double[3], previous = new double[3], next = new double[3];
+        project(frame, center, x, y, z);
+        project(frame, previous, x + radius, y, z);
         for (int i = 1; i <= SEGMENTS; i++) {
-            next[0] = x + radius * X[i];
-            next[1] = y;
-            next[2] = z + radius * Z[i];
-            SelectionRenderer.quad(vertices, matrix, (float)x, (float)y, (float)z,
-                    (float)next[0], (float)y, (float)next[2],
-                    (float)previous[0], (float)y, (float)previous[2],
-                    (float)previous[0], (float)y, (float)previous[2], ring.red, ring.green, ring.blue, ring.fill);
+            project(frame, next, x + radius * X[i], y, z + radius * Z[i]);
+            SelectionRenderer.quad(vertices, matrix, (float)center[0], (float)center[1], (float)center[2],
+                    (float)next[0], (float)next[1], (float)next[2],
+                    (float)previous[0], (float)previous[1], (float)previous[2],
+                    (float)previous[0], (float)previous[1], (float)previous[2], ring.red, ring.green, ring.blue, ring.fill);
             SelectionRenderer.thickSeg(vertices, matrix, camera, previous, next, ring.red, ring.green, ring.blue, ring.outline, ring.width);
             double[] swap = previous;
             previous = next;
             next = swap;
         }
-        SelectionRenderer.thickSeg(vertices, matrix, camera, new double[]{x, y + .46, z},
-                new double[]{x + radius, y, z}, ring.red, ring.green, ring.blue, ring.outline, ring.width);
+        project(frame, center, x, y + .46, z);
+        SelectionRenderer.thickSeg(vertices, matrix, camera, center, previous, ring.red, ring.green, ring.blue, ring.outline, ring.width);
+    }
+
+    private static void project(SablePlots.Frame frame, double[] out, double x, double y, double z) {
+        Vec3 point = frame == null ? null : frame.toWorld(new Vec3(x, y, z));
+        out[0] = point == null ? x : point.x;
+        out[1] = point == null ? y : point.y;
+        out[2] = point == null ? z : point.z;
     }
 }

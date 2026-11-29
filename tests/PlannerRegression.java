@@ -31,6 +31,11 @@ public final class PlannerRegression {
         check(rounded.size() > original.path.size());
         check(LayoutSegments.nearest(original, 4, 0).edge() == 0);
         check(LayoutSegments.nearest(original, 8, 4).edge() == 1);
+        var rising = new CrowdData.Emitter("rising", "line");
+        rising.path = List.of(point(0, 64, 0), point(8, 66, 0));
+        var clipped = LayoutSegments.nearest(rising, 7, 0, 65);
+        check(clipped != null && clipped.edge() == 0 && clipped.x() == 4 && clipped.y() == 65);
+        check(LayoutSegments.nearest(rising, 7, 0, 63) == null);
         for (int i = 0; i < rounded.size() - 1; i++) {
             var start = rounded.get(i);
             var end = rounded.get(i + 1);

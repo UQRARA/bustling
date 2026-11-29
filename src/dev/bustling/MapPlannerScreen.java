@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -40,6 +41,8 @@ final class MapPlannerScreen extends UiScreen {
     private final PlannerTerrain terrain;
     private double centerX, centerZ, zoom = 1.5;
     private int ceiling, mapX, mapY, mapW, mapH, sideX, sideW;
+    private int sidebarTop, sidebarBottom, sidebarContentEnd, sidebarScroll, radiusY, nodeActionsY;
+    private final List<Integer> sidebarRows = new ArrayList<>();
     private Mode mode = Mode.SELECT;
     private PlannerLayout draft;
     private CrowdData.Emitter preview;
@@ -100,30 +103,38 @@ final class MapPlannerScreen extends UiScreen {
         mapH = Math.max(1, panelH - 68);
         int buttonWidth = (mapW - 6) / 3;
         int stride = buttonWidth + 3;
-        selectButton = button(mapX, py(27), buttonWidth, tr("planner.select"), UiIcons.ACT_PICK, () -> switchMode(Mode.SELECT));
-        pathButton = button(mapX + stride, py(27), buttonWidth, tr("common.path"), UiIcons.MODE_PATH, () -> switchMode(Mode.PATH));
-        areaButton = button(mapX + 2 * stride, py(27), buttonWidth, tr("common.area"), UiIcons.MODE_AREA, () -> switchMode(Mode.AREA));
+        selectButton = button(mapX, py(27), buttonWidth, tr("planner.select"), UiIcons.ACT_PICK, () -> switchMode(Mode.SELECT))
+                .tip(tr("planner.select_tip"));
+        pathButton = button(mapX + stride, py(27), buttonWidth, tr("common.path"), UiIcons.MODE_PATH, () -> switchMode(Mode.PATH))
+                .tip(tr("planner.path_tip"));
+        areaButton = button(mapX + 2 * stride, py(27), buttonWidth, tr("common.area"), UiIcons.MODE_AREA, () -> switchMode(Mode.AREA))
+                .tip(tr("planner.area_tip"));
         int side = sideX + 4, inner = sideW - 8;
+        int actionsY = panelH - 36;
+        sidebarTop = py(100);
+        sidebarBottom = py(actionsY - 3);
+        sidebarScroll = 0;
+        boolean compact = panelH < 186;
+        radiusY = py(compact ? 101 : 111);
+        nodeActionsY = py(compact ? 80 : 130);
         button(sideX + sideW - 20, py(27), 19, "", UiIcons.ACT_PICK, this::centerPlayer).tip(tr("planner.center"));
         sliceSlider = addRenderableWidget(new PlannerSlider(side, py(61), inner, this::setCeiling));
         sliceSlider.setTooltip(Tooltip.create(Component.literal(tr("planner.slice_tip"))));
-        radiusSlider = addRenderableWidget(new PlannerSlider(side, py(111), inner, this::setRadius));
-        radiusSlider.setTooltip(Tooltip.create(Component.literal(tr("planner.radius_tip"))));
+        radiusSlider = addRenderableWidget(new PlannerSlider(side, radiusY, inner, this::setRadius));
         int third = (inner - 6) / 3;
-        connectButton = button(side, py(130), third, tr("planner.join"), UiIcons.NAV_RIGHT, () -> setNodeAction(NodeAction.JOIN))
+        connectButton = button(side, nodeActionsY, third, tr("planner.join"), UiIcons.NAV_RIGHT, () -> setNodeAction(NodeAction.JOIN))
                 .tip(tr("planner.join_tip"));
-        mergeButton = button(side + third + 3, py(130), third, tr("planner.merge"), UiIcons.ACT_PICK, () -> setNodeAction(NodeAction.MERGE))
+        mergeButton = button(side + third + 3, nodeActionsY, third, tr("planner.merge"), UiIcons.ACT_PICK, () -> setNodeAction(NodeAction.MERGE))
                 .tip(tr("planner.merge_tip"));
-        disconnectButton = button(side + 2 * (third + 3), py(130), third, tr("planner.cut"), UiIcons.ACT_CLEAR, this::disconnect)
+        disconnectButton = button(side + 2 * (third + 3), nodeActionsY, third, tr("planner.cut"), UiIcons.ACT_CLEAR, this::disconnect)
                 .tip(tr("planner.cut_tip"));
         insertButton = button(side, py(27), inner - 20, tr("planner.insert"), UiIcons.ACT_PLUS, this::toggleInsert).tip(tr("planner.insert_tip"));
         importButton = ClientCrowdStore.canImportLegacy()
-                ? button(side, py(132), inner, tr("planner.import"), UiIcons.ACT_FOLDER, this::importLegacy).tip(tr("planner.import_tip")) : null;
-        int actionsY = Math.max(169, panelH - 41);
-        int actionWidth = (sideW - 12) / 2;
-        saveButton = button(side, py(actionsY), actionWidth, tr("planner.finish"), UiIcons.UI_CHECK, this::finishDrawing);
-        cancelButton = button(sideX + 8 + actionWidth, py(actionsY), actionWidth, tr("common.cancel"), UiIcons.UI_CROSS, this::cancelDraft);
-        inspector = new PlannerInspector(this, side, py(81), inner, py(actionsY - 2));
+                ? button(side, py(panelH < 186 ? 81 : 132), inner, tr("planner.import"), UiIcons.ACT_FOLDER, this::importLegacy)
+                        .tip(tr("planner.import_tip")) : null;
+        saveButton = button(side, py(actionsY), inner, tr("planner.finish"), UiIcons.UI_CHECK, this::finishDrawing);
+        cancelButton = button(side, py(actionsY), inner, tr("planner.clear_selection"), UiIcons.UI_CROSS, this::clearSelection);
+        inspector = new PlannerInspector(this, side, py(81), inner);
         updateControls();
     }
 
@@ -133,6 +144,37 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     void addOption(UiValue option) { addRenderableWidget(option); }
+
+    void resetSidebarScroll() { sidebarScroll = 0; }
+
+    void placeSidebarWidget(AbstractWidget widget, int y, boolean shown) {
+        widget.setY(y - sidebarScroll);
+        if (shown) {
+            sidebarRows.add(y);
+            sidebarContentEnd = Math.max(sidebarContentEnd, y + widget.getHeight());
+        }
+        widget.visible = shown && widget.getY() >= sidebarTop && widget.getY() + widget.getHeight() <= sidebarBottom;
+        if (!widget.visible && getFocused() == widget) {
+            cancelFocusedValue();
+            setFocused(null);
+        }
+    }
+
+    private boolean scrollSidebar(double x, double y, double delta) {
+        int maximum = sidebarContentEnd - sidebarBottom;
+        if (delta == 0 || x < sideX || x >= sideX + sideW || y < sidebarTop || y >= sidebarBottom) return false;
+        if (maximum <= 0) return true;
+        int next = delta > 0 ? 0 : maximum;
+        for (int row : sidebarRows) {
+            int offset = Math.clamp(row - sidebarTop, 0, maximum);
+            if (delta > 0 && offset < sidebarScroll) next = Math.max(next, offset);
+            else if (delta < 0 && offset > sidebarScroll) next = Math.min(next, offset);
+        }
+        cancelFocusedValue();
+        sidebarScroll = next;
+        updateControls();
+        return true;
+    }
 
     @Override public void tick() {
         if (minecraft.level != world || minecraft.player == null) {
@@ -149,9 +191,26 @@ final class MapPlannerScreen extends UiScreen {
 
     private int bottomY() { return world.getMinBuildHeight(); }
     private int topY() { return world.getMaxBuildHeight() - 1; }
+    private double layoutCeiling() { return ceiling == topY() ? Double.POSITIVE_INFINITY : ceiling + 1.0001; }
 
     private void setCeiling(double value) {
-        ceiling = bottomY() + (int)Math.round(value * (topY() - bottomY()));
+        changeCeiling(bottomY() + (int)Math.round(value * (topY() - bottomY())));
+    }
+
+    private void changeCeiling(int value) {
+        ceiling = Math.clamp(value, bottomY(), topY());
+        if (!drawing() && (draft != null && !hasExposedPoint(preview)
+                || diffuserId != null && !hasExposedPoint(row(diffuserId)))) {
+            draft = null;
+            resetSelection();
+            return;
+        }
+        if (draft != null && selectedNode >= 0 && draft.nodes.get(selectedNode)[1] > layoutCeiling()) {
+            selectedNode = -1;
+            dragNode = -1;
+            nodeAction = NodeAction.NONE;
+        }
+        boxSelection.removeIf(id -> !hasExposedPoint(row(id)));
         notice = "";
         updateControls();
     }
@@ -223,12 +282,9 @@ final class MapPlannerScreen extends UiScreen {
         resetSelection();
     }
 
-    private void cancelDraft() {
-        if (drawing()) finishDrawing();
-        else {
-            draft = null;
-            resetSelection();
-        }
+    private void clearSelection() {
+        draft = null;
+        resetSelection();
     }
 
     private void resetSelection() {
@@ -238,6 +294,7 @@ final class MapPlannerScreen extends UiScreen {
         nodeAction = NodeAction.NONE;
         boxSelection.clear();
         selectionPress = boxing = false;
+        resetSidebarScroll();
         notice = "";
         refreshPreview();
     }
@@ -330,6 +387,13 @@ final class MapPlannerScreen extends UiScreen {
         minecraft.setScreen(new EditScreen(this));
     }
 
+    void openDeviceSettings() {
+        var selected = selectedGroup();
+        if (selected != null && DiffuserData.isDiffuser(selected) && ClientCrowdStore.planningReady()) {
+            DiffuserScreen.open(selected.id, this);
+        }
+    }
+
     void updateGroup(Consumer<CrowdData.Emitter> operation) {
         var row = selectedGroup();
         if (row == null || !ClientCrowdStore.planningReady() || minecraft.level != world) return;
@@ -410,6 +474,8 @@ final class MapPlannerScreen extends UiScreen {
     void updateControls() {
         if (saveButton == null || inspector == null) return;
         boolean selected = draft != null && selectedNode >= 0;
+        sidebarRows.clear();
+        sidebarContentEnd = sidebarBottom;
         selectButton.setSelected(mode == Mode.SELECT);
         pathButton.setSelected(mode == Mode.PATH);
         areaButton.setSelected(mode == Mode.AREA);
@@ -418,21 +484,36 @@ final class MapPlannerScreen extends UiScreen {
         if (importButton != null) importButton.visible = importVisible;
         insertButton.visible = draft != null && draft.original != null && mode == Mode.SELECT && !importVisible;
         insertButton.active = insertButton.visible && ClientCrowdStore.planningReady();
-        connectButton.visible = mergeButton.visible = disconnectButton.visible = selected && mode == Mode.SELECT;
+        boolean nodeActions = selected && mode == Mode.SELECT;
+        if (nodeActionsY < sidebarTop) {
+            connectButton.visible = mergeButton.visible = disconnectButton.visible = nodeActions;
+        } else {
+            placeSidebarWidget(connectButton, nodeActionsY, nodeActions);
+            placeSidebarWidget(mergeButton, nodeActionsY, nodeActions);
+            placeSidebarWidget(disconnectButton, nodeActionsY, nodeActions);
+        }
         connectButton.active = mergeButton.active = disconnectButton.active = connectButton.visible && ClientCrowdStore.planningReady();
         connectButton.setSelected(nodeAction == NodeAction.JOIN);
         mergeButton.setSelected(nodeAction == NodeAction.MERGE);
-        saveButton.active = drawing() && draft != null && !draft.nodes.isEmpty() && ClientCrowdStore.planningReady();
+        saveButton.visible = drawing();
+        saveButton.active = saveButton.visible && draft != null && !draft.nodes.isEmpty() && ClientCrowdStore.planningReady();
+        cancelButton.visible = !drawing() && (draft != null || diffuserId != null || !boxSelection.isEmpty());
         cancelButton.active = draft != null || diffuserId != null || !boxSelection.isEmpty();
         sliceSlider.sync((ceiling - bottomY()) / (double)(topY() - bottomY()), sliceLabel(), true);
         inspector.sync(selected);
         double max = maxRadius();
         double radius = Math.min(max, displayedRadius());
-        radiusSlider.visible = draft != null && (selected || !inspector.objectPage());
+        placeSidebarWidget(radiusSlider, radiusY, draft != null && (selected || !inspector.objectPage()));
         String label = selected ? radius == 0 ? tr("planner.corner")
                 : tr("planner.radius_value", String.format(Locale.ROOT, "%.2f", radius))
                 : tr("planner.layout_radius", String.format(Locale.ROOT, "%.2f", radius));
         radiusSlider.sync(max > 0 ? radius / max : 0, label, max > 0 && radiusSlider.visible);
+        radiusSlider.details(tr("planner.radius_tip"));
+        int maximum = sidebarContentEnd - sidebarBottom;
+        if (sidebarScroll > maximum) {
+            sidebarScroll = maximum;
+            updateControls();
+        }
     }
 
     @Override protected void drawContent(GuiGraphics g, int mx, int my, float frame) {
@@ -455,9 +536,12 @@ final class MapPlannerScreen extends UiScreen {
             }
             if (preview != null) {
                 drawLayout(g, preview, draft.path ? PATH : AREA, true);
-                for (int i = 0; i < draft.nodes.size(); i++) marker(g, draft.nodes.get(i),
-                        i == selectedNode ? SELECTED : draft.path ? PATH : AREA, i == selectedNode ? 4 : 3);
-                if (selectedNode >= 0) nodeRing(g, draft.nodes.get(selectedNode));
+                for (int i = 0; i < draft.nodes.size(); i++) {
+                    var node = draft.nodes.get(i);
+                    if (node[1] <= layoutCeiling()) marker(g, node,
+                            i == selectedNode ? SELECTED : draft.path ? PATH : AREA, i == selectedNode ? 4 : 3);
+                }
+                if (selectedNode >= 0 && draft.nodes.get(selectedNode)[1] <= layoutCeiling()) nodeRing(g, draft.nodes.get(selectedNode));
             }
             if (boxing) drawBox(g);
             marker(g, new double[]{minecraft.player.getX(), 0, minecraft.player.getZ()}, 0xffa4ead7, 3);
@@ -475,17 +559,19 @@ final class MapPlannerScreen extends UiScreen {
         int x = sideX + 4;
         UiKit.text(g, sliceSlider.getMessage().getString(), x, py(51), UiTheme.text);
         inspector.draw(g);
-        if (radiusSlider.visible) UiKit.text(g, fit(radiusSlider.getMessage().getString(), sideW - 8), x, py(101),
+        if (radiusSlider.visible && radiusSlider.getY() - 10 >= sidebarTop) UiKit.text(g, fit(radiusSlider.getMessage().getString(), sideW - 8), x, radiusSlider.getY() - 10,
                 radiusSlider.active ? UiTheme.text : UiTheme.dim);
-        String selected = !boxSelection.isEmpty() ? tr("planner.selection_count", boxSelection.size())
-                : diffuserId != null ? tr("common.device")
-                : draft == null ? "" : selectedNode < 0
-                ? NodeGeometry.openBoundary(preview) ? tr("planner.open_boundary") : tr("planner.points", draft.nodes.size())
-                : tr("planner.node", selectedNode + 1, draft.nodes.size());
-        int y = selectedNode < 0 ? 78 : 86;
-        if (!selected.isEmpty() && (!boxSelection.isEmpty() || selectedNode >= 0 || NodeGeometry.openBoundary(preview))) {
-            if (selectedNode < 0 && boxSelection.isEmpty()) y = 206;
-            if (y + 12 < panelH - 38) UiKit.text(g, fit(selected, sideW - 8), x, py(y), UiTheme.muted);
+        int extent = sidebarContentEnd - sidebarBottom;
+        if (extent > 0 && sidebarBottom > sidebarTop) {
+            int track = sidebarBottom - sidebarTop, thumb = Math.min(track, Math.max(7, track * track / (extent + track)));
+            int y = sidebarTop + (track - thumb) * sidebarScroll / extent;
+            int scrollbar = sideX + sideW - 3;
+            g.fill(scrollbar, sidebarTop, scrollbar + 1, sidebarBottom, 0xff18232e);
+            g.fill(scrollbar, y, scrollbar + 1, y + thumb, 0xff92aaba);
+        }
+        if (!boxSelection.isEmpty()) {
+            String count = tr("planner.selection_count", boxSelection.size());
+            UiKit.text(g, fit(count, sideW - 8), x, py(80), UiTheme.muted);
         }
     }
 
@@ -494,13 +580,17 @@ final class MapPlannerScreen extends UiScreen {
         if (text.isEmpty()) text = notice;
         if (text.isEmpty()) text = !ClientCrowdStore.planningReady() ? tr("planner.syncing")
                 : nodeAction != NodeAction.NONE ? tr("planner.pick_target")
+                : sidebarContentEnd > sidebarBottom && mx >= sideX && mx < sideX + sideW && my >= sidebarTop
+                        && my < sidebarBottom ? tr("planner.scroll_settings")
                 : insert ? tr("planner.insert_tip")
+                : selectedNode >= 0 && !drawing() ? tr("planner.node", selectedNode + 1, draft.nodes.size()) + " · " + tr("planner.node_controls")
+                : preview != null && !drawing() && NodeGeometry.openBoundary(preview) ? tr("planner.open_boundary") + " · " + tr("planner.selected_tip")
                 : mode == Mode.SELECT && draft != null && draft.original != null ? tr("planner.selected_tip")
                 : mode == Mode.SELECT ? tr("planner.controls") : tr("planner.draw_tip");
         int y = py(panelH - 13);
         int w = panelW - 12;
         if (overMap(mx, my)) {
-            String coords = String.format(Locale.ROOT, "%d, %d", (int)Math.floor(worldX(mx)), (int)Math.floor(worldZ(my)));
+            String coords = String.format(Locale.ROOT, "X %d  Z %d", (int)Math.floor(worldX(mx)), (int)Math.floor(worldZ(my)));
             UiKit.textRight(g, coords, px(panelW - 6), y, UiTheme.muted);
             w -= font.width(coords) + 8;
         }
@@ -510,7 +600,22 @@ final class MapPlannerScreen extends UiScreen {
     String fit(String text, int w) { return UiKit.ellipsis(font, text, Math.max(0, w)); }
 
     private boolean visible(CrowdData.Emitter row) {
-        return dimension.equals(row.dim) && row != SelectionTool.activePath;
+        return dimension.equals(row.dim) && row != SelectionTool.activePath && row.subLevel == null
+                && !SablePlots.reserved(world, row.a[0], row.a[2]);
+    }
+
+    private boolean hasExposedPoint(CrowdData.Emitter row) {
+        if (row == null) return false;
+        if (DiffuserData.isDiffuser(row)) return row.a[1] <= layoutCeiling();
+        for (var point : LayoutSegments.contour(row)) if (point[1] <= layoutCeiling()) return true;
+        return false;
+    }
+
+    private boolean fullyExposed(List<double[]> points) {
+        double cut = layoutCeiling();
+        if (Double.isInfinite(cut)) return true;
+        for (var point : points) if (point[1] > cut) return false;
+        return true;
     }
 
     private void grid(GuiGraphics g) {
@@ -535,9 +640,8 @@ final class MapPlannerScreen extends UiScreen {
 
     private void fillArea(GuiGraphics g, CrowdData.Emitter row, boolean selected) {
         if (row.isLine() || DiffuserData.isDiffuser(row) || NodeGeometry.openBoundary(row)) return;
-        var contour = NodeGeometry.polygon(row);
-        if (contour == null) contour = NodeGeometry.controls(row);
-        if (contour.size() < 3) return;
+        var contour = LayoutSegments.contour(row);
+        if (contour.size() < 3 || !fullyExposed(contour)) return;
         var fill = fills.get(row);
         if (fill == null || row.polygon != null && fill.contour != contour) {
             fill = new Fill(contour, PolygonTool.triangulate(contour));
@@ -561,6 +665,7 @@ final class MapPlannerScreen extends UiScreen {
             int ax = sx(a[0]), ay = sy(a[2]), bx = sx(b[0]), by = sy(b[2]);
             double distance = Math.hypot((double)bx - ax, (double)by - ay);
             var clip = PlannerDashes.clip(ax, ay, bx, by, mapX - 1, mapY - 1, mapX + mapW + 1, mapY + mapH + 1);
+            clip = PlannerDashes.clipHeight(clip, a[1], b[1], Double.NEGATIVE_INFINITY, layoutCeiling());
             PlannerDashes.emit(clip, distance, phase, 14, 8, (from, to) -> line(g,
                     (int)Math.round(ax + (bx - ax) * from), (int)Math.round(ay + (by - ay) * from),
                     (int)Math.round(ax + (bx - ax) * to), (int)Math.round(ay + (by - ay) * to), 1.5f, 0xfff2f3f4));
@@ -583,13 +688,20 @@ final class MapPlannerScreen extends UiScreen {
         float thickness = row.isLine() ? (float)Math.max(1, (row.width * zoom)) : 1;
         for (int i = 1; i < n + (closeArea ? 1 : 0); i++) {
             double[] a = points.get(i - 1), b = points.get(i % n);
-            if (row.isLine() && thickness > 2) line(g, sx(a[0]), sy(a[2]), sx(b[0]), sy(b[2]), thickness, color & 0x00ffffff | 0x42000000);
-            line(g, sx(a[0]), sy(a[2]), sx(b[0]), sy(b[2]), selected ? 4 : 3, 0xb02a3542);
-            line(g, sx(a[0]), sy(a[2]), sx(b[0]), sy(b[2]), selected ? 2 : 1, color);
+            var range = LayoutSegments.below(a, b, layoutCeiling());
+            if (range == null) continue;
+            int x1 = sx(lerp(a[0], b[0], range.start())), z1 = sy(lerp(a[2], b[2], range.start()));
+            int x2 = sx(lerp(a[0], b[0], range.end())), z2 = sy(lerp(a[2], b[2], range.end()));
+            if (row.isLine() && thickness > 2) line(g, x1, z1, x2, z2, thickness, color & 0x00ffffff | 0x42000000);
+            line(g, x1, z1, x2, z2, selected ? 4 : 3, 0xb02a3542);
+            line(g, x1, z1, x2, z2, selected ? 2 : 1, color);
         }
     }
 
+    private static double lerp(double a, double b, double fraction) { return a + (b - a) * fraction; }
+
     private void drawDevice(GuiGraphics g, CrowdData.Emitter row) {
+        if (!hasExposedPoint(row)) return;
         int color = row.id.equals(diffuserId) ? SELECTED : DEVICE;
         double radius = row.diffuserRadius * zoom;
         int x = sx(row.a[0]), y = sy(row.a[2]);
@@ -646,10 +758,10 @@ final class MapPlannerScreen extends UiScreen {
 
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
         if (vertical != 0 && sliceSlider.isMouseOver(x, y)) {
-            ceiling = Math.clamp(ceiling + (vertical > 0 ? 1 : -1), bottomY(), topY());
-            notice = "";
+            changeCeiling(ceiling + (vertical > 0 ? 1 : -1));
             return true;
         }
+        if (scrollSidebar(x, y, vertical)) return true;
         if (!overMap(x, y) || vertical == 0) return super.mouseScrolled(x, y, horizontal, vertical);
         double anchorX = worldX(x), anchorZ = worldZ(y);
         zoom = Math.clamp(zoom * Math.pow(1.25, vertical), MIN_ZOOM, MAX_ZOOM);
@@ -706,6 +818,7 @@ final class MapPlannerScreen extends UiScreen {
                     resetSelection();
                 }
                 selectedNode = dragNode = node.index;
+                resetSidebarScroll();
                 pressX = x;
                 pressY = y;
                 notice = "";
@@ -839,6 +952,7 @@ final class MapPlannerScreen extends UiScreen {
     private NodeHit nodeAt(double x, double y) {
         NodeHit found = null;
         double best = NODE_PICK_PIXELS * NODE_PICK_PIXELS;
+        double highest = Double.NEGATIVE_INFINITY;
         if (draft == null) return null;
         boolean connecting = nodeAction != NodeAction.NONE;
         boolean endpoint = selectedNode >= 0 && draft.endpoint(selectedNode);
@@ -851,9 +965,11 @@ final class MapPlannerScreen extends UiScreen {
             for (int i = 0; i < controls.size(); i++) {
                 if (!selectedLayout && !connecting && (!open || i != 0 && i != controls.size() - 1)) continue;
                 double[] p = controls.get(i);
+                if (p[1] > layoutCeiling()) continue;
                 double dx = sx(p[0]) - x, dy = sy(p[2]) - y, sq = dx * dx + dy * dy;
-                if (sq >= best) continue;
+                if (sq > best || sq == best && p[1] <= highest) continue;
                 best = sq;
+                highest = p[1];
                 found = new NodeHit(row.id, i);
             }
         }
@@ -925,23 +1041,21 @@ final class MapPlannerScreen extends UiScreen {
         updateControls();
     }
 
-    private static boolean withinBox(CrowdData.Emitter row, double x1, double z1, double x2, double z2) {
+    private boolean withinBox(CrowdData.Emitter row, double x1, double z1, double x2, double z2) {
         boolean fill = !row.isLine() && !NodeGeometry.openBoundary(row);
-        var points = row.isLine() ? NodeGeometry.path(row) : NodeGeometry.polygon(row);
-        if (points == null) points = NodeGeometry.controls(row);
+        var points = LayoutSegments.contour(row);
         if (points.isEmpty()) return false;
-        if (fill && CrowdBounds.inside(row, x1, z1, 0)) return true;
+        if (fill && fullyExposed(points) && CrowdBounds.inside(row, x1, z1, 0)) return true;
         if (row.isLine()) {
             double radius = row.width * .5;
             x1 -= radius; x2 += radius; z1 -= radius; z2 += radius;
         }
-        double[][] corners = {{x1, 0, z1}, {x2, 0, z1}, {x2, 0, z2}, {x1, 0, z2}};
-        for (double[] p : points) if (p[0] >= x1 && p[0] <= x2 && p[2] >= z1 && p[2] <= z2) return true;
+        double cut = layoutCeiling();
+        for (double[] p : points) if (p[1] <= cut && p[0] >= x1 && p[0] <= x2 && p[2] >= z1 && p[2] <= z2) return true;
         for (int i = 0; i < points.size() - (fill ? 0 : 1); i++) {
             double[] a = points.get(i), b = points.get((i + 1) % points.size());
-            for (int edge = 0; edge < 4; edge++) {
-                if (PlannerTopology.intersects(a, b, corners[edge], corners[(edge + 1) % 4])) return true;
-            }
+            var horizontal = PlannerDashes.clip(a[0], a[2], b[0], b[2], x1, z1, x2, z2);
+            if (PlannerDashes.clipHeight(horizontal, a[1], b[1], Double.NEGATIVE_INFINITY, cut) != null) return true;
         }
         return false;
     }
@@ -980,10 +1094,7 @@ final class MapPlannerScreen extends UiScreen {
 
     private void insertPoint(LayoutSegments.Hit edge) {
         if (!ClientCrowdStore.planningReady()) return;
-        double[] point = terrainPoint(edge.x(), edge.z());
-        if (point == null) return;
-        point[0] = edge.x();
-        point[2] = edge.z();
+        double[] point = edge.point();
         if (draft.nearNode(point, insertionSpacing())) {
             notice = tr("planner.node_spacing");
             return;
@@ -999,27 +1110,32 @@ final class MapPlannerScreen extends UiScreen {
 
     private CrowdData.Emitter groupAt(double x, double z) {
         CrowdData.Emitter chosen = null, container = null;
-        double best = Double.POSITIVE_INFINITY;
+        double best = Double.POSITIVE_INFINITY, highest = Double.NEGATIVE_INFINITY, containerHeight = Double.NEGATIVE_INFINITY;
         double margin = Math.min(24, 8 / zoom);
         for (var row : CrowdData.EMITTERS) {
-            if (!dimension.equals(row.dim) || row == SelectionTool.activePath) continue;
-            double distance, limit = margin;
+            if (!visible(row)) continue;
+            double distance, height, limit = margin;
             if (DiffuserData.isDiffuser(row)) {
+                if (!hasExposedPoint(row)) continue;
                 double d = Math.hypot(x - row.a[0], z - row.a[2]);
                 distance = Math.min(d * .65, Math.abs(d - row.diffuserRadius));
+                height = row.a[1];
             } else {
-                var edge = LayoutSegments.nearest(row, x, z);
+                var edge = LayoutSegments.nearest(row, x, z, layoutCeiling());
                 if (edge == null) continue;
                 distance = Math.sqrt(edge.distanceSquared());
+                height = edge.y();
                 if (row.isLine()) limit += Math.max(.5, row.width) / 2;
-                else if (container == null && distance > limit
-                        && !NodeGeometry.openBoundary(row) && CrowdBounds.inside(row, x, z, 0)) {
+                else if (height > containerHeight && distance > limit
+                        && !NodeGeometry.openBoundary(row) && fullyExposed(LayoutSegments.contour(row)) && CrowdBounds.inside(row, x, z, 0)) {
                     container = row;
+                    containerHeight = height;
                 }
             }
             // Overlapping strips can both contain the stroke. Use the closest centerline as the tie-breaker.
-            if (distance > limit || distance >= best) continue;
+            if (distance > limit || distance > best || distance == best && height <= highest) continue;
             best = distance;
+            highest = height;
             chosen = row;
         }
         return chosen == null ? container : chosen;
@@ -1027,7 +1143,7 @@ final class MapPlannerScreen extends UiScreen {
 
     private void pick(double x, double z) {
         if (insert && draft != null && draft.original != null) {
-            var edge = LayoutSegments.nearest(preview, x, z);
+            var edge = LayoutSegments.nearest(preview, x, z, layoutCeiling());
             if (onLine(edge)) insertPoint(edge);
             else notice = tr("planner.insert_tip");
             return;
@@ -1041,14 +1157,16 @@ final class MapPlannerScreen extends UiScreen {
         commitGesture();
         draft = target == null || DiffuserData.isDiffuser(target) ? null : new PlannerLayout(target);
         resetSelection();
-        if (draft != null) inspector.layoutPage();
-        if (target != null && DiffuserData.isDiffuser(target)) {
-            diffuserId = target.id;
-            updateControls();
-        }
+        if (target == null) return;
+        if (DiffuserData.isDiffuser(target)) diffuserId = target.id;
+        inspector.layoutPage();
     }
 
     private double[] terrainPoint(double wx, double wz) {
+        if (SablePlots.reserved(world, wx, wz)) {
+            notice = tr("notice.sable_devices_only");
+            return null;
+        }
         int x = (int)Math.floor(wx), z = (int)Math.floor(wz);
         if (Math.abs(x) >= WORLD_LIMIT || Math.abs(z) >= WORLD_LIMIT || !world.getWorldBorder().isWithinBounds(new BlockPos(x, ceiling, z))) {
             notice = tr("planner.outside");
@@ -1120,7 +1238,7 @@ final class MapPlannerScreen extends UiScreen {
             history(key == GLFW.GLFW_KEY_Y);
             return true;
         }
-        if (!(getFocused() instanceof UiValue) && mode == Mode.SELECT
+        if (!typing && mode == Mode.SELECT
                 && ((modifiers & GLFW.GLFW_MOD_CONTROL) != 0 || Screen.hasControlDown())) {
             if (key == GLFW.GLFW_KEY_C && CopyTool.copySettings(selectedGroup())) {
                 notice = CopyTool.stateText();
@@ -1139,7 +1257,7 @@ final class MapPlannerScreen extends UiScreen {
             }
             return true;
         }
-        if (key == GLFW.GLFW_KEY_BACKSPACE && drawing()) {
+        if (key == GLFW.GLFW_KEY_BACKSPACE && drawing() && !typing) {
             history(false);
             return true;
         }

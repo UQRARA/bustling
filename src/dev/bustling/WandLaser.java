@@ -34,7 +34,7 @@ public final class WandLaser {
 
         if (shotLevel != mc.level) clear();
         shotLevel = mc.level;
-        Vec3 target = point.add(0, 0.045, 0);
+        Vec3 target = SablePlots.project(mc.level, point.add(0, 0.045, 0));
         Vec3 start = crystalOrigin(mc.player, mc.gameRenderer.getMainCamera(), target, mc.options.fov().get());
         if (shots.size() == MAX_SHOTS) shots.removeFirst();
         shots.addLast(new Shot(start, target));
