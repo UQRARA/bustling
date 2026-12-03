@@ -1,0 +1,344 @@
+{
+  "ambientocclusion": false,
+  "textures": {
+    "atlas": "bustling:block/bustling_models/tools",
+    "particle": "bustling:block/bustling_models/tools",
+    "finish": "bustling:block/bustling_models/point_glass"
+  },
+  "display": {
+    "gui": {
+      "rotation": [
+        8,
+        30,
+        -22
+      ],
+      "translation": [
+        0,
+        -1.92,
+        0
+      ],
+      "scale": [
+        0.63,
+        0.63,
+        0.63
+      ]
+    },
+    "ground": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ],
+      "scale": [
+        0.47,
+        0.47,
+        0.47
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.72,
+        0.72,
+        0.72
+      ]
+    },
+    "head": {
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "translation": [
+        0,
+        7,
+        0
+      ],
+      "scale": [
+        0.65,
+        0.65,
+        0.65
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        20
+      ],
+      "translation": [
+        -0.55,
+        1.8276,
+        -0.4104
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        -90,
+        20
+      ],
+      "translation": [
+        -0.55,
+        1.8276,
+        -0.4104
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        50
+      ],
+      "translation": [
+        -0.0,
+        0.8793,
+        -1.0479
+      ],
+      "scale": [
+        0.57,
+        0.57,
+        0.57
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        0,
+        -90,
+        50
+      ],
+      "translation": [
+        -0.0,
+        0.8793,
+        -1.0479
+      ],
+      "scale": [
+        0.57,
+        0.57,
+        0.57
+      ]
+    }
+  },
+  "elements": [
+    {
+      "from": [
+        6.5,
+        0.5,
+        6.5
+      ],
+      "to": [
+        9.5,
+        2,
+        9.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "east": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "south": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "west": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "up": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            13.0,
+            3.0,
+            16.0
+          ]
+        },
+        "down": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            13.0,
+            3.0,
+            16.0
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        6.5,
+        7.5,
+        6.5
+      ],
+      "to": [
+        9.5,
+        8.5,
+        9.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            11.0
+          ]
+        },
+        "east": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            11.0
+          ]
+        },
+        "south": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            11.0
+          ]
+        },
+        "west": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            11.0
+          ]
+        },
+        "up": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            13.0,
+            3.0,
+            16.0
+          ]
+        }
+      }
+    },
+    {
+      "from": [
+        6.5,
+        10,
+        6.5
+      ],
+      "to": [
+        9.5,
+        12,
+        9.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "east": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "south": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "west": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            10.0,
+            3.0,
+            12.0
+          ]
+        },
+        "up": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            13.0,
+            3.0,
+            16.0
+          ]
+        },
+        "down": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            13.0,
+            3.0,
+            16.0
+          ]
+        }
+      }
+    }
+  ],
+  "render_type": "minecraft:solid"
+}

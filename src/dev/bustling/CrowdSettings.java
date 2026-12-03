@@ -2,6 +2,7 @@ package dev.bustling;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -106,6 +107,8 @@ final class CrowdSettings {
                 }
                 target.skins = skins;
                 target.mobs = mobs;
+                target.equipment = source.equipment;
+                target.teams = source.teams == null ? null : List.copyOf(source.teams);
             }
             case GROUND -> {
                 target.ground = source.ground;

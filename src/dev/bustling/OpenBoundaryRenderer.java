@@ -15,7 +15,7 @@ final class OpenBoundaryRenderer {
         String dimension = mc.level.dimension().location().toString();
         boolean present = false;
         for (var row : CrowdData.EMITTERS) {
-            if (row.subLevel == null && NodeGeometry.openBoundary(row) && dimension.equals(row.dim)) {
+            if (row.subLevel == null && LayoutFilter.shows(row) && NodeGeometry.openBoundary(row) && dimension.equals(row.dim)) {
                 present = true;
                 break;
             }
@@ -32,7 +32,7 @@ final class OpenBoundaryRenderer {
         var matrix = pose.last().pose();
         try {
             for (var row : CrowdData.EMITTERS) {
-                if (row.subLevel != null || !dimension.equals(row.dim) || !NodeGeometry.openBoundary(row)) continue;
+                if (row.subLevel != null || !LayoutFilter.shows(row) || !dimension.equals(row.dim) || !NodeGeometry.openBoundary(row)) continue;
                 var points = NodeTool.previewPolygon(row);
                 if (points == null) continue;
                 double length = phase;

@@ -4,7 +4,7 @@
 
 为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.21.1 · NeoForge 21.1.x**。
 
-[下载 Beta 26](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.26) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 
@@ -26,3 +26,5 @@
 服务端保存和同步布局，各客户端自行模拟和渲染人流。联机编辑时，客户端与服务端应使用同一发行版。未安装模组的客户端可加入服务器，扩散装置显示为刷怪笼。
 
 服务端的布局存档位于当前世界的 `data/bustling.json`，运行期间的已保存编辑记录在同目录的 `bustling.json.journal`。重启会恢复日志中的完整编辑，正常停服会把这些编辑合并到主文件。备份运行中的服务器时，两份文件需一起保存。首次迁移会保留原文件。
+
+结构方块可同时导出建筑和人流布局。数据包也能给自然生成的结构登记布局。[结构与人流布局](docs/structures.md)

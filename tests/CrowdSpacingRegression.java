@@ -56,6 +56,42 @@ public final class CrowdSpacingRegression {
         grid.reserve(neighbor, .6, -.5);
         require(CrowdSpacing.approachSide(actor, nearby, 0, 0, 1, 0, -1) == 1, "packing respects neighbors' reserved steps");
         require(CrowdSpacing.approachSide(actor, java.util.List.of(), 0, 0, 1, 0, -1) == -1, "ties preserve the local direction");
+        grid.clear();
+        neighbor.formation = new Object();
+        neighbor.cohesive = true;
+        grid.add(actor, 0, 0, 0, .30, 1.875, 0, 0);
+        grid.add(neighbor, 0, 0, -1.3, .30, 1.875, 0, -1.12);
+        grid.nearby(actor, 0, 0, 0, .9, nearby);
+        var yield = CrowdSpacing.yieldForFormation(actor, nearby, 0, 0);
+        require(yield != null && Math.abs(yield.dx()) > .9,
+                "solo walkers step out of a formation lane before contact");
+        grid.reserve(neighbor, 0, -1.3);
+        neighbor.leader = true;
+        neighbor.intentZ = 1;
+        yield = CrowdSpacing.yieldForFormation(actor, nearby, 0, 0);
+        require(yield != null && yield.forwardZ() > .9,
+                "walkers clear a stationary leader's intended lane and can continue forward at a narrow door");
+        require(CrowdSpacing.blocksStep(neighbor, actor, 0, -.62, 0, .20)
+                        && !CrowdSpacing.blocksStep(neighbor, actor, 0, -.62, 0, -.20),
+                "identify the actual blocking teammate without rejecting a step away");
+        actor.formation = neighbor.formation;
+        actor.cohesive = true;
+        grid.nearby(actor, 0, 0, 0, .9, nearby);
+        require(nearby.isEmpty(), "cohesive members keep their assigned clearance");
+        actor.cohesive = false;
+        grid.nearby(actor, 0, 0, 0, .9, nearby);
+        require(nearby.contains(neighbor), "member rejoining a formation observes physical spacing");
+        require(CrowdSpacing.yieldForFormation(actor, nearby, 0, 0) == null, "a formation member does not yield as a solo walker");
+        grid.clear();
+        grid.add(actor, 0, 0, 0, .30, 1.8, 0, 0);
+        grid.add(neighbor, .46, 0, 0, .30, 1.8, .46, 0);
+        require(!CrowdSpacing.blocksStep(actor, neighbor, 0, 0, .09, 0), "own members retain small shoulder clearance");
+        actor.formation = new Object();
+        require(CrowdSpacing.blocksStep(actor, neighbor, 0, 0, .09, 0), "two teams retain normal clearance");
+        require(CrowdSpacing.clearsAlongside(actor, neighbor, 0, 0, .15, 0, .62, .39),
+                "a displaced walker clears the approaching member along the shared sweep");
+        require(!CrowdSpacing.clearsAlongside(actor, neighbor, 0, 0, .15, 0, .46, 0),
+                "a stationary walker does not count as displaced");
         System.out.println("PASS crowd body clearance, swept reservations, vertical layers, overlap recovery and player exit priority");
     }
 

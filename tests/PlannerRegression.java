@@ -36,6 +36,17 @@ public final class PlannerRegression {
         var clipped = LayoutSegments.nearest(rising, 7, 0, 65);
         check(clipped != null && clipped.edge() == 0 && clipped.x() == 4 && clipped.y() == 65);
         check(LayoutSegments.nearest(rising, 7, 0, 63) == null);
+        var stacked = new CrowdData.Emitter("stacked", "line");
+        stacked.dim = original.dim;
+        stacked.enabled = true;
+        stacked.count = 8;
+        stacked.width = 2;
+        stacked.path = List.of(point(0, 64, 0), point(8, 64, 0), point(8, 70, 4),
+                point(8, 70, 0), point(0, 70, 0));
+        check(InfoPoints.coveredBy(InfoPoints.create(stacked.dim, new Vec3(4, 64, 0)), stacked));
+        check(InfoPoints.coveredBy(InfoPoints.create(stacked.dim, new Vec3(4, 70, 0)), stacked));
+        check(!InfoPoints.coveredBy(InfoPoints.create(stacked.dim, new Vec3(4, 67, 0)), stacked));
+        check(!InfoPoints.coveredBy(InfoPoints.create(stacked.dim, new Vec3(4, 64, 1.5)), stacked));
         for (int i = 0; i < rounded.size() - 1; i++) {
             var start = rounded.get(i);
             var end = rounded.get(i + 1);

@@ -18,8 +18,11 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderNameTagEvent;
 import net.neoforged.neoforge.common.util.TriState;
@@ -30,6 +33,7 @@ public final class YsmClientModels {
     private static final int PROXY_TTL = 200;
     private static final Map<ProxyKey, Proxy> PROXIES = new HashMap<>();
     private static ClientLevel level;
+    private static Marker seatedRenderVehicle;
     private static Bindings api;
     private static boolean attempted;
     private static int tick;
@@ -54,7 +58,8 @@ public final class YsmClientModels {
     }
 
     private static final class CrowdPlayer extends RemotePlayer {
-        boolean floating;
+        boolean floating, sitting;
+        double strideCadence = 1;
 
         CrowdPlayer(ClientLevel level) {
             super(level, new GameProfile(UUID.randomUUID(), "Bustling"));
@@ -67,6 +72,24 @@ public final class YsmClientModels {
 
         @Override public boolean isInWater() {
             return floating;
+        }
+
+        @Override public Vec3 getDeltaMovement() {
+            Vec3 motion = super.getDeltaMovement();
+            return strideCadence == 1 ? motion : motion.multiply(strideCadence, 1, strideCadence);
+        }
+
+        @Override public boolean isPassenger() {
+            return sitting || super.isPassenger();
+        }
+
+        @Override public Entity getVehicle() {
+            if (!sitting) return super.getVehicle();
+            // YSM uses its generic "sit" animation for a mount without a vehicle-specific pose.
+            if (seatedRenderVehicle == null || seatedRenderVehicle.level() != level()) {
+                seatedRenderVehicle = new Marker(EntityType.MARKER, level());
+            }
+            return seatedRenderVehicle;
         }
 
         @Override public void tick() {
@@ -196,6 +219,7 @@ public final class YsmClientModels {
 
     static void clear() {
         level = null;
+        seatedRenderVehicle = null;
         tick = 0;
         if (!models.isEmpty()) revision++;
         models = Map.of();
@@ -244,14 +268,17 @@ public final class YsmClientModels {
     }
 
     public static void animate(Entity entity, CrowdData.Emitter emitter, CrowdSampler.Ghost ghost) {
+        boolean sitting = ghost.move() == CrowdSeat.SITTING;
         boolean inWater = CrowdWater.floating(ghost.move());
         float swim = CrowdWater.swimBlend(ghost.move());
         boolean swimming = swim > .1f;
         if (entity instanceof CrowdPlayer player) {
             player.floating = inWater;
+            player.sitting = sitting;
+            player.strideCadence = sitting || inWater ? 1 : CrowdNavigation.formationCadence(emitter, ghost.idx());
             boolean grounded = !inWater && CrowdNavigation.grounded(emitter, ghost.idx());
             if (player.onGround() != grounded) player.setOnGround(grounded);
-            Pose pose = swimming ? Pose.SWIMMING : Pose.STANDING;
+            Pose pose = sitting ? Pose.SITTING : swimming ? Pose.SWIMMING : Pose.STANDING;
             if (player.getPose() != pose) player.setPose(pose);
         }
         if (inWater) {
@@ -260,6 +287,9 @@ public final class YsmClientModels {
                     ghost.size(), ghost.color(), ghost.idx(), ghost.gait(), swim);
         }
         MobMotion.animate(entity, emitter, ghost);
+        if (entity instanceof net.minecraft.world.entity.TamableAnimal animal && animal.isInSittingPose() != sitting) {
+            animal.setInSittingPose(sitting);
+        }
         if (entity.isSwimming() != swimming) entity.setSwimming(swimming);
         boolean sprinting = !inWater && CrowdPace.runBlend(ghost.move()) > .25f;
         if (entity.isSprinting() != sprinting) entity.setSprinting(sprinting);

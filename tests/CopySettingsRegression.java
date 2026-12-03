@@ -19,6 +19,8 @@ public final class CopySettingsRegression {
         strip.groundBlocks = new ArrayList<>(List.of("minecraft:stone"));
         strip.appearance = "entity";
         strip.mobs.add(new CrowdData.Emitter.MobWeight("minecraft:villager", .65, "{Age:0}", "Resident"));
+        strip.teams = List.of(new CrowdTeams.Team(CrowdTeams.Mode.COLUMN,
+                List.of(CrowdTeams.ObjectKey.of(strip.mobs.getFirst()))));
         strip.speed = 2;
         strip.size = 2.25;
         strip.spacing = 1.2;
@@ -38,6 +40,7 @@ public final class CopySettingsRegression {
         device.redstoneControlled = true;
         CrowdSettings.paste(device, template);
         checkShared(device);
+        check(device.teams.equals(strip.teams), "copying the model list carries its groups");
         check(device.width == 3 && device.diffuserRadius == 11 && device.diffuserLimit == 32
                 && device.diffuserDecay == 2, "extra strip settings do not replace diffuser controls");
         check(device.a == center && !device.enabled && device.redstoneControlled, "device placement and power remain intact");
@@ -52,6 +55,20 @@ public final class CopySettingsRegression {
         checkShared(saved);
         check(DiffuserData.valid(saved) && saved.diffuserRadius == 11 && saved.diffuserDecay == 2,
                 "server preserves device geometry and stores pasted settings");
+
+        var wide = gson.fromJson(gson.toJsonTree(saved), CrowdData.Emitter.class);
+        wide.diffuserRadius = 124;
+        wide.teams = List.of(new CrowdTeams.Team(CrowdTeams.Mode.DIAMOND, 4));
+        var widen = new CrowdEdits.Change(CrowdEdits.key(wide), CrowdEdits.value(saved), CrowdEdits.value(wide));
+        ServerCrowdStore.handleClientEdit(gson.toJson(new CrowdEdits.Request(2, List.of(widen))),
+                new net.minecraft.server.level.ServerPlayer());
+        var widened = gson.fromJson(ServerCrowdStore.toJson(), CrowdData.Root.class).emitters.getFirst();
+        check(widened.diffuserRadius == 124 && widened.count == saved.diffuserLimit,
+                "server accepts the full diffuser radius and still enforces the population limit");
+        check(wide.teams.equals(widened.teams), "device settings packets preserve the group layout");
+        wide.diffuserRadius = 125;
+        DiffuserData.refresh(wide);
+        check(wide.diffuserRadius == 124, "diffusion radius clamps at 124");
 
         var other = DiffuserData.create(DIM, 9, 63, 7);
         CrowdSettings.paste(other, CrowdSettings.snapshot(device));
@@ -74,9 +91,12 @@ public final class CopySettingsRegression {
         receiving.speed = 5;
         receiving.width = 9;
         receiving.density = 11;
+        receiving.teams = List.of(new CrowdTeams.Team(CrowdTeams.Mode.DOUBLE_COLUMN, 3));
+        var receivingTeams = receiving.teams;
         selective.remove(CrowdSettings.Field.DENSITY);
         check(CrowdSettings.paste(receiving, partial, selective)
-                && receiving.stepHeight == 1.5 && receiving.density == 11 && receiving.width == 9 && receiving.speed == 5,
+                && receiving.stepHeight == 1.5 && receiving.density == 11 && receiving.width == 9 && receiving.speed == 5
+                && receiving.teams.equals(receivingTeams),
                 "paste applies only compatible selected fields");
         check(!CrowdSettings.paste(receiving, partial, EnumSet.of(CrowdSettings.Field.WIDTH)),
                 "incompatible fields never paste");

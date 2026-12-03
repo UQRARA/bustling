@@ -48,6 +48,10 @@ final class CrowdWater {
             top = cached;
         } else {
             int levelY = pos.getY();
+            if (!fullWater(level, pos.setY(levelY - 1)) && !fullWater(level, pos.setY(levelY + 1))) {
+                if (SURFACES.size() < 4096) SURFACES.put(key, Double.NaN);
+                return Double.NaN;
+            }
             int topY = levelY;
             while (topY < level.getMaxBuildHeight() - 1
                     && fullWater(level, pos.setY(topY + 1))) {
@@ -78,7 +82,7 @@ final class CrowdWater {
     }
 
     static boolean floating(float movement) {
-        return movement < 0;
+        return movement <= -1 && movement >= -2;
     }
 
     static float swimBlend(float movement) {

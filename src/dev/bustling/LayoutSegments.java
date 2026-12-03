@@ -32,13 +32,18 @@ final class LayoutSegments {
     }
 
     static Hit nearest(CrowdData.Emitter layout, double x, double z, double ceiling) {
+        return nearest(layout, x, z, Double.NEGATIVE_INFINITY, ceiling);
+    }
+
+    static Hit nearest(CrowdData.Emitter layout, double x, double z, double floor, double ceiling) {
         var points = contour(layout);
         if (points.size() < 2) return null;
         Hit best = null;
         for (int i = 0; i < segmentCount(layout, points); i++) {
             var a = points.get(i);
             var b = points.get((i + 1) % points.size());
-            var range = below(a, b, ceiling);
+            var range = floor == Double.NEGATIVE_INFINITY ? below(a, b, ceiling)
+                    : PlannerDashes.clipHeight(WHOLE, a[1], b[1], floor, ceiling);
             if (range == null) continue;
             double sx = b[0] - a[0], sz = b[2] - a[2], lengthSquared = sx * sx + sz * sz;
             if (lengthSquared < 1e-8) continue;

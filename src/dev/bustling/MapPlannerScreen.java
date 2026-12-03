@@ -34,6 +34,7 @@ final class MapPlannerScreen extends UiScreen {
     private static final double MIN_ZOOM = .0625, MAX_ZOOM = 8;
     private static final double WORLD_LIMIT = 29_999_984;
     private static final double NODE_PICK_PIXELS = 5;
+    private static final int POINT_PICK_PIXELS = 6;
     private static final double BOX_DRAG_PIXELS = 4;
     private final WorldScreen parent;
     private final ClientLevel world;
@@ -60,6 +61,7 @@ final class MapPlannerScreen extends UiScreen {
     private UiButton selectButton, pathButton, areaButton, insertButton, saveButton, cancelButton;
     private UiButton importButton;
     private PlannerSlider sliceSlider, radiusSlider;
+    private UiValue sliceValue, radiusValue;
 
     private MapPlannerScreen(WorldScreen parent, Minecraft mc) {
         super(tr("planner.title"));
@@ -101,7 +103,8 @@ final class MapPlannerScreen extends UiScreen {
         mapY = py(49);
         mapW = sideX - mapX - 6;
         mapH = Math.max(1, panelH - 68);
-        int buttonWidth = (mapW - 6) / 3;
+        int layerWidth = 24;
+        int buttonWidth = (mapW - layerWidth - 9) / 3;
         int stride = buttonWidth + 3;
         selectButton = button(mapX, py(27), buttonWidth, tr("planner.select"), UiIcons.ACT_PICK, () -> switchMode(Mode.SELECT))
                 .tip(tr("planner.select_tip"));
@@ -109,6 +112,8 @@ final class MapPlannerScreen extends UiScreen {
                 .tip(tr("planner.path_tip"));
         areaButton = button(mapX + 2 * stride, py(27), buttonWidth, tr("common.area"), UiIcons.MODE_AREA, () -> switchMode(Mode.AREA))
                 .tip(tr("planner.area_tip"));
+        button(mapX + mapW - layerWidth, py(27), layerWidth, "", UiIcons.LAYERS,
+                () -> minecraft.setScreen(new LayoutFilterScreen(this))).tip(tr("planner.layers"));
         int side = sideX + 4, inner = sideW - 8;
         int actionsY = panelH - 36;
         sidebarTop = py(100);
@@ -118,9 +123,14 @@ final class MapPlannerScreen extends UiScreen {
         radiusY = py(compact ? 101 : 111);
         nodeActionsY = py(compact ? 80 : 130);
         button(sideX + sideW - 20, py(27), 19, "", UiIcons.ACT_PICK, this::centerPlayer).tip(tr("planner.center"));
-        sliceSlider = addRenderableWidget(new PlannerSlider(side, py(61), inner, this::setCeiling));
+        int numeric = 54, slider = inner - numeric - 5;
+        sliceSlider = addRenderableWidget(new PlannerSlider(side, py(61), slider, this::setCeiling));
+        sliceValue = addRenderableWidget(new UiValue(side + slider + 5, py(61), numeric, 14, bottomY(), topY(), 1,
+                () -> ceiling, value -> changeCeiling((int)value), 0, true).tip(tr("planner.slice_tip")));
         sliceSlider.setTooltip(Tooltip.create(Component.literal(tr("planner.slice_tip"))));
-        radiusSlider = addRenderableWidget(new PlannerSlider(side, radiusY, inner, this::setRadius));
+        radiusSlider = addRenderableWidget(new PlannerSlider(side, radiusY, slider, this::setRadius));
+        radiusValue = addRenderableWidget(new UiValue(side + slider + 5, radiusY, numeric, 14, 0, NodeGeometry.MAX_RADIUS, .05,
+                () -> Math.min(maxRadius(), displayedRadius()), value -> setRadiusBlocks(value), 2, true).tip(tr("planner.radius_tip")));
         int third = (inner - 6) / 3;
         connectButton = button(side, nodeActionsY, third, tr("planner.join"), UiIcons.NAV_RIGHT, () -> setNodeAction(NodeAction.JOIN))
                 .tip(tr("planner.join_tip"));
@@ -135,6 +145,9 @@ final class MapPlannerScreen extends UiScreen {
         saveButton = button(side, py(actionsY), inner, tr("planner.finish"), UiIcons.UI_CHECK, this::finishDrawing);
         cancelButton = button(side, py(actionsY), inner, tr("planner.clear_selection"), UiIcons.UI_CROSS, this::clearSelection);
         inspector = new PlannerInspector(this, side, py(81), inner);
+        if (!drawing() && ((draft != null && !LayoutFilter.shows(preview))
+                || (diffuserId != null && !LayoutFilter.shows(row(diffuserId))))) clearSelection();
+        boxSelection.removeIf(id -> !LayoutFilter.shows(row(id)));
         updateControls();
     }
 
@@ -222,11 +235,14 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     private void setRadius(double value) {
+        setRadiusBlocks(Math.round(value * maxRadius() * 20) / 20d);
+    }
+
+    private void setRadiusBlocks(double value) {
         if (draft == null) return;
         double max = maxRadius();
-        if (max <= 0) return;
-        double radius = value == 0 ? 0 : Math.clamp(Math.round(value * max * 20) / 20d,
-                NodeGeometry.MIN_RADIUS, NodeGeometry.MAX_RADIUS);
+        if (max < NodeGeometry.MIN_RADIUS || !ClientCrowdStore.planningReady()) return;
+        double radius = value == 0 ? 0 : Math.clamp(value, NodeGeometry.MIN_RADIUS, max);
         if (selectedNode >= 0) setRadiusAt(selectedNode, radius);
         else {
             List<double[]> controls = NodeGeometry.controls(preview);
@@ -503,11 +519,15 @@ final class MapPlannerScreen extends UiScreen {
         inspector.sync(selected);
         double max = maxRadius();
         double radius = Math.min(max, displayedRadius());
-        placeSidebarWidget(radiusSlider, radiusY, draft != null && (selected || !inspector.objectPage()));
+        boolean radiusShown = draft != null && (selected || !inspector.objectPage());
+        placeSidebarWidget(radiusSlider, radiusY, radiusShown);
+        placeSidebarWidget(radiusValue, radiusY, radiusShown);
         String label = selected ? radius == 0 ? tr("planner.corner")
                 : tr("planner.radius_value", String.format(Locale.ROOT, "%.2f", radius))
                 : tr("planner.layout_radius", String.format(Locale.ROOT, "%.2f", radius));
-        radiusSlider.sync(max > 0 ? radius / max : 0, label, max > 0 && radiusSlider.visible);
+        boolean adjustable = max >= NodeGeometry.MIN_RADIUS && ClientCrowdStore.planningReady();
+        radiusSlider.sync(max > 0 ? radius / max : 0, label, adjustable && radiusSlider.visible);
+        radiusValue.lock(!adjustable, tr("planner.radius_tip"));
         radiusSlider.details(tr("planner.radius_tip"));
         int maximum = sidebarContentEnd - sidebarBottom;
         if (sidebarScroll > maximum) {
@@ -530,7 +550,7 @@ final class MapPlannerScreen extends UiScreen {
             }
             if (preview != null) fillArea(g, preview, true);
             for (var row : CrowdData.EMITTERS) {
-                if (!visible(row) || draft != null && draft.id.equals(row.id)) continue;
+                if (!visible(row) || InfoPoints.isPoint(row) || draft != null && draft.id.equals(row.id)) continue;
                 if (DiffuserData.isDiffuser(row)) drawDevice(g, row);
                 else drawLayout(g, row, boxSelection.contains(row.id) ? SELECTED : row.isLine() ? PATH : AREA, boxSelection.contains(row.id));
             }
@@ -545,6 +565,7 @@ final class MapPlannerScreen extends UiScreen {
             }
             if (boxing) drawBox(g);
             marker(g, new double[]{minecraft.player.getX(), 0, minecraft.player.getZ()}, 0xffa4ead7, 3);
+            drawPoints(g, mx, my);
         } finally {
             g.disableScissor();
         }
@@ -600,13 +621,13 @@ final class MapPlannerScreen extends UiScreen {
     String fit(String text, int w) { return UiKit.ellipsis(font, text, Math.max(0, w)); }
 
     private boolean visible(CrowdData.Emitter row) {
-        return dimension.equals(row.dim) && row != SelectionTool.activePath && row.subLevel == null
+        return dimension.equals(row.dim) && LayoutFilter.shows(row) && row != SelectionTool.activePath && row.subLevel == null
                 && !SablePlots.reserved(world, row.a[0], row.a[2]);
     }
 
     private boolean hasExposedPoint(CrowdData.Emitter row) {
         if (row == null) return false;
-        if (DiffuserData.isDiffuser(row)) return row.a[1] <= layoutCeiling();
+        if (DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row)) return row.a[1] <= layoutCeiling();
         for (var point : LayoutSegments.contour(row)) if (point[1] <= layoutCeiling()) return true;
         return false;
     }
@@ -639,7 +660,7 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     private void fillArea(GuiGraphics g, CrowdData.Emitter row, boolean selected) {
-        if (row.isLine() || DiffuserData.isDiffuser(row) || NodeGeometry.openBoundary(row)) return;
+        if (row.isLine() || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row) || NodeGeometry.openBoundary(row)) return;
         var contour = LayoutSegments.contour(row);
         if (contour.size() < 3 || !fullyExposed(contour)) return;
         var fill = fills.get(row);
@@ -722,6 +743,48 @@ final class MapPlannerScreen extends UiScreen {
         g.fill(x - radius + 1, y - radius + 1, x + radius, y + radius, color);
     }
 
+    private void drawPoints(GuiGraphics g, int mx, int my) {
+        if (!LayoutFilter.shows(LayoutFilter.Kind.POINT)) return;
+        var hovered = overMap(mx, my) ? pointAt(mx, my) : null;
+        for (var point : CrowdData.EMITTERS) {
+            if (!InfoPoints.isPoint(point) || !visible(point) || !hasExposedPoint(point)) continue;
+            int x = sx(point.a[0]), y = sy(point.a[2]);
+            if (x < mapX - 6 || x >= mapX + mapW + 6 || y < mapY - 6 || y >= mapY + mapH + 6) continue;
+            boolean reachable = PointCoverage.reachable(point);
+            int color = 0xff000000 | (reachable ? InfoPoints.type(point).color : InfoPoints.UNREACHABLE_COLOR);
+            int edge = boxSelection.contains(point.id) ? SELECTED : point == hovered ? 0xfff9f9ff : color;
+            g.fill(x - 2, y - 4, x + 3, y + 5, 0xff1b232b);
+            g.fill(x - 4, y - 2, x + 5, y + 3, 0xff1b232b);
+            g.fill(x - 2, y - 3, x + 3, y + 4, edge);
+            g.fill(x - 3, y - 2, x + 4, y + 3, edge);
+            g.fill(x - 1, y - 1, x + 2, y + 2, color);
+        }
+        if (hovered == null) return;
+        boolean reachable = PointCoverage.reachable(hovered);
+        String type = tr("point." + InfoPoints.type(hovered).key());
+        String text = fit(reachable ? type : tr("point.unreachable_label", type), mapW - 10);
+        int w = font.width(text);
+        int x = Math.clamp(sx(hovered.a[0]) + 9, mapX + 3, Math.max(mapX + 3, mapX + mapW - w - 7));
+        int y = Math.clamp(sy(hovered.a[2]) - 6, mapY + 3, Math.max(mapY + 3, mapY + mapH - 16));
+        g.fill(x - 3, y - 2, x + w + 3, y + 11, 0xf21a222b);
+        g.drawString(font, text, x, y, reachable ? 0xfff9f9ff : 0xff000000 | InfoPoints.UNREACHABLE_COLOR, false);
+    }
+
+    private CrowdData.Emitter pointAt(double mx, double my) {
+        if (!LayoutFilter.shows(LayoutFilter.Kind.POINT)) return null;
+        CrowdData.Emitter best = null;
+        double distance = POINT_PICK_PIXELS * POINT_PICK_PIXELS;
+        for (var point : CrowdData.EMITTERS) {
+            if (!InfoPoints.isPoint(point) || !visible(point) || !hasExposedPoint(point)) continue;
+            double dx = sx(point.a[0]) - mx, dy = sy(point.a[2]) - my;
+            double squared = dx * dx + dy * dy;
+            if (squared > distance || squared == distance && best != null && best.a[1] >= point.a[1]) continue;
+            distance = squared;
+            best = point;
+        }
+        return best;
+    }
+
     private void nodeRing(GuiGraphics g, double[] point) {
         int x = sx(point[0]), y = sy(point[2]);
         double radius = 9 + 1.5 * Math.sin(PlannerDashes.phase(Math.TAU, 5));
@@ -788,6 +851,16 @@ final class MapPlannerScreen extends UiScreen {
         if (drawing()) {
             place(worldX(x), worldZ(y));
             return true;
+        }
+        if (!insert && nodeAction == NodeAction.NONE) {
+            var point = pointAt(x, y);
+            if (point != null) {
+                selectionPress = true;
+                boxX = pressX = x;
+                boxY = pressY = y;
+                notice = "";
+                return true;
+            }
         }
         NodeHit node = insert ? null : nodeAt(x, y);
         if (node != null) {
@@ -957,7 +1030,7 @@ final class MapPlannerScreen extends UiScreen {
         boolean connecting = nodeAction != NodeAction.NONE;
         boolean endpoint = selectedNode >= 0 && draft.endpoint(selectedNode);
         for (var row : CrowdData.EMITTERS) {
-            if (!dimension.equals(row.dim) || row == SelectionTool.activePath || DiffuserData.isDiffuser(row)) continue;
+            if (!visible(row) || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row)) continue;
             boolean selectedLayout = draft.id.equals(row.id);
             if (!selectedLayout && !connecting && (!endpoint || draft.path != row.isLine())) continue;
             var controls = selectedLayout ? draft.nodes : NodeGeometry.controls(row);
@@ -991,16 +1064,19 @@ final class MapPlannerScreen extends UiScreen {
         }
         var ids = boxSelection.isEmpty() && draft != null ? Set.of(draft.id) : boxSelection;
         var expected = new LinkedHashMap<CrowdEdits.Key, JsonObject>();
-        int paths = 0, areas = 0;
+        int paths = 0, areas = 0, points = 0;
         for (String id : ids) {
             var row = row(id);
             if (row == null || DiffuserData.isDiffuser(row)) continue;
             expected.put(CrowdEdits.key(row), CrowdEdits.value(row));
-            if (row.isLine()) paths++;
+            if (InfoPoints.isPoint(row)) points++;
+            else if (row.isLine()) paths++;
             else areas++;
         }
         if (expected.isEmpty()) return;
-        String action = paths == 0 ? tr("planner.delete_area", areas)
+        String action = points > 0 ? paths + areas == 0 ? tr("planner.delete_points", points)
+                : tr("planner.delete_layout_points", paths + areas, points)
+                : paths == 0 ? tr("planner.delete_area", areas)
                 : areas == 0 ? tr("planner.delete_path", paths)
                 : tr("planner.delete_mixed", paths, areas);
         confirmAction(action, () -> {
@@ -1034,9 +1110,14 @@ final class MapPlannerScreen extends UiScreen {
         resetSelection();
         double x1 = worldX(Math.min(pressX, x)), z1 = worldZ(Math.min(pressY, y));
         double x2 = worldX(Math.max(pressX, x)), z2 = worldZ(Math.max(pressY, y));
+        double padding = 3 / zoom;
         for (var row : CrowdData.EMITTERS) {
             if (!visible(row) || DiffuserData.isDiffuser(row)) continue;
-            if (withinBox(row, x1, z1, x2, z2)) boxSelection.add(row.id);
+            if (InfoPoints.isPoint(row)) {
+                var point = row.a;
+                if (hasExposedPoint(row) && point[0] >= x1 - padding && point[0] <= x2 + padding
+                        && point[2] >= z1 - padding && point[2] <= z2 + padding) boxSelection.add(row.id);
+            } else if (withinBox(row, x1, z1, x2, z2)) boxSelection.add(row.id);
         }
         updateControls();
     }
@@ -1113,7 +1194,7 @@ final class MapPlannerScreen extends UiScreen {
         double best = Double.POSITIVE_INFINITY, highest = Double.NEGATIVE_INFINITY, containerHeight = Double.NEGATIVE_INFINITY;
         double margin = Math.min(24, 8 / zoom);
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row)) continue;
+            if (!visible(row) || InfoPoints.isPoint(row)) continue;
             double distance, height, limit = margin;
             if (DiffuserData.isDiffuser(row)) {
                 if (!hasExposedPoint(row)) continue;
@@ -1216,8 +1297,10 @@ final class MapPlannerScreen extends UiScreen {
             if (boxing) selectBox(Math.clamp(x, mapX, mapX + mapW), Math.clamp(y, mapY, mapY + mapH));
             else if (overMap(x, y)) {
                 boxSelection.clear();
-                pick(worldX(x), worldZ(y));
+                var point = !insert && nodeAction == NodeAction.NONE ? pointAt(x, y) : null;
+                if (point == null) pick(worldX(x), worldZ(y));
                 commitGesture();
+                if (point != null) minecraft.setScreen(new InfoPointScreen(CrowdEdits.key(point), this));
             }
             boxing = false;
             return true;

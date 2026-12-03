@@ -139,7 +139,8 @@ final class PathContinuation {
         double best = .75 * .75;
         End chosen = null;
         for (var row : CrowdData.EMITTERS) {
-            if (row == active || row.subLevel != null || !dimension.equals(row.dim) || !row.isLine() || row.path.size() < 2) continue;
+            if (row == active || row.subLevel != null || !dimension.equals(row.dim) || !row.isLine()
+                    || !LayoutFilter.shows(row) || row.path.size() < 2) continue;
             if (NodeGeometry.controls(row).size() != row.path.size()) continue;
             for (int i : new int[]{0, row.path.size() - 1}) {
                 double[] p = row.path.get(i);

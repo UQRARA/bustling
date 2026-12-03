@@ -48,7 +48,8 @@ public final class ToolHud {
 
     private static String group(CrowdData.Emitter emitter) {
         if (emitter == null || emitter.id == null || emitter.id.isBlank()) return tr("common.not_selected");
-        return DiffuserData.isDiffuser(emitter) ? tr("common.device") : emitter.id;
+        return InfoPoints.isPoint(emitter) ? tr("point." + InfoPoints.type(emitter).key())
+                : DiffuserData.isDiffuser(emitter) ? tr("common.device") : emitter.id;
     }
 
     private static String status(Minecraft mc, ItemStack item) {
@@ -76,6 +77,7 @@ public final class ToolHud {
             if (EditTool.selectMode) return tr("hud.separator", tr("hud.pick"), group(EditTool.selected()));
             return tr("hud.separator", tr("common.editor"), group(ToolAim.current(mc).target()));
         }
+        if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr("common.point"), tr(InfoPointTool.modeKey()));
         if (ToolItems.isCopy(item)) return tr("hud.separator", tr("common.copy"), CopyTool.stateText());
         if (ToolItems.isSettings(item)) {
             String count = WorldSystem.useEmitterCounts ? tr("world.layout_counts") : tr("world.local_cap", WorldSystem.maxTotal);
@@ -86,6 +88,7 @@ public final class ToolHud {
     }
 
     private static int accent(ItemStack item){
+        if(ToolItems.kind(item)==ToolItems.Kind.POINT)return InfoPointTool.color();
         if(ToolItems.isRegion(item))return switch(ToolConfig.mode){case AREA->AREA;case PATH->PATH;case DELETE->DELETE;case NODES->NodeTool.COLOR;};
         if(ToolItems.isObject(item))return EDIT;
         return ToolItems.isSettings(item)?WORLD:COPY;
@@ -114,7 +117,8 @@ public final class ToolHud {
         Minecraft mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || mc.screen!=null)return;
         ItemStack held=mc.player.getMainHandItem();
-        if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)))return;
+        if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)
+                || ToolItems.kind(held) == ToolItems.Kind.POINT))return;
         String state=status(mc,held);
         GuiGraphics gg=event.getGuiGraphics();
         int available=gg.guiWidth()-MARGIN*2,availableHeight=gg.guiHeight()-MARGIN*2;

@@ -3,6 +3,7 @@ package dev.bustling;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -12,12 +13,13 @@ import net.minecraft.world.item.component.CustomData;
 public final class ToolItems {
     private static final String MARK = "bustling:tool";
 
-    public enum Kind {
+    public enum Kind implements StringRepresentable {
         REGION("region_editor", "Region Editor"),
         OBJECT("object_editor", "Object Editor"),
         COPY("copy_tool", "Copy Tool"),
         SETTINGS("client_settings", "Client Settings"),
-        DEVICE("diffusion_device", "Diffusion Device");
+        DEVICE("diffusion_device", "Diffusion Device"),
+        POINT("point_tool", "Point Tool");
 
         public final String id;
         private final String label;
@@ -27,12 +29,15 @@ public final class ToolItems {
             this.label = label;
         }
 
+        @Override public String getSerializedName() { return id; }
+
         Item carrier() {
             return switch (this) {
                 case REGION, OBJECT -> Items.STICK;
                 case COPY -> Items.BOOK;
                 case SETTINGS -> Items.PAPER;
                 case DEVICE -> Items.SPAWNER;
+                case POINT -> Items.COMPASS;
             };
         }
 
@@ -60,6 +65,7 @@ public final class ToolItems {
             case "copy_tool" -> stack.is(Items.BOOK) ? Kind.COPY : null;
             case "client_settings" -> stack.is(Items.PAPER) ? Kind.SETTINGS : null;
             case "diffusion_device" -> stack.is(Items.SPAWNER) ? Kind.DEVICE : null;
+            case "point_tool" -> stack.is(Items.COMPASS) ? Kind.POINT : null;
             default -> null;
         };
     }

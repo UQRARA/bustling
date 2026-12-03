@@ -186,8 +186,17 @@ public final class ClientSkinPacks {
     }
 
     public static SkinLibrary.Skin selectSkin(CrowdData.Emitter emitter, int index) {
-        return pickSkin(AppearanceModes.pickMob(emitter, index), emitter.id, index);
+        var model = CrowdRoster.pick(emitter, index);
+        if (model != null && AppearanceModes.isDefault(model)) {
+            return "bustling:alex".equals(model.id) ? DEFAULT_ALEX : DEFAULT_STEVE;
+        }
+        return pickSkin(model, emitter.id, index);
     }
+
+    private static final SkinLibrary.Skin DEFAULT_STEVE = new SkinLibrary.Skin("steve",
+            ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png"), false);
+    private static final SkinLibrary.Skin DEFAULT_ALEX = new SkinLibrary.Skin("alex",
+            ResourceLocation.withDefaultNamespace("textures/entity/player/slim/alex.png"), true);
 
     public static boolean hasPackSkin(CrowdData.Emitter.MobWeight row) {
         return row != null && find(row.id) != null;
@@ -195,7 +204,7 @@ public final class ClientSkinPacks {
 
     /** Pack rows use the player renderer and never enter the entity-type registry. */
     public static String entityId(String id) {
-        return SkinPackFiles.isPackRow(id) ? null : id;
+        return SkinPackFiles.isPackRow(id) || "bustling:steve".equals(id) || "bustling:alex".equals(id) ? null : id;
     }
 
     public static void renderPlayer(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,

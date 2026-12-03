@@ -18,7 +18,7 @@ public final class WorldScreen extends UiScreen {
     private int radiusWidth, standingWidth;
     private int displayedEnvironmentPercent;
     private boolean showFooter;
-    private UiButton footstepsButton;
+    private UiButton footstepsButton, equipmentButton;
     private UiValue budgetValue;
     private int soundY, plannerX;
 
@@ -40,6 +40,23 @@ public final class WorldScreen extends UiScreen {
     @Override protected String resetTip(){return tr("world.reset");}
     @Override protected boolean canReset() { return WorldSystem.performancePreset() == null; }
     @Override protected String resetLockReason() { return tr("world.preset_lock"); }
+    @Override protected int addHeaderTools(int x) {
+        addHeaderButton(x, UiIcons.LAYERS, tr("filter.title"), () -> minecraft.setScreen(new LayoutFilterScreen(this)));
+        x -= HEADER_BUTTON_W + HEADER_GAP;
+        addHeaderButton(x, UiIcons.WORLD_BEHAVIOR, tr("world.behavior"), () -> minecraft.setScreen(new CrowdBehaviorScreen(this)));
+        return x - HEADER_BUTTON_W - HEADER_GAP;
+    }
+
+    @Override public boolean mouseClicked(double x, double y, int button) {
+        if (button == 1 && x >= environmentButton.getX() && x < environmentButton.getX() + environmentButton.getWidth()
+                && y >= environmentButton.getY() && y < environmentButton.getY() + environmentButton.getHeight()) {
+            cancelFocusedValue();
+            minecraft.setScreen(new WorldEnvironmentScreen(this));
+            return true;
+        }
+        return super.mouseClicked(x, y, button);
+    }
+
     @Override protected void buildWidgets() {
         // Screen GUI width may be only 320; UiScreen reserves a 6px outer margin.
         // Work from its actual rectangle so the right-hand controls remain inside it.
@@ -99,9 +116,14 @@ public final class WorldScreen extends UiScreen {
         environmentButton = row(8, behaviorY + rowPitch, columnWidth, tr("world.environment"), UiIcons.WORLD_ENVIRONMENT,
                 () -> { WorldSystem.environmentEnabled = !WorldSystem.environmentEnabled; WorldSystem.save(); },
                 tr("world.environment_tip"));
-        footstepsButton = row(rightColumn, behaviorY + rowPitch, columnWidth, tr("world.footsteps"), UiIcons.WORLD_SOUND,
+        int pairedWidth = (columnWidth - 4) / 2;
+        footstepsButton = row(rightColumn, behaviorY + rowPitch, pairedWidth, tr("world.footsteps_short"), UiIcons.WORLD_SOUND,
                 () -> { WorldSystem.footsteps = !WorldSystem.footsteps; WorldSystem.save(); },
                 tr("world.footsteps_tip"));
+        equipmentButton = row(rightColumn + pairedWidth + 4, behaviorY + rowPitch, columnWidth - pairedWidth - 4,
+                tr("equipment.button"), UiIcons.EQUIPMENT,
+                () -> { WorldSystem.showEquipment = !WorldSystem.showEquipment; WorldSystem.save(); },
+                tr("world.equipment_tip"));
         budgetValue = value(8 + columnWidth - radiusWidth, soundY, radiusWidth, 1, WorldSystem.MAX_NAVIGATION_BUDGET, 1,
                 () -> WorldSystem.navigationBudget,
                 v -> { WorldSystem.navigationBudget = (int)Math.round(v); WorldSystem.save(); },
@@ -120,7 +142,7 @@ public final class WorldScreen extends UiScreen {
         }
         addRenderableWidget(new PlannerEntryButton(px(plannerX), py(soundY), plannerSize,
                 () -> MapPlannerScreen.open(this)));
-        displayedEnvironmentPercent = 0;
+        displayedEnvironmentPercent = -1;
         syncLocks();
     }
     private void syncLocks() {
@@ -161,10 +183,11 @@ public final class WorldScreen extends UiScreen {
         pushButton.setSelected(WorldSystem.avoidPlayers);
         environmentButton.setSelected(WorldSystem.environmentEnabled);
         footstepsButton.setSelected(WorldSystem.footsteps);
-        int percent = WorldSystem.enabled && WorldSystem.environmentEnabled ? WorldSystem.environmentPercent() : 0;
+        equipmentButton.setSelected(WorldSystem.showEquipment);
+        int percent = WorldSystem.enabled && WorldSystem.environmentEnabled ? WorldSystem.environmentPercent() : -1;
         if (percent != displayedEnvironmentPercent) {
             displayedEnvironmentPercent = percent;
-            environmentButton.setLabel(percent == 0 ? tr("world.environment") : tr("world.environment_percent", percent));
+            environmentButton.setLabel(percent < 0 ? tr("world.environment") : tr("world.environment_percent", percent));
         }
         syncLocks();
         int labelInset = (rowHeight - 8) / 2;
