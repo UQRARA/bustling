@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the eight editable Blockbench projects to the NeoForge resource overlay."""
+"""Export the editable Blockbench projects to the NeoForge resource overlay."""
 from argparse import ArgumentParser
 from base64 import b64decode, b64encode
 from math import isfinite
@@ -56,7 +56,8 @@ def image_source(texture, label):
 
 def texture_entry(project, label, spec):
     textures = project.get("textures", [])
-    secondary = spec.get("emissive_native_font") or spec.get("pulse_texture", {}).get("name")
+    secondary = (spec.get("emissive_native_font") or spec.get("pulse_texture", {}).get("name")
+                 or spec.get("finish_texture", {}).get("name"))
     count = 2 if secondary else 1
     check(len(textures) == count and textures[0].get("name") == "tools.png",
           f"{label}: expected tools.png and any declared secondary texture")
@@ -89,7 +90,7 @@ def sync_texture(from_project):
         texture.pop("path", None)
         write_json(ROOT / MODELS[id]["project"], project)
     (ROOT / ATLAS["source"]).write_bytes(data)
-    print("Synced the shared PNG and all eight Blockbench projects. Run export next.")
+    print("Synced the shared PNG and all Blockbench projects. Run export next.")
 
 
 def check_group_rotations(groups, label):
@@ -112,6 +113,7 @@ def export_model(model_id, spec, atlas, motion_models):
     check(image_source(texture, project_name) == atlas,
           f"{project_name}: embedded atlas differs from the shared PNG. Run sync-texture.")
     pulse_spec = spec.get("pulse_texture")
+    finish_spec = spec.get("finish_texture")
     secondary_size = None
     if len(project["textures"]) == 2:
         secondary = project["textures"][1]
@@ -120,6 +122,11 @@ def export_model(model_id, spec, atlas, motion_models):
               f"{project_name}: invalid secondary texture dimensions")
         if pulse_spec:
             check(secondary_size == pulse_spec["frame_size"], f"{project_name}: incorrect pulse frame size")
+        if finish_spec:
+            finish = (ROOT / finish_spec["source"]).read_bytes()
+            check_png(finish, *secondary_size, finish_spec["source"])
+            check(image_source(project["textures"][1], project_name) == finish,
+                  f"{project_name}: embedded finish texture differs from the source")
     check_group_rotations(project.get("outliner", []), project_name)
     check_group_rotations(project.get("groups", []), project_name)
     display = project.get("display", {})
@@ -135,6 +142,7 @@ def export_model(model_id, spec, atlas, motion_models):
     fullbright_count = 0
     parts = {}
     shell_part = model_id + "_shell"
+    glass_part = model_id + "_glass"
     translucent_prefix = spec.get("translucent_name_prefix")
     gears = {}
     if model_id == "client_settings":
@@ -164,6 +172,7 @@ def export_model(model_id, spec, atlas, motion_models):
         native_rune = bool(spec.get("emissive_name_prefix") and name.startswith(spec["emissive_name_prefix"]))
         crystal_core = bool(translucent_prefix and name == "实心内芯")
         crystal_shell = bool(translucent_prefix and name.startswith(translucent_prefix))
+        glass = bool(finish_spec and name.startswith(finish_spec["glass_name_prefix"]))
         pulsing_device = bool(pulse_spec and name.startswith(tuple(pulse_spec["element_prefixes"])))
         settings_lamp = model_id == "client_settings" and name.startswith("灯芯 ")
         scanner_lens = model_id == "object_editor" and name.startswith("扫描光芯 ")
@@ -173,13 +182,15 @@ def export_model(model_id, spec, atlas, motion_models):
             face = cube.get("faces", {}).get(direction)
             if not face or face.get("texture") is None or face.get("texture") is False:
                 continue
-            slot = 1 if native_rune or pulsing_device else 0
+            uses_finish = finish_spec and (crystal_core or crystal_shell or glass
+                                           or name.startswith(finish_spec.get("solid_name_prefix", "\0")))
+            slot = 1 if native_rune or pulsing_device or uses_finish else 0
             check(face["texture"] in (slot, str(slot)), f"{label}/{direction}: unexpected texture slot")
             uv = numbers(face.get("uv"), 4, f"{label}/{direction}: invalid UV")
             u_size, v_size = secondary_size if slot else (w, h)
             check(all(0 <= uv[i] <= (u_size if i % 2 == 0 else v_size) for i in range(4)),
                   f"{label}/{direction}: UV is outside its texture")
-            value = {"texture": "#runes" if native_rune else "#pulse" if pulsing_device else "#atlas",
+            value = {"texture": "#runes" if native_rune else "#pulse" if pulsing_device else "#finish" if uses_finish else "#atlas",
                      "uv": [round(n * 16 / (u_size if i % 2 == 0 else v_size), 6) for i, n in enumerate(uv)]}
             if face.get("rotation", 0):
                 check(face["rotation"] in (90, 180, 270), f"{label}/{direction}: invalid face rotation")
@@ -214,6 +225,8 @@ def export_model(model_id, spec, atlas, motion_models):
             part = shell_part
         elif crystal_core:
             part = model_id + "_core"
+        elif glass:
+            part = glass_part
         elif native_rune:
             part = "copy_runes"
         elif settings_lamp:
@@ -240,7 +253,7 @@ def export_model(model_id, spec, atlas, motion_models):
         check(set(parts) == {"object_editor_lens"} and len(parts["object_editor_lens"]) == 3,
               f"{project_name}: expected a front lens and two side windows")
     for name, elements in parts.items():
-        render_type = ("minecraft:translucent" if name == shell_part else
+        render_type = ("minecraft:translucent" if name in (shell_part, glass_part) else
                        "minecraft:cutout" if name == "copy_runes" else "minecraft:solid")
         path = f"assets/bustling/models/bb/motion/{name}.json"
         model = {"ambientocclusion": False, "textures": spec["textures"],
@@ -260,6 +273,9 @@ def build_models(atlas):
 def texture_files(atlas):
     yield ATLAS["runtime_path"], atlas
     for spec in MODELS.values():
+        finish = spec.get("finish_texture")
+        if finish:
+            yield finish["runtime_path"], (ROOT / finish["source"]).read_bytes()
         pulse = spec.get("pulse_texture")
         if not pulse:
             continue

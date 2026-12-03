@@ -12,7 +12,9 @@ public final class BustlingMixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage){}
     public String getRefMapperConfig(){return null;}
     public boolean shouldApplyMixin(String target,String mixin){
-        if (mixin.endsWith("DynamicTextureUploadMixin") || mixin.endsWith("NodeMouseMixin") || mixin.endsWith("NodeAttackMixin")) return true;
+        if (mixin.endsWith("DynamicTextureUploadMixin") || mixin.endsWith("NodeMouseMixin") || mixin.endsWith("NodeAttackMixin")
+                || mixin.endsWith("EditorMouseMixin") || mixin.endsWith("EditorKeyboardMixin")) return true;
+        if (target.startsWith("net.minecraft.world.level.") && mixin.contains(".Structure")) return true;
         if (mixin.endsWith("DevicePlacementMixin") || mixin.endsWith("DeviceLifecycleMixin") || mixin.endsWith("DeviceSpawnerMixin")
                 || mixin.endsWith("DeviceRedstoneMixin")
                 || mixin.endsWith("ToolItemModelMixin") || mixin.endsWith("DeviceModelMixin")

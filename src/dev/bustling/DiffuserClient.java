@@ -78,7 +78,7 @@ public final class DiffuserClient {
         double bestDepth = Double.POSITIVE_INFINITY, bestCenter = Double.POSITIVE_INFINITY;
         double reach = projected == null ? 70 : Math.min(70, projected.subtract(eye).dot(direction) + .75);
         for (CrowdData.Emitter e : CrowdData.EMITTERS) {
-            if (!DiffuserData.isDiffuser(e) || !dimension.equals(e.dim) || e.a == null || e.a.length != 3) continue;
+            if (!DiffuserData.isDiffuser(e) || !LayoutFilter.shows(e) || !dimension.equals(e.dim) || e.a == null || e.a.length != 3) continue;
             var frame = SablePlots.frame(level, e, true);
             if (e.subLevel != null && frame == null) continue;
             double x = e.a[0], y = e.a[1], z = e.a[2];
@@ -119,7 +119,7 @@ public final class DiffuserClient {
         try {
             for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
                 if ((emitter != hovered && !emitter.enabled && !Boolean.TRUE.equals(emitter.redstoneControlled))
-                        || !DiffuserData.isDiffuser(emitter) || !dimension.equals(emitter.dim)
+                        || !DiffuserData.isDiffuser(emitter) || !LayoutFilter.shows(emitter) || !dimension.equals(emitter.dim)
                         || emitter.a == null || emitter.a.length != 3) continue;
                 double x = emitter.a[0], y = emitter.a[1] - .96, z = emitter.a[2], radius = emitter.diffuserRadius;
                 var frame = SablePlots.frame(mc.level, emitter, true);

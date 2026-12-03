@@ -64,7 +64,8 @@ public final class DiffuserScreen extends UiScreen {
         valueWidth = Math.min(70, Math.max(55, col - 40));
         topRow = panelH >= 175 ? 58 : 26;
         pitch = Math.clamp((panelH - topRow - 40) / 3, 18, 24);
-        addField(8, topRow, 2, 64, 1, 1, e -> e.diffuserRadius, (e,v) -> e.diffuserRadius = v, tr("device.radius_tip"));
+        addField(8, topRow, DiffuserData.MIN_RADIUS, DiffuserData.MAX_RADIUS, 1, 1,
+                e -> e.diffuserRadius, (e,v) -> e.diffuserRadius = v, tr("device.radius_tip"));
         addField(right, topRow, 0, 200, 1, 0, e -> e.density, (e,v) -> e.density = (int)v, tr("device.density_tip"));
         addField(8, topRow + pitch, 0, DiffuserData.MAX_TOTAL, 1, 0, e -> e.diffuserLimit, (e,v) -> e.diffuserLimit = (int)v, tr("common.population_limit"));
         addField(right, topRow + pitch, 0, 2, .1, 1, e -> e.stepHeight, (e,v) -> e.stepHeight = v, tr("common.step_tip"));

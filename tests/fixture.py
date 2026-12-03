@@ -190,6 +190,25 @@ public class Block {
     public BlockState defaultBlockState() { return new BlockState(this); }
 }
 ''',
+# Seat configuration tests do not evaluate collision shapes.
+'net.minecraft.world.level.block.StairBlock': """
+public class StairBlock extends Block {}
+""",
+'net.minecraft.world.level.block.SlabBlock': """
+public class SlabBlock extends Block {}
+""",
+'net.minecraft.world.level.block.state.properties.Property': """
+public class Property<T extends Comparable<T>> {}
+""",
+'net.minecraft.world.level.block.state.properties.EnumProperty': """
+public class EnumProperty<T extends Enum<T>> extends Property<T> {}
+""",
+'net.minecraft.world.level.block.state.properties.DirectionProperty': """
+public class DirectionProperty extends Property<net.minecraft.core.Direction> {}
+""",
+'net.minecraft.core.Direction': 'public enum Direction { NORTH, SOUTH, EAST, WEST }',
+'net.minecraft.world.level.block.state.properties.Half': 'public enum Half { BOTTOM, TOP }',
+'net.minecraft.world.level.block.state.properties.SlabType': 'public enum SlabType { BOTTOM, TOP, DOUBLE }',
 'net.minecraft.world.level.block.Blocks': 'public class Blocks { public static final Block AIR = new Block(), SPAWNER = new Block(); }',
 'net.minecraft.world.entity.player.Player': 'public class Player {}',
 'net.minecraft.world.entity.player.Abilities': 'public class Abilities { public boolean mayBuild = true; }',
@@ -231,6 +250,7 @@ public class ServerLifecycleHooks {
     public static net.minecraft.server.MinecraftServer getCurrentServer() { return currentServer; }
 }
 ''',
+'dev.bustling.AppearanceModes': 'public class AppearanceModes { public static boolean isWhite(CrowdData.Emitter e){ return !"entity".equals(e.appearance) && !"skin".equals(e.appearance); } public static java.util.List<CrowdData.Emitter.MobWeight> rows(CrowdData.Emitter e){ return e.mobs; } public static CrowdData.Emitter.MobWeight pickMob(CrowdData.Emitter e,int i){ return isWhite(e) || e.mobs.isEmpty() ? null : e.mobs.get(0); } }',
 'dev.bustling.CrowdBounds': 'public class CrowdBounds { public static boolean validPolygon(java.util.List<double[]> points) { return true; } public static double area(java.util.List<double[]> points) { double area=0; for (int i=0; i<points.size(); i++) { var a=points.get(i); var b=points.get((i+1)%points.size()); area+=a[0]*b[2]-b[0]*a[2]; } return Math.abs(area)*.5; } }',
 'net.minecraft.server.level.ServerLevel': '''
 import dev.bustling.*;
@@ -374,6 +394,11 @@ public class CrowdData {
         public Map<Integer, Double> nodeRadii;
         public Boolean openBoundary;
         public java.util.UUID subLevel;
+        public String pointType;
+        public Double pointWeight, pointRadius;
+        public Integer pointStay;
+        public List<CrowdTeams.Team> teams;
+        public CrowdLoadouts.Profile equipment;
         public double diffuserRadius, diffuserDecay, stepHeight;
         public double speed = 1, size = 1.875, spacing = .9, spread = 1.2, width = 3, alpha = .35, maxDist = 96, pushRadius = 6;
         public int diffuserLimit, density, count, groundMode;

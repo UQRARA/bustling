@@ -287,7 +287,8 @@ public final class NodeTool {
         }
         if (hover != null) return;
         for (var layout : CrowdData.EMITTERS) {
-            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath || DiffuserData.isDiffuser(layout)) continue;
+            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath
+                    || DiffuserData.isDiffuser(layout) || InfoPoints.isPoint(layout) || !LayoutFilter.shows(layout)) continue;
             var segment = LayoutSegments.aim(layout, eye, direction, reach, .65);
             if (segment == null) continue;
             double score = segment.distanceSquared() + segment.depth() * 1e-5;
@@ -366,7 +367,8 @@ public final class NodeTool {
     }
 
     static boolean visibleEmitter(CrowdData.Emitter layout) {
-        return layout.subLevel == null && !NodeGeometry.openBoundary(layout) && SelectionVisuals.visibleEmitter(layout);
+        return layout.subLevel == null && !InfoPoints.isPoint(layout) && LayoutFilter.shows(layout)
+                && !NodeGeometry.openBoundary(layout) && SelectionVisuals.visibleEmitter(layout);
     }
 
     static List<double[]> previewPath(CrowdData.Emitter layout) {

@@ -25,6 +25,9 @@ runtime[:0] = sorted(jar for jar in neoforge_jars if jar != loader and jar.paren
 join = lambda entries: os.pathsep.join(map(str, entries))
 ecj = ["java", "-jar", str(tools / "ecj.jar"), "-21", "-proc:none", "-nowarn"]
 asm = [tools / "asm.jar", tools / "asm-tree.jar"]
+jei_api = tools / "jei-common-api.jar"
+if not jei_api.is_file():
+    raise SystemExit(f"Missing compile-only JEI API: {jei_api}. See docs/build.md.")
 with TemporaryDirectory(prefix="bustling-build-", dir=root) as temporary:
     staged = Path(temporary) / "classes"
     hook_dir = Path(temporary) / "hook-builder"
@@ -32,7 +35,7 @@ with TemporaryDirectory(prefix="bustling-build-", dir=root) as temporary:
                     str(root / "tools/PatchSkinPacks.java")], check=True)
     subprocess.run(["java", "-cp", join([hook_dir, *asm]), "PatchSkinPacks",
                     str(base), str(staged)], check=True)
-    subprocess.run([*ecj, "-cp", join([staged, loader, game[-1], base, *runtime]), "-d", str(staged),
+    subprocess.run([*ecj, "-cp", join([staged, loader, game[-1], base, jei_api, *runtime]), "-d", str(staged),
                     *map(str, sorted((root / "src").rglob("*.java")))], check=True)
     if loose.exists():
         shutil.rmtree(loose)

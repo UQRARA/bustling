@@ -24,12 +24,14 @@ public final class WorldClient {
         WorldHooks.openPanel = WorldClient::openWorldPanel;
         WorldHooks.openDiffuser = DiffuserScreen::open;
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::scroll);
         NeoForge.EVENT_BUS.addListener(ClientToolInput::tick);
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogin);
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogout);
         NeoForge.EVENT_BUS.addListener(DiffuserClient::draw);
         NeoForge.EVENT_BUS.addListener(NodeTool::draw);
         NeoForge.EVENT_BUS.addListener(OpenBoundaryRenderer::draw);
+        NeoForge.EVENT_BUS.addListener(InfoPointTool::draw);
         NeoForge.EVENT_BUS.addListener(PathContinuation::key);
         NeoForge.EVENT_BUS.addListener(NodeTool::tick);
         NeoForge.EVENT_BUS.addListener(NodeTool::key);
@@ -54,6 +56,7 @@ public final class WorldClient {
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         NodeTool.clear();
         PathContinuation.clear();
+        PointCoverage.clear();
         PasteEffects.clear();
         ClientSkinPacks.clearRemote();
         YsmClientModels.clear();
@@ -72,6 +75,8 @@ public final class WorldClient {
         PasteEffects.clear();
         ToolParticles.clear();
         CrowdNavigation.clear();
+        CrowdEquipmentRender.clear();
+        PointInfluence.clear();
         CrowdFootsteps.clear();
         MobMotion.clear();
         YsmClientModels.clearProxies();

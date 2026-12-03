@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -70,6 +71,46 @@ public final class ServerCrowdStore {
 
     static boolean writable() {
         return writable;
+    }
+
+    static StructureLayoutProfile captureStructure(ServerLevel level, BlockPos origin, Vec3i size) throws IOException {
+        return StructureLayoutProfile.capture(data.emitters, level.dimension().location().toString(), origin, size);
+    }
+
+    static void insertStructureLayouts(ServerLevel level, List<CrowdData.Emitter> layouts) {
+        if (!writable || layouts.isEmpty()) return;
+        var keys = new HashSet<CrowdEdits.Key>();
+        for (var row : data.emitters) keys.add(CrowdEdits.key(row));
+        var additions = new ArrayList<CrowdData.Emitter>();
+        for (var row : layouts) {
+            if (!SablePlots.validSpace(level, row, null) || !keys.add(CrowdEdits.key(row))) continue;
+            if (DiffuserData.isDiffuser(row)) {
+                BlockPos pos = StructureLayoutProfile.anchor(row);
+                boolean loaded = level.hasChunkAt(pos);
+                if (loaded && !level.getBlockState(pos).is(Blocks.SPAWNER)) continue;
+                if (Boolean.TRUE.equals(row.redstoneControlled)) row.enabled = loaded && level.hasNeighborSignal(pos);
+            }
+            additions.add(row);
+        }
+        if (additions.isEmpty()) return;
+        var next = new CrowdData.Root();
+        next.emitters = new ArrayList<>(data.emitters);
+        next.emitters.addAll(additions);
+        var delta = new CrowdEdits.Delta(revision + 1, false, additions, List.of(), 0, true);
+        try {
+            persistEdit(next, delta);
+        } catch (IOException | RuntimeException error) {
+            System.getLogger("Bustling").log(System.Logger.Level.WARNING, "Could not save placed structure layouts", error);
+            return;
+        }
+        install(next);
+        revision++;
+        for (var row : additions) {
+            if (!DiffuserData.isDiffuser(row)) continue;
+            BlockPos pos = StructureLayoutProfile.anchor(row);
+            if (level.hasChunkAt(pos)) DeviceBlocks.prepareSpawner(level, pos);
+        }
+        BustlingNet.publish(delta, null, 0);
     }
 
     private static CrowdData.Root decodeSave(String input) {

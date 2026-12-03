@@ -4,7 +4,9 @@ import com.google.gson.Gson;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.LinkedHashSet;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
@@ -83,6 +85,71 @@ public final class CrowdStorageRegression {
         ServerCrowdStore.save();
         check(Files.notExists(journal) && Files.readString(worldA).contains("\"density\":14"),
                 "checkpoint merges the journal into the world file");
+
+        var point = InfoPoints.create("minecraft:overworld", new Vec3(2.5, 64, 6.5));
+        point.pointType = "aversion";
+        point.pointWeight = .8;
+        point.pointRadius = 12d;
+        send(editor, 20, new CrowdEdits.Change(CrowdEdits.key(point), null, CrowdEdits.value(point)));
+        check(BustlingNet.accepted && InfoPoints.valid(stored(point.id)), "point placement is saved as layout metadata");
+        var bad = GSON.fromJson(GSON.toJsonTree(point), CrowdData.Emitter.class);
+        bad.pointRadius = 65d;
+        send(editor, 21, edit(point, bad));
+        check(!BustlingNet.accepted && InfoPoints.radius(stored(point.id)) == 12, "invalid point settings are rejected");
+        ServerCrowdStore.load();
+        ClientCrowdStore.applyJson(ServerCrowdStore.networkJson(0));
+        var synced = clientLayout(point.id);
+        check(InfoPoints.type(synced) == InfoPoints.Type.AVERSION && InfoPoints.weight(synced) == .8
+                && synced.count == 0 && synced.a[0] == 2.5, "points survive journal reload and synchronize without adding actors");
+        for (var type : List.of(InfoPoints.Type.INTEREST, InfoPoints.Type.GUIDE)) {
+            var current = stored(point.id);
+            var edited = GSON.fromJson(GSON.toJsonTree(current), CrowdData.Emitter.class);
+            edited.pointType = type.key();
+            if (type == InfoPoints.Type.INTEREST) edited.pointStay = 30;
+            send(editor, 22 + type.ordinal(), edit(current, edited));
+            check(BustlingNet.accepted, "server accepts " + type.key() + " points");
+            ServerCrowdStore.load();
+            ClientCrowdStore.applyJson(ServerCrowdStore.networkJson(0));
+            check(InfoPoints.type(clientLayout(point.id)) == type, "point type survives save and synchronization");
+            if (type == InfoPoints.Type.INTEREST) check(InfoPoints.stay(clientLayout(point.id)) == 30, "interest duration synchronizes");
+        }
+        var savedStreet = stored("street");
+        var grouped = GSON.fromJson(GSON.toJsonTree(savedStreet), CrowdData.Emitter.class);
+        var plain = CrowdTeams.ObjectKey.of(new CrowdData.Emitter.MobWeight("minecraft:villager", .3, null, "Villager"));
+        var variant = CrowdTeams.ObjectKey.of(new CrowdData.Emitter.MobWeight("minecraft:villager", .3, "{variant:1}", "Villager"));
+        var sameVariant = CrowdTeams.ObjectKey.of(new CrowdData.Emitter.MobWeight("minecraft:villager", .7, "{variant:1}", "Renamed"));
+        check(!plain.equals(variant) && variant.equals(sameVariant), "group identity follows the object and its variant, independent of name and weight");
+        var both = new LinkedHashSet<>(List.of(plain, variant));
+        grouped.teams = CrowdTeams.create(List.of(new CrowdTeams.Team(CrowdTeams.Mode.DOUBLE_COLUMN, 8)), both);
+        var defaultGroup = grouped.teams.getLast().withMode(CrowdTeams.Mode.WEDGE);
+        check(CrowdTeams.numberOf(grouped.teams, defaultGroup) == 1 && defaultGroup.id() == null,
+                "new object groups carry a stable number and a localized default ID");
+        var movingGroup = defaultGroup.withId("Market Patrol");
+        check(defaultGroup.movement().equals(movingGroup.movement()), "renaming does not change the navigation roster");
+        grouped.teams = List.of(grouped.teams.getFirst(), movingGroup);
+        send(editor, 31, edit(savedStreet, grouped));
+        check(BustlingNet.accepted, "normal layout edits can save crowd groups");
+        ServerCrowdStore.load();
+        ClientCrowdStore.applyJson(ServerCrowdStore.networkJson(0));
+        check(clientLayout("street").teams.equals(grouped.teams), "legacy quotas, object membership and custom group IDs survive synchronization");
+        var split = CrowdTeams.create(grouped.teams, java.util.Set.of(variant));
+        check(split.get(1).mode() == CrowdTeams.Mode.WEDGE && split.get(1).objects().equals(List.of(plain))
+                && split.get(1).id().equals("Market Patrol") && split.get(1).number() == movingGroup.number()
+                && split.get(2).mode() == CrowdTeams.Mode.WANDER && split.get(2).objects().equals(List.of(variant)),
+                "regrouping detaches the selected object and preserves the old group's movement for its other objects");
+        check(!CrowdTeams.valid(List.of(split.get(1), split.get(2).withId("market patrol"))), "group IDs are unique without case distinctions");
+        check(!CrowdTeams.valid(List.of(split.get(1).withId("组 2"), split.get(2))), "a custom group ID cannot shadow another default ID");
+        check(CrowdTeams.detach(split, both).equals(List.of(grouped.teams.getFirst())), "removing all objects drops empty groups");
+        grouped.teams = split;
+        CrowdTeams.removeObjectType(grouped, "minecraft:villager");
+        check(grouped.teams.equals(List.of(split.getFirst())), "picker removal clears the old object type and its variants from all groups");
+        grouped.teams = List.of(movingGroup, new CrowdTeams.Team(CrowdTeams.Mode.COLUMN, List.of(variant)));
+        check(!CrowdEdits.valid(grouped), "an object cannot be assigned to two groups");
+        grouped.teams = List.of(new CrowdTeams.Team(CrowdTeams.Mode.COLUMN, CrowdTeams.MAX_MEMBERS + 1));
+        check(!CrowdEdits.valid(grouped), "group size is checked on the server");
+        LayoutFilter.load("PATH,DEVICE");
+        check(!LayoutFilter.shows(LayoutFilter.Kind.PATH) && LayoutFilter.shows(LayoutFilter.Kind.POINT)
+                && LayoutFilter.hidden().equals("PATH,DEVICE"), "editing filters can be configured independently");
 
         WorldSystem.avoidBlocks = WorldSystem.avoidPlayers = false;
         WorldSystem.playerRadius = -7;

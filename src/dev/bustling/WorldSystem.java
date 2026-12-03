@@ -37,6 +37,7 @@ public final class WorldSystem {
     public static int activeRadius = 12;
     public static int navigationBudget = 1;
     public static boolean footsteps = false;
+    public static boolean showEquipment = true;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
     public static final double DEFAULT_STANDING_FRACTION = .35;
@@ -50,13 +51,15 @@ public final class WorldSystem {
     private static boolean loaded;
     private static boolean appliedEnabled = enabled;
     private static final EnvironmentPopulation ENVIRONMENT = new EnvironmentPopulation();
+    private static final java.util.EnumMap<EnvironmentPopulation.Condition, Integer> ENVIRONMENT_PERCENT =
+            new java.util.EnumMap<>(EnvironmentPopulation.Condition.class);
     private static ClientLevel environmentWorld;
     private static long environmentTick;
     private static ClientLevel allocationWorld;
     private static long allocationTick = Long.MIN_VALUE;
     private static final List<CrowdData.Emitter> GROUPS = new ArrayList<>();
     private static final Map<CrowdData.Emitter, Integer> ALLOCATION = new IdentityHashMap<>();
-    private static long requestedTotal;
+    private static long requestedTotal, formationTotal;
     private static long plannedTotal = -1;
     private static PerformancePreset preset;
     private static Preferences custom;
@@ -145,6 +148,7 @@ public final class WorldSystem {
         if (loaded) return;
         loaded = true;
         Path path = file();
+        boolean migrateSeats = false;
         if (Files.exists(path)) {
             Properties p = new Properties();
             try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -154,6 +158,13 @@ public final class WorldSystem {
                 shadows = bool(p, "shadows", shadows);
                 activeEnabled = bool(p, "activeEnabled", activeEnabled);
                 environmentEnabled = bool(p, "environmentEnabled", true);
+                for (var condition : EnvironmentPopulation.Condition.values()) {
+                    ENVIRONMENT_PERCENT.put(condition, Math.clamp(integer(p, "environment." + condition.key(), condition.defaultPercent), 0, 100));
+                }
+                String fullSeats = p.getProperty("worldSystem.fullHeightSeatBlocks");
+                String halfSeats = p.getProperty("worldSystem.halfHeightSeatBlocks");
+                CrowdSeat.load(p.getProperty("worldSystem.seatBlocks", ""), fullSeats, halfSeats, integer(p, "seatChance", 20));
+                migrateSeats = fullSeats == null && halfSeats == null;
                 avoidBlocks = bool(p, "avoidBlocks", avoidBlocks);
                 avoidPlayers = bool(p, "avoidPlayers", avoidPlayers);
                 playerRadius = integer(p, "playerRadius", playerRadius);
@@ -161,8 +172,10 @@ public final class WorldSystem {
                 activeRadius = integer(p, "activeRadius", activeRadius);
                 navigationBudget = integer(p, "navigationBudget", 1);
                 footsteps = bool(p, "footsteps", false);
+                showEquipment = bool(p, "showEquipment", true);
                 var disabled = java.util.Arrays.asList(p.getProperty("copyTool.disabledFields", "").split(","));
                 copyFields.removeIf(field -> disabled.contains(field.name()));
+                LayoutFilter.load(p.getProperty("tool.hiddenLayoutTypes", ""));
                 try { standingFraction = Double.parseDouble(p.getProperty("worldSystem.standingFraction", Double.toString(standingFraction))); }
                 catch (NumberFormatException bad) { standingFraction = .35; }
                 var storedPreset = PerformancePreset.read(p.getProperty("worldSystem.performancePreset", ""));
@@ -175,7 +188,7 @@ public final class WorldSystem {
         normalize();
         appliedEnabled = enabled;
         invalidate();
-        if (!Files.exists(path)) save();
+        if (!Files.exists(path) || migrateSeats) save();
     }
 
     public static void setEnabled(boolean value) {
@@ -225,7 +238,11 @@ public final class WorldSystem {
         activeRadius = 12;
         navigationBudget = 1;
         footsteps = false;
+        showEquipment = true;
         standingFraction = DEFAULT_STANDING_FRACTION;
+        ENVIRONMENT_PERCENT.clear();
+        CrowdSeat.load("", "", "", 20);
+        LayoutFilter.reset();
         save();
     }
 
@@ -251,10 +268,19 @@ public final class WorldSystem {
                 + "# Local collision budget multiplier: 1..4. Higher settings use more CPU.\n"
                 + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
                 + "worldSystem.footsteps=" + stored.footsteps + "\n"
+                + "worldSystem.showEquipment=" + showEquipment + "\n"
+                + "tool.hiddenLayoutTypes=" + LayoutFilter.hidden() + "\n"
                 + "copyTool.disabledFields=" + disabledCopyFields().stream().map(Enum::name)
                         .collect(Collectors.joining(",")) + "\n"
                 + "# Scale the planned population with daylight and local precipitation.\n"
                 + "worldSystem.environmentEnabled=" + stored.environmentEnabled + "\n"
+                + java.util.Arrays.stream(EnvironmentPopulation.Condition.values()).map(condition ->
+                        "worldSystem.environment." + condition.key() + "=" + environmentPercent(condition) + "\n")
+                        .collect(Collectors.joining())
+                + "# Comma-separated block IDs for full-height and half-height seats. Half-height takes priority for duplicate IDs.\n"
+                + "worldSystem.fullHeightSeatBlocks=" + CrowdSeat.blockIds(CrowdSeat.Height.FULL) + "\n"
+                + "worldSystem.halfHeightSeatBlocks=" + CrowdSeat.blockIds(CrowdSeat.Height.HALF) + "\n"
+                + "worldSystem.seatChance=" + CrowdSeat.chance() + "\n"
                 + "# Shadows are off by default. Shader packs control their final appearance.\n"
                 + "worldSystem.shadows=" + stored.shadows + "\n"
                 + "worldSystem.avoidBlocks=" + stored.avoidBlocks + "\n"
@@ -322,12 +348,12 @@ public final class WorldSystem {
     }
 
     private record Share(CrowdData.Emitter emitter, int count, long remainder) {
-        static Share of(CrowdData.Emitter emitter, long limit, long total) {
-            if (limit <= Long.MAX_VALUE / emitter.count) {
-                long scaled = limit * emitter.count;
+        static Share of(CrowdData.Emitter emitter, int requested, long limit, long total) {
+            if (limit <= Long.MAX_VALUE / requested) {
+                long scaled = limit * requested;
                 return new Share(emitter, (int) (scaled / total), scaled % total);
             }
-            BigInteger scaled = BigInteger.valueOf(limit).multiply(BigInteger.valueOf(emitter.count));
+            BigInteger scaled = BigInteger.valueOf(limit).multiply(BigInteger.valueOf(requested));
             BigInteger[] share = scaled.divideAndRemainder(BigInteger.valueOf(total));
             return new Share(emitter, share[0].intValueExact(), share[1].longValueExact());
         }
@@ -336,17 +362,38 @@ public final class WorldSystem {
     private static double environmentTarget(ClientLevel level) {
         var dimension = level.dimensionType();
         if (!environmentEnabled || !dimension.hasSkyLight()) return 1.0;
-        double daylight = dimension.hasFixedTime() ? 1.0 : EnvironmentPopulation.daylight(level.getDayTime());
+        double daylight = dimension.hasFixedTime() ? 1.0 : EnvironmentPopulation.daylight(level.getDayTime(),
+                environmentRatio(EnvironmentPopulation.Condition.DAWN), environmentRatio(EnvironmentPopulation.Condition.DAY),
+                environmentRatio(EnvironmentPopulation.Condition.DUSK), environmentRatio(EnvironmentPopulation.Condition.NIGHT));
+        double clear = environmentRatio(EnvironmentPopulation.Condition.CLEAR);
         float rain = level.getRainLevel(1.0f);
         var player = Minecraft.getInstance().player;
-        if (rain <= 0 || player == null || !level.hasChunkAt(player.blockPosition())) return daylight;
+        if (rain <= 0 || player == null || !level.hasChunkAt(player.blockPosition())) return daylight * clear;
         BlockPos surface = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, player.blockPosition());
         double wetRatio = switch (level.getBiome(surface).value().getPrecipitationAt(surface)) {
-            case RAIN -> 0.7;
-            case SNOW -> 0.5;
-            case NONE -> 1.0;
+            case RAIN -> environmentRatio(EnvironmentPopulation.Condition.RAIN);
+            case SNOW -> environmentRatio(EnvironmentPopulation.Condition.SNOW);
+            case NONE -> clear;
         };
-        return daylight * EnvironmentPopulation.precipitation(rain, wetRatio);
+        return daylight * EnvironmentPopulation.precipitation(rain, clear, wetRatio);
+    }
+
+    static int environmentPercent(EnvironmentPopulation.Condition condition) {
+        return ENVIRONMENT_PERCENT.getOrDefault(condition, condition.defaultPercent);
+    }
+
+    static void setEnvironmentPercent(EnvironmentPopulation.Condition condition, int percent) {
+        ENVIRONMENT_PERCENT.put(condition, Math.clamp(percent, 0, 100));
+        save();
+    }
+
+    static void resetEnvironmentPercentages() {
+        ENVIRONMENT_PERCENT.clear();
+        save();
+    }
+
+    private static double environmentRatio(EnvironmentPopulation.Condition condition) {
+        return environmentPercent(condition) / 100.0;
     }
 
     private static double environmentRatio(ClientLevel level, long tick) {
@@ -376,7 +423,7 @@ public final class WorldSystem {
 
     /** Deterministic proportional cap across enabled groups in the current dimension. */
     public static int count(CrowdData.Emitter emitter) {
-        if (!enabled || emitter == null || !emitter.enabled || emitter.count <= 0) return 0;
+        if (!enabled || emitter == null || !emitter.enabled || CrowdRoster.requested(emitter) <= 0) return 0;
         ClientLevel level = Minecraft.getInstance().level;
         if (level == null) return 0;
         updateAllocation(level);
@@ -389,46 +436,60 @@ public final class WorldSystem {
             allocationWorld = level;
             allocationTick = Long.MIN_VALUE;
             plannedTotal = -1;
-            requestedTotal = 0;
+            requestedTotal = formationTotal = 0;
             GROUPS.clear();
             String dimension = level.dimension().location().toString();
             for (CrowdData.Emitter e : CrowdData.EMITTERS) {
-                if (e == null || !e.enabled || e.count <= 0 || NodeGeometry.openBoundary(e)) continue;
+                if (e == null || !e.enabled || NodeGeometry.openBoundary(e)) continue;
+                int requested = CrowdRoster.requested(e);
+                if (requested == 0) continue;
                 if (e.subLevel != null && !DiffuserData.isDiffuser(e)) continue;
                 boolean legacyDimension = useEmitterCounts && (e.dim == null || e.dim.isBlank());
                 if (!legacyDimension && !dimension.equals(e.dim)) continue;
                 if (e.isLine() && (e.path == null || e.path.size() < 2)) continue;
                 if (e.subLevel == null && !SablePlots.validSpace(level, e, null)) continue;
                 GROUPS.add(e);
-                requestedTotal += e.count;
+                requestedTotal += requested;
+                formationTotal += CrowdRoster.formationCount(e);
             }
         }
         if (allocationTick == tick) return;
         allocationTick = tick;
         long baseline = useEmitterCounts ? requestedTotal : Math.min(requestedTotal, Math.clamp(maxTotal, 0, MAX_TOTAL));
-        long limit = Math.round(baseline * environmentRatio(level, tick));
+        long reserved = Math.min(baseline, formationTotal);
+        long ambient = Math.round((baseline - reserved) * environmentRatio(level, tick));
+        long limit = reserved + ambient;
         if (limit == plannedTotal) return;
         plannedTotal = limit;
         ALLOCATION.clear();
         if (limit == 0) return;
         if (limit == requestedTotal) {
-            for (CrowdData.Emitter emitter : GROUPS) ALLOCATION.put(emitter, emitter.count);
+            for (CrowdData.Emitter emitter : GROUPS) ALLOCATION.put(emitter, CrowdRoster.requested(emitter));
             return;
         }
 
+        allocateShares(reserved, formationTotal, true);
+        allocateShares(ambient, requestedTotal - formationTotal, false);
+    }
+
+    private static void allocateShares(long limit, long total, boolean formations) {
+        if (limit == 0) return;
         List<Share> shares = new ArrayList<>(GROUPS.size());
         long used = 0;
         for (CrowdData.Emitter emitter : GROUPS) {
-            Share share = Share.of(emitter, limit, requestedTotal);
+            int members = CrowdRoster.formationCount(emitter);
+            int requested = formations ? members : CrowdRoster.requested(emitter) - members;
+            if (requested == 0) continue;
+            Share share = Share.of(emitter, requested, limit, total);
             shares.add(share);
-            ALLOCATION.put(emitter, share.count());
+            if (share.count() > 0) ALLOCATION.merge(emitter, share.count(), Integer::sum);
             used += share.count();
         }
         shares.sort(Comparator.comparingLong(Share::remainder).reversed()
                 .thenComparing(share -> share.emitter().id == null ? "" : share.emitter().id));
         for (int i = 0; i < limit - used; i++) {
             Share share = shares.get(i);
-            ALLOCATION.put(share.emitter(), share.count() + 1);
+            ALLOCATION.merge(share.emitter(), 1, Integer::sum);
         }
     }
 }

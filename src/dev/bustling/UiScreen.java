@@ -72,6 +72,8 @@ public abstract class UiScreen extends Screen {
     protected Screen parentScreen() { return null; }
     protected int backgroundIcon() { return titleIcon(); }
     protected String backgroundMode() { return "world"; }
+    protected int addHeaderTools(int nextX) { return nextX; }
+    private int headerContentRight;
     private static final java.util.Map<String,ResourceLocation> BACKDROPS=new java.util.HashMap<>();
     private static final java.util.Map<String,ResourceLocation> WATERMARKS=new java.util.HashMap<>();
 
@@ -115,16 +117,19 @@ public abstract class UiScreen extends Screen {
             });
             nextX -= headerStep;
         }
+        nextX = addHeaderTools(nextX);
         if (parentScreen() != null) {
             addHeaderButton(nextX, UiIcons.NAV_LEFT, tr("common.back"), this::returnToParent);
+            nextX -= headerStep;
         }
+        headerContentRight = nextX + HEADER_BUTTON_W - 2;
     }
 
     protected boolean hasSettingsShortcut() {
         return !(this instanceof WorldScreen);
     }
 
-    private UiButton addHeaderButton(int x, int icon, String tip, UiButton.Press action) {
+    protected final UiButton addHeaderButton(int x, int icon, String tip, UiButton.Press action) {
         return addRenderableWidget(new UiButton(x, top + 6, HEADER_BUTTON_W, HEADER_BUTTON_H, "", icon,
                 UiButton.Style.BUTTON, true, false, action).accent(accent).tip(tip));
     }
@@ -179,8 +184,7 @@ public abstract class UiScreen extends Screen {
             UiKit.icon(gg, icon, left + inset + 5, top + inset + 3, accent);
         }
         int titleLeft=left+inset+24;
-        int titleRight=left+panelW-6-3*HEADER_BUTTON_W-2*HEADER_GAP-6;
-        if (hasSettingsShortcut() && parentScreen() != null) titleRight -= HEADER_BUTTON_W + HEADER_GAP;
+        int titleRight = headerContentRight;
         String title=UiKit.ellipsis(Minecraft.getInstance().font,titleText(),Math.max(0,titleRight-titleLeft));
         UiKit.textCenter(gg,title,(titleLeft+titleRight)/2,top+inset+(18-8)/2,UiTheme.text);
     }

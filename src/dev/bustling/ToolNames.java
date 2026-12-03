@@ -71,6 +71,7 @@ public final class ToolNames {
             case COPY -> new String[]{"left", "right", "undo"};
             case SETTINGS -> new String[]{"right"};
             case DEVICE -> new String[]{"place", "right"};
+            case POINT -> new String[]{"left", "right"};
         };
         for (String action : actions) {
             lines.add(index++, Component.translatable("tooltip.bustling.action." + action).withStyle(ChatFormatting.GRAY));
@@ -111,6 +112,7 @@ public final class ToolNames {
             case COPY -> 0xE3B681;
             case SETTINGS -> 0x98BBE5;
             case DEVICE -> 0xD49CF1;
+            case POINT -> 0x8BD8A5;
         };
     }
 }

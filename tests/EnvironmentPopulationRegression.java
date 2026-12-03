@@ -17,7 +17,7 @@ public final class EnvironmentPopulationRegression {
         if (args.length != 0) {
             WorldSystem.load();
             require(!WorldSystem.environmentEnabled, "disabled setting survived restart");
-            require(WorldSystem.navigationBudget == 4 && WorldSystem.footsteps, "budget and audio survive restart");
+            require(WorldSystem.navigationBudget == 4 && WorldSystem.footsteps && !WorldSystem.showEquipment, "render preferences survive restart");
             return;
         }
         curves();
@@ -152,14 +152,32 @@ public final class EnvironmentPopulationRegression {
         level.gameTime++;
         require(WorldSystem.totalPlanned() < 50, "disabling eases toward the base budget");
         require(settle(level) == 50, "disabled restores the base budget");
+        area.teams = java.util.List.of(new CrowdTeams.Team(CrowdTeams.Mode.WANDER, 6),
+                new CrowdTeams.Team(CrowdTeams.Mode.COLUMN, 10));
+        WorldSystem.environmentEnabled = true;
+        WorldSystem.save();
+        require(settle(level) == 26 && WorldSystem.count(area) >= 10, "only the ambient share changes with the environment");
+        WorldSystem.setEnvironmentPercent(EnvironmentPopulation.Condition.NIGHT, 0);
+        require(settle(level) == 10 && WorldSystem.count(area) == 10 && WorldSystem.count(diffuser) == 0,
+                "a zero ambient ratio preserves every configured formation member");
+        WorldSystem.setMaxTotal(6);
+        require(settle(level) == 6 && WorldSystem.count(area) == 6, "the explicit client cap can still limit formation population");
         WorldSystem.navigationBudget = 4;
         WorldSystem.footsteps = true;
+        WorldSystem.setEnvironmentPercent(EnvironmentPopulation.Condition.SNOW, 16);
+        WorldSystem.environmentEnabled = false;
+        WorldSystem.resetEnvironmentPercentages();
+        require(!WorldSystem.environmentEnabled, "environment reset leaves the existing on/off switch in place");
+        for (var condition : EnvironmentPopulation.Condition.values()) {
+            require(WorldSystem.environmentPercent(condition) == condition.defaultPercent, "environment reset restores every default");
+        }
         WorldSystem.resetDefaults();
         require(WorldSystem.environmentEnabled, "reset restores the default switch state");
-        require(WorldSystem.navigationBudget == 1 && !WorldSystem.footsteps, "reset restores budget and audio defaults");
+        require(WorldSystem.navigationBudget == 1 && !WorldSystem.footsteps && WorldSystem.showEquipment, "reset restores client rendering defaults");
         WorldSystem.environmentEnabled = false;
         WorldSystem.navigationBudget = 9;
         WorldSystem.footsteps = true;
+        WorldSystem.showEquipment = false;
         WorldSystem.save();
         require(WorldSystem.navigationBudget == 4, "safe upper limit for collision budget");
     }

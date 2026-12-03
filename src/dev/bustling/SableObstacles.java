@@ -8,9 +8,12 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Matrix3d;
 import org.joml.Matrix3dc;
 import org.joml.Vector3d;
@@ -18,6 +21,7 @@ import org.joml.Vector3d;
 /** Tests motion against nearby foreign Sable collision shapes, keeping caches local to one simulation tick. */
 final class SableObstacles {
     private static final double EPSILON = 1e-6;
+    private static final double MOTION_THRESHOLD = .045;
     private static final Matrix3dc IDENTITY = new Matrix3d();
     private static final Map<Long, List<SablePlots.Structure>> SECTIONS = new HashMap<>();
     private static final Map<AABB, List<AABB>> SHAPES = new HashMap<>();
@@ -78,6 +82,7 @@ final class SableObstacles {
     record Approach(SablePlots.Structure obstacle, double heading, double urgency) {}
 
     static double clearance(SablePlots.Structure obstacle) {
+        if (speed(obstacle) < MOTION_THRESHOLD) return .20;
         double size = Math.max(obstacle.bounds().getXsize(), obstacle.bounds().getZsize());
         return 1.15 + Math.min(2.8, size * .065 + obstacle.edgeSpeed() * 4);
     }
@@ -91,12 +96,14 @@ final class SableObstacles {
         Approach closest = null;
         for (var obstacle : NEARBY.values()) {
             var caution = approach(body, obstacle);
-            if (caution != null && (closest == null || caution.urgency > closest.urgency)) closest = caution;
+            if (caution != null && (closest == null || caution.urgency > closest.urgency)
+                    && visibleFrom(body, obstacle)) closest = caution;
         }
         return closest;
     }
 
     private static Approach approach(AABB body, SablePlots.Structure obstacle) {
+        if (speed(obstacle) < MOTION_THRESHOLD) return null;
         var prediction = obstacle.motion().scale(10);
         if (prediction.lengthSqr() > 121) prediction = prediction.normalize().scale(11);
         double buffer = clearance(obstacle);
@@ -110,6 +117,23 @@ final class SableObstacles {
         double heading = nearest == left ? -Math.PI / 2 : nearest == right ? Math.PI / 2 : nearest == front ? Math.PI : 0;
         double urgency = Math.min(1, nearest * .45 + speed(obstacle) * .9);
         return new Approach(obstacle, heading, urgency);
+    }
+
+    private static boolean visibleFrom(AABB body, SablePlots.Structure obstacle) {
+        Vec3 eye = new Vec3(body.getCenter().x, Mth.lerp(.84, body.minY, body.maxY), body.getCenter().z);
+        AABB box = obstacle.bounds();
+        Vec3 near = new Vec3(Math.clamp(eye.x, box.minX, box.maxX), Math.clamp(eye.y, box.minY, box.maxY),
+                Math.clamp(eye.z, box.minZ, box.maxZ));
+        return visibleRay(eye, near.lerp(box.getCenter(), .08), obstacle.id())
+                || visibleRay(eye, box.getCenter(), obstacle.id());
+    }
+
+    private static boolean visibleRay(Vec3 eye, Vec3 target, UUID obstacle) {
+        var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+        if (hit.getType() == HitResult.Type.MISS) return true;
+        Vec3 location = hit.getLocation();
+        return obstacle.equals(SablePlots.plotAt(level, location.x, location.z))
+                || eye.distanceToSqr(location) >= eye.distanceToSqr(target) - .01;
     }
 
     record Bypass(UUID id, double heading, int side, int stage) {}

@@ -133,6 +133,28 @@
           "顶槽 "
         ]
       }
+    },
+    "point_tool": {
+      "name_zh": "点工具",
+      "state_zh": "玻璃法杖 · 白色水晶",
+      "registry_id": "bustling:point_tool",
+      "project": "Blockbench/point_tool.bbmodel",
+      "model_resource": "bustling:bb/point_tool",
+      "runtime_path": "assets/bustling/models/bb/point_tool.json",
+      "textures": {
+        "atlas": "bustling:block/bustling_models/tools",
+        "particle": "bustling:block/bustling_models/tools",
+        "finish": "bustling:block/bustling_models/point_glass"
+      },
+      "render_type": null,
+      "translucent_name_prefix": "晶壳 ",
+      "finish_texture": {
+        "name": "point_glass.png",
+        "source": "Blockbench/贴图/point_glass.png",
+        "runtime_path": "assets/bustling/textures/block/bustling_models/point_glass.png",
+        "glass_name_prefix": "玻璃 ",
+        "solid_name_prefix": "绿宝石 "
+      }
     }
   }
 }

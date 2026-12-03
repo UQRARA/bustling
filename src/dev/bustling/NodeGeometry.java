@@ -184,6 +184,33 @@ final class NodeGeometry {
         return build(emitter, changed(emitter, index, radius));
     }
 
+    static double bodyRadius(CrowdData.Emitter emitter) {
+        return Math.clamp(.30 * emitter.size / 1.875, .18, 1.2);
+    }
+
+    static double laneRoom(CrowdData.Emitter emitter, double radius) {
+        return Math.max(0, emitter.width * .5 - radius - .055);
+    }
+
+    static double initialLane(CrowdData.Emitter emitter, int index) {
+        // Each actor keeps the same side of the contour when its direction reverses.
+        double sample = Integer.toUnsignedLong(emitter.id.hashCode()) * 0x1.0p-32 + index * .6180339887498949;
+        return (2 * (sample - Math.floor(sample)) - 1) * .92 * laneRoom(emitter, bodyRadius(emitter));
+    }
+
+    static double pathLength(CrowdData.Emitter emitter) {
+        var points = path(emitter);
+        if (points == null || points.size() < 2) return 0;
+        double length = 0;
+        double[] previous = points.getFirst();
+        for (int i = 1; i < points.size(); i++) {
+            var next = points.get(i);
+            length += Math.hypot(next[0] - previous[0], next[2] - previous[2]);
+            previous = next;
+        }
+        return length;
+    }
+
     static double lane(double offset, CrowdData.Emitter emitter, double progress) {
         if (offset == 0 || !rounded(emitter) || !(path(emitter) instanceof Contour contour) || contour.bends.isEmpty()) return offset;
         double route = contour.normalize(progress);
@@ -282,7 +309,7 @@ final class NodeGeometry {
 
     static boolean openBoundary(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.openBoundary); }
 
-    private static boolean closed(CrowdData.Emitter emitter) {
+    static boolean closed(CrowdData.Emitter emitter) {
         return emitter.isLine() ? ring(emitter.path) : !openBoundary(emitter);
     }
 

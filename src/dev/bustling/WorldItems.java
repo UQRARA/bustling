@@ -44,6 +44,10 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(DeviceBlocks::drop);
         NeoForge.EVENT_BUS.addListener(ServerCrowdStore::flushDevicePower);
         NeoForge.EVENT_BUS.addListener(ServerCrowdStore::checkpointIdle);
+        NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::reload);
+        NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::tick);
+        NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopping);
+        NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopped);
     }
 
     private static void alias(DeferredRegister<?> registry, String old, String vanilla) {

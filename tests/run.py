@@ -19,6 +19,7 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     str(here/"DevicePowerRegression.java"), str(here/"YsmImportRegression.java"),
                     str(here/"PlayerApproachRegression.java"), str(here/"CrowdSpacingRegression.java"),
                     str(here/"CopySettingsRegression.java"), str(here/"CrowdStorageRegression.java"),
+                    str(here/"CrowdRoutesRegression.java"), str(here/"CrowdEquipmentRegression.java"),
                     str(here/"NodeGeometryRegression.java"), str(here/"PlannerRegression.java"),
                     str(here/"LayoutHistoryRegression.java"), str(here/"LayoutTransferRegression.java")], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={config}", "-cp",
@@ -39,6 +40,10 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     "dev.bustling.PlayerApproachRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
                     "dev.bustling.CrowdSpacingRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.CrowdRoutesRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.CrowdEquipmentRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'copy-config'}",
                     "-cp", join([classes, *cp]), "dev.bustling.CopySettingsRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'storage-config'}", "-cp",

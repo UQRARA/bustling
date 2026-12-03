@@ -53,6 +53,12 @@ public final class ToolAim {
                 || ToolItems.kind(player.getOffhandItem()) != null);
     }
 
+    static ToolItems.Kind activeTool(Minecraft mc) {
+        if (mc.player == null) return null;
+        var main = ToolItems.kind(mc.player.getMainHandItem());
+        return main == null ? ToolItems.kind(mc.player.getOffhandItem()) : main;
+    }
+
     public static ToolConfig.Mode selectionMode() {
         Minecraft mc = Minecraft.getInstance();
         return isDrawing(mc) && ToolItems.isRegion(mc.player.getMainHandItem())
@@ -104,7 +110,10 @@ public final class ToolAim {
 
     public static CrowdData.Emitter highlightShape(double[] point) {
         Minecraft mc = Minecraft.getInstance();
-        if (!isDrawing(mc)) return PolygonTool.pickAt(point);
+        if (!isDrawing(mc)) {
+            return mc.level == null || point == null || activeTool(mc) == ToolItems.Kind.POINT ? null
+                    : shapeAt(mc.level.dimension().location().toString(), new Vec3(point[0], point[1], point[2]), false);
+        }
         if (selectionMode() == ToolConfig.Mode.NODES) return NodeTool.highlight(mc);
         return fixedSelectionMode() ? null : current(mc).shape();
     }
@@ -115,7 +124,8 @@ public final class ToolAim {
     }
 
     public static CrowdData.Emitter editingSelection() {
-        return fixedSelectionMode() ? EditTool.selected() : null;
+        var row = fixedSelectionMode() ? EditTool.selected() : null;
+        return LayoutFilter.shows(row) ? row : null;
     }
 
     public static CrowdData.Emitter editShapeAt(Vec3 point) {
@@ -128,7 +138,8 @@ public final class ToolAim {
 
     public static CrowdData.Emitter nearbyShapeAt(Vec3 point) {
         Minecraft mc = Minecraft.getInstance();
-        return mc.level == null ? null : shapeAt(mc.level.dimension().location().toString(), point, true);
+        return mc.level == null || activeTool(mc) == ToolItems.Kind.POINT ? null
+                : shapeAt(mc.level.dimension().location().toString(), point, true);
     }
 
     static boolean fixedSelectionMode() {
@@ -149,7 +160,8 @@ public final class ToolAim {
         CrowdData.Emitter closest = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
-            if (!dimension.equals(emitter.dim) || DiffuserData.isDiffuser(emitter)) continue;
+            if (!dimension.equals(emitter.dim) || DiffuserData.isDiffuser(emitter) || !LayoutFilter.shows(emitter)) continue;
+            if (InfoPoints.isPoint(emitter)) continue;
             if (emitter.subLevel != null ? !emitter.subLevel.equals(plot)
                     : plot != null && !SablePlots.validSpace(level, emitter, plot)) continue;
             if (!nearby && (!emitter.enabled || !CrowdBounds.inside(emitter, point.x, point.z, 0))) continue;

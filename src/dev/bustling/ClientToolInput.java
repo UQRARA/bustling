@@ -10,13 +10,21 @@ import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
-final class ClientToolInput {
+public final class ClientToolInput {
     private static boolean deleteHeld;
     private ClientToolInput() {}
 
     static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.screen != null || !mc.options.keyAttack.isDown()) deleteHeld = false;
+    }
+
+    static void scroll(InputEvent.MouseScrollingEvent event) {
+        var mc = Minecraft.getInstance();
+        if (mc.player == null || mc.screen != null || !Screen.hasAltDown() || event.getScrollDeltaY() == 0
+                || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return;
+        InfoPointTool.cycle(event.getScrollDeltaY() > 0 ? 1 : -1);
+        event.setCanceled(true);
     }
 
     static void use(InputEvent.InteractionKeyMappingTriggered event) {
@@ -34,17 +42,16 @@ final class ClientToolInput {
             ClientOnly.place(mc.player);
             return;
         }
-        if (!event.isUseItem()) return;
-        if (ToolConfig.mode == ToolConfig.Mode.PATH && ToolItems.isRegion(mc.player.getMainHandItem())
-                && (SelectionTool.activePath != null || Screen.hasAltDown())) {
+        if (event.isAttack() && ToolItems.kind(mc.player.getMainHandItem()) == ToolItems.Kind.POINT) {
             cancel(event);
-            if (event.getHand() != InteractionHand.MAIN_HAND) return;
-            if (Screen.hasAltDown()) PathContinuation.step(false);
-            else {
-                SelectionTool.endPathWithFeedback();
-                ToolSounds.commit();
-                ToolHud.notify(Texts.tr("path.finished"));
-            }
+            if (deleteHeld) return;
+            deleteHeld = true;
+            InfoPointTool.attack(mc);
+            return;
+        }
+        if (!event.isUseItem()) return;
+        if (event.getHand() == InteractionHand.MAIN_HAND && useEditor(mc)) {
+            cancel(event);
             return;
         }
         var hand = event.getHand();
@@ -76,8 +83,30 @@ final class ClientToolInput {
                 else CopyTool.paste(mc.player);
             }
             case SETTINGS -> WorldHooks.openPanel.run();
+            case POINT -> InfoPointTool.open(mc);
             case DEVICE -> {}
         }
+    }
+
+    public static boolean useEditor(Minecraft mc) {
+        if (mc.player == null || mc.level == null || mc.screen != null || mc.player.isSpectator()
+                || mc.getOverlay() != null || mc.player.isUsingItem()) return false;
+        var kind = ToolItems.kind(mc.player.getMainHandItem());
+        if (kind == ToolItems.Kind.OBJECT) {
+            ClientOnly.openEditPanel(mc.player);
+            return true;
+        }
+        if (kind != ToolItems.Kind.REGION) return false;
+        if (NodeTool.active(mc)) NodeTool.resetCorner(mc);
+        else if (ToolConfig.mode != ToolConfig.Mode.PATH) ClientOnly.openToolPanel(mc.player);
+        else if (Screen.hasAltDown()) PathContinuation.step(false);
+        else if (SelectionTool.activePath == null) ClientOnly.openToolPanel(mc.player);
+        else {
+            SelectionTool.endPathWithFeedback();
+            ToolSounds.commit();
+            ToolHud.notify(Texts.tr("path.finished"));
+        }
+        return true;
     }
 
     private static void cancel(InputEvent.InteractionKeyMappingTriggered event) {

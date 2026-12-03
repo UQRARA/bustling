@@ -8,6 +8,7 @@ import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.Locale;
 import java.util.function.DoubleConsumer;
@@ -19,6 +20,8 @@ import java.util.function.DoubleSupplier;
  * <p>点击箭头或滚轮步进。点击数值可直接替换，回车或失焦提交，Esc 取消。</p>
  */
 public class UiValue extends AbstractWidget {
+    record Colors(int field, int text, int muted, int dim, int highlight) {}
+
     private final double min;
     private final double max;
     private final double step;
@@ -28,6 +31,7 @@ public class UiValue extends AbstractWidget {
     private final boolean compact;
     private String tooltip;
     private String disabledTip;
+    private Colors colors;
     private boolean editing;
     private boolean replaceOnType;
     private String buffer = "";
@@ -62,6 +66,11 @@ public class UiValue extends AbstractWidget {
         return !active && disabledTip != null ? disabledTip : tooltip;
     }
 
+    UiValue colors(Colors colors) {
+        this.colors = colors;
+        return this;
+    }
+
     /** Cancel pending edits before focus loss so locking never commits a hidden value. */
     public UiValue lock(boolean locked, String reason) {
         disabledTip = locked ? reason : null;
@@ -78,22 +87,30 @@ public class UiValue extends AbstractWidget {
         boolean hover = active && isHovered();
         boolean leftHover = hover && mouseX < getX() + hotZone();
         boolean rightHover = hover && mouseX >= getX() + width - hotZone();
-        UiKit.field(gg, getX(), getY(), width, height, UiTheme.field);
+        int text = colors == null ? UiTheme.text : colors.text();
+        int muted = colors == null ? UiTheme.muted : colors.muted();
+        int dim = colors == null ? UiTheme.dim : colors.dim();
+        int highlight = colors == null ? UiTheme.hover : colors.highlight();
+        UiKit.field(gg, getX(), getY(), width, height, colors == null ? UiTheme.field : colors.field());
+        if (colors != null) gg.renderOutline(getX(), getY(), width, height, UiTheme.alpha(muted, 105));
+        if (editing) {
+            UiKit.fillA(gg, getX() + hotZone(), getY() + 2, width - 2 * hotZone(), height - 4,
+                    highlight, replaceOnType ? 115 : 55);
+        }
         if (leftHover) {
-            UiKit.fillA(gg, getX() + 1, getY() + 1, hotZone() - 1, height - 2, UiTheme.hover, 70);
+            UiKit.fillA(gg, getX() + 1, getY() + 1, hotZone() - 1, height - 2, highlight, 70);
         }
         if (rightHover) {
-            UiKit.fillA(gg, getX() + width - hotZone(), getY() + 1, hotZone() - 1, height - 2, UiTheme.hover, 70);
+            UiKit.fillA(gg, getX() + width - hotZone(), getY() + 1, hotZone() - 1, height - 2, highlight, 70);
         }
         int chevY = getY() + (height - 6) / 2;
-        int chevTint = active ? (hover ? UiTheme.text : UiTheme.muted) : UiTheme.dim;
         if (active) {
-            UiKit.chevron(gg, 0, getX() + (hotZone() - 6) / 2, chevY, leftHover ? UiTheme.text : chevTint);
-            UiKit.chevron(gg, 1, getX() + width - hotZone() + (hotZone() - 6) / 2, chevY,
-                    rightHover ? UiTheme.text : chevTint);
+            int chevTint = hover ? text : muted;
+            UiKit.chevron(gg, 0, getX() + (hotZone() - 6) / 2, chevY, chevTint);
+            UiKit.chevron(gg, 1, getX() + width - hotZone() + (hotZone() - 6) / 2, chevY, chevTint);
         } else {
-            UiKit.fillA(gg, getX()+1, getY()+1, width-2, height-2, UiTheme.shade, 100);
-            UiKit.lock(gg,getX()+(compact?3:4),getY()+(height-6)/2,UiTheme.dim);
+            UiKit.fillA(gg, getX()+1, getY()+1, width-2, height-2, colors == null ? UiTheme.shade : colors.field(), 100);
+            UiKit.lock(gg,getX()+(compact?3:4),getY()+(height-6)/2,dim);
         }
 
         Font font = Minecraft.getInstance().font;
@@ -109,7 +126,7 @@ public class UiValue extends AbstractWidget {
             int drawX = editing && !replaceOnType && font.width(shown) > scissorR - scissorL
                     ? scissorR - font.width(shown) : Math.max(tx, scissorL);
             gg.drawString(font, shown, drawX, getY() + (height - 8) / 2,
-                    active ? UiTheme.text : UiTheme.dim, false);
+                    active ? text : dim, false);
         } finally {
             gg.disableScissor();
         }
@@ -197,6 +214,17 @@ public class UiValue extends AbstractWidget {
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (!active || !visible) { editing = false; return false; }
+        if (keyCode == GLFW.GLFW_KEY_V && Screen.hasControlDown()) {
+            beginEdit();
+            String pasted = Minecraft.getInstance().keyboardHandler.getClipboard().trim().replace(',', '.');
+            String combined = (replaceOnType ? "" : buffer) + pasted;
+            if (combined.length() <= 12 && combined.matches(min < 0 ? "-?[0-9]+(?:\\.[0-9]+)?" : "[0-9]+(?:\\.[0-9]+)?")
+                    && (decimals > 0 || !combined.contains("."))) {
+                buffer = combined;
+                replaceOnType = false;
+            }
+            return true;
+        }
         if (!editing) {
             if (keyCode != 257 && keyCode != 335 && keyCode != 32) return false;
             beginEdit();
@@ -232,11 +260,13 @@ public class UiValue extends AbstractWidget {
     public boolean charTyped(char chr, int modifiers) {
         if (!active || !visible) { editing = false; return false; }
         if (!editing) {
-            return false;
+            if (!isFocused() || !(chr >= '0' && chr <= '9' || chr == '-' && min < 0
+                    || decimals > 0 && (chr == '.' || chr == ','))) return false;
+            beginEdit();
         }
         if (chr == '-' && min < 0) {
             if (replaceOnType) buffer = "-";
-            else if (!buffer.startsWith("-") && buffer.length() < 8) buffer = "-" + buffer;
+            else if (!buffer.startsWith("-") && buffer.length() < 12) buffer = "-" + buffer;
             replaceOnType = false;
             return true;
         }
@@ -245,7 +275,7 @@ public class UiValue extends AbstractWidget {
                 buffer = "";
                 replaceOnType = false;
             }
-            if (buffer.length() < 8 && (chr != '.' && chr != ',' || decimals > 0 && !buffer.contains("."))) {
+            if (buffer.length() < 12 && (chr != '.' && chr != ',' || decimals > 0 && !buffer.contains("."))) {
                 buffer += chr == ',' ? '.' : chr;
             }
             return true;

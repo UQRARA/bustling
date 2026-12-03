@@ -16,6 +16,9 @@ final class CrowdSpacing {
 
     static final class Body {
         final long id;
+        Object formation;
+        boolean cohesive, leader;
+        double intentX, intentZ;
         double x, y, z, radius, height, targetX, targetZ, reservationLength;
 
         Body(long id) {
@@ -52,9 +55,22 @@ final class CrowdSpacing {
     }
 
     void nearby(Body actor, double x, double y, double z, List<Body> out) {
+        nearby(actor, x, y, z, 0, false, out);
+    }
+
+    void nearby(Body actor, double x, double y, double z, double lookAhead, List<Body> out) {
+        nearby(actor, x, y, z, lookAhead, false, out);
+    }
+
+    void nearbyIncludingFormation(Body actor, double x, double y, double z, List<Body> out) {
+        nearby(actor, x, y, z, 0, true, out);
+    }
+
+    private void nearby(Body actor, double x, double y, double z, double lookAhead,
+                        boolean includeFormation, List<Body> out) {
         out.clear();
         // Account for the other body's radius and both remaining swept steps.
-        double reach = actor.radius + largestRadius + COMFORT_PADDING + MAX_MOVE + longestReservation;
+        double reach = actor.radius + largestRadius + COMFORT_PADDING + MAX_MOVE + longestReservation + lookAhead;
         int minX = cell(x - reach), maxX = cell(x + reach);
         int minZ = cell(z - reach), maxZ = cell(z + reach);
         for (int cx = minX; cx <= maxX; cx++) {
@@ -62,9 +78,10 @@ final class CrowdSpacing {
                 List<Body> bucket = cells.get(key(cx, cz));
                 if (bucket == null) continue;
                 for (Body other : bucket) {
-                    if (other == actor || other.y + other.height <= y + .1 || y + actor.height <= other.y + .1) continue;
+                    if (other == actor || !includeFormation && actor.cohesive && other.cohesive && actor.formation == other.formation
+                            || other.y + other.height <= y + .1 || y + actor.height <= other.y + .1) continue;
                     double dx = x - other.x, dz = z - other.z;
-                    double range = clearance(actor, other) + COMFORT_PADDING + MAX_MOVE + other.reservationLength;
+                    double range = clearance(actor, other) + COMFORT_PADDING + MAX_MOVE + other.reservationLength + lookAhead;
                     if (dx * dx + dz * dz < range * range) out.add(other);
                 }
             }
@@ -72,7 +89,7 @@ final class CrowdSpacing {
     }
 
     boolean canPlace(Body actor, double x, double y, double z, List<Body> scratch) {
-        nearby(actor, x, y, z, scratch);
+        nearbyIncludingFormation(actor, x, y, z, scratch);
         for (Body other : scratch) {
             double gap = clearance(actor, other) + .015;
             double rx = x - other.x, rz = z - other.z;
@@ -132,6 +149,65 @@ final class CrowdSpacing {
         return recoveryOverlap > 0 ? newOverlap < recoveryOverlap - EPSILON : newOverlap <= oldOverlap + EPSILON;
     }
 
+    static boolean blocksStep(Body actor, Body other, double x, double z, double dx, double dz) {
+        double rx = x - other.x, rz = z - other.z, tx = x - other.targetX, tz = z - other.targetZ;
+        double gap = clearance(actor, other), limit = gap * gap;
+        return entersClearance(rx, rz, dx, dz, limit) || entersClearance(tx, tz, dx, dz, limit)
+                || entersClearance(rx, rz, dx + tx - rx, dz + tz - rz, limit)
+                || Math.max(0, limit - ((rx + dx) * (rx + dx) + (rz + dz) * (rz + dz)))
+                    > Math.max(0, limit - (rx * rx + rz * rz)) + EPSILON;
+    }
+
+    static boolean clearsAlongside(Body mover, Body walker, double x, double z, double nx, double nz,
+                                   double walkerX, double walkerZ) {
+        double rx = walker.x - x, rz = walker.z - z;
+        double tx = walkerX - nx, tz = walkerZ - nz;
+        double safe = .83 * (mover.radius + walker.radius), squared = safe * safe;
+        double before = rx * rx + rz * rz, after = tx * tx + tz * tz;
+        if (before < squared) return after > before + .015;
+        return after >= squared && !entersClearance(rx, rz, tx - rx, tz - rz, squared);
+    }
+
+    record Yield(double dx, double dz, double forwardX, double forwardZ, double across) {}
+
+    /** A leader's intended path is visible even when another body prevented its last reservation. */
+    static Yield yieldForFormation(Body actor, List<Body> neighbors, double x, double z) {
+        if (actor.formation != null) return null;
+        double best = 0;
+        Yield choice = null;
+        for (Body other : neighbors) {
+            if (other.formation == null) continue;
+            double vx = other.targetX - other.x, vz = other.targetZ - other.z;
+            double speed = Math.hypot(vx, vz);
+            if (speed <= .02 && other.leader) {
+                vx = other.intentX;
+                vz = other.intentZ;
+                speed = Math.hypot(vx, vz);
+            }
+            double rx = x - other.x, rz = z - other.z;
+            double reach = clearance(actor, other) + .34;
+            if (speed > .02) {
+                vx /= speed;
+                vz /= speed;
+                double ahead = rx * vx + rz * vz, across = rx * vz - rz * vx;
+                if (ahead < -.18 || ahead > (other.leader ? 1.9 : 1.65)) continue;
+                double weight = (reach - Math.abs(across)) * (1 - Math.max(0, ahead) * .24);
+                if (weight <= best) continue;
+                double sign = Math.abs(across) < .04 ? (actor.id < other.id ? -1 : 1) : Math.signum(across);
+                best = weight;
+                choice = new Yield(sign * vz + .32 * vx, -sign * vx + .32 * vz, vx, vz, across);
+            } else {
+                double distance = Math.hypot(rx, rz);
+                double weight = reach * .72 - distance;
+                if (weight <= best) continue;
+                best = weight;
+                choice = new Yield(distance > .001 ? rx / distance : actor.id < other.id ? -1 : 1,
+                        distance > .001 ? rz / distance : 0, 0, 0, 0);
+            }
+        }
+        return choice;
+    }
+
     /** Give an occupant of the outer ring a sideways direction if it blocks a retreating neighbor. */
     static boolean yieldForRetreat(Body actor, List<Body> neighbors, double x, double z,
                                    double playerX, double playerZ, double[] out) {
@@ -182,7 +258,8 @@ final class CrowdSpacing {
     }
 
     private static double clearance(Body a, Body b) {
-        return a.radius + b.radius;
+        double sum = a.radius + b.radius;
+        return a.formation != null && a.formation == b.formation ? .58 * sum : sum;
     }
 
     private static int cell(double value) {

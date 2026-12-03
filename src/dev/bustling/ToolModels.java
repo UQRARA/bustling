@@ -29,12 +29,15 @@ public final class ToolModels {
     private static final ModelResourceLocation COPIED = model("copy_tool_loaded");
     private static final ModelResourceLocation SETTINGS = model("client_settings");
     private static final ModelResourceLocation DEVICE = model("diffusion_device");
-    private static final List<ModelResourceLocation> MODELS = List.of(AREA, PATH, NODES, DELETE, OBJECT, COPY, COPIED, SETTINGS, DEVICE);
+    private static final ModelResourceLocation POINT = model("point_tool");
+    private static final List<ModelResourceLocation> MODELS = List.of(AREA, PATH, NODES, DELETE, OBJECT, COPY, COPIED, SETTINGS, DEVICE, POINT);
     private static final Map<ModelResourceLocation, List<PartDefinition>> PARTS = Map.of(
             AREA, staffParts("region_editor_area"),
             PATH, staffParts("region_editor_path"),
             NODES, staffParts("region_editor_nodes"),
             DELETE, staffParts("region_editor_delete"),
+            POINT, List.of(part("point_tool_core", Movement.CRYSTAL_WHITE),
+                    part("point_tool_glass", Movement.STILL), part("point_tool_shell", Movement.CRYSTAL_WHITE)),
             OBJECT, List.of(part("object_editor_lens", Movement.OBJECT_LENS)),
             SETTINGS, List.of(part("settings_gear_1", Movement.LEFT_GEAR),
                     part("settings_gear_2", Movement.CENTER_GEAR), part("settings_gear_3", Movement.RIGHT_GEAR),
@@ -92,6 +95,7 @@ public final class ToolModels {
             case COPY -> CopyTool.hasClipboard() ? COPIED : COPY;
             case SETTINGS -> SETTINGS;
             case DEVICE -> DEVICE;
+            case POINT -> POINT;
         };
     }
 

@@ -12,7 +12,9 @@
     "ClientDevicePlacementMixin",
     "DynamicTextureUploadMixin",
     "NodeMouseMixin",
-    "NodeAttackMixin"
+    "NodeAttackMixin",
+    "EditorMouseMixin",
+    "EditorKeyboardMixin"
   ],
   "injectors": {
     "defaultRequire": 0
@@ -21,6 +23,10 @@
     "DevicePlacementMixin",
     "DeviceLifecycleMixin",
     "DeviceSpawnerMixin",
-    "DeviceRedstoneMixin"
+    "DeviceRedstoneMixin",
+    "StructureBlockLayoutsMixin",
+    "StructureTemplateIdMixin",
+    "StructureTemplatePlacementMixin",
+    "StructureStartLayoutsMixin"
   ]
 }

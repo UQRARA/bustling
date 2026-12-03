@@ -54,7 +54,7 @@ public final class ToolMotion {
     }
 
     public enum Movement {
-        CRYSTAL_CORE, CRYSTAL_SHELL, LEFT_GEAR, CENTER_GEAR, RIGHT_GEAR, OBJECT_LENS, LAMPS,
+        CRYSTAL_CORE, CRYSTAL_SHELL, CRYSTAL_WHITE, STILL, LEFT_GEAR, CENTER_GEAR, RIGHT_GEAR, OBJECT_LENS, LAMPS,
         SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA, RUNES;
 
         int sparkIndex() {
@@ -111,7 +111,7 @@ public final class ToolMotion {
 
         public void applyMotion(PoseStack pose) {
             switch (movement) {
-                case CRYSTAL_CORE, CRYSTAL_SHELL -> {
+                case CRYSTAL_CORE, CRYSTAL_SHELL, CRYSTAL_WHITE -> {
                     double height = Math.sin(elapsed * TURN / 2.7) * (0.42 / 16);
                     pose.translate(0.5, height, 0.5);
                     pose.mulPose(Axis.YP.rotationDegrees((float) (elapsed * 42 % 360)));
@@ -129,13 +129,13 @@ public final class ToolMotion {
                     pose.translate(-14.55 / 16, -1.35 / 16, -centerZ / 16);
                 }
                 case SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA -> moveSpark(pose, movement.sparkIndex());
-                case OBJECT_LENS, LAMPS, RUNES -> {}
+                case STILL, OBJECT_LENS, LAMPS, RUNES -> {}
             }
         }
 
         public boolean pulses() {
             return switch (movement) {
-                case CRYSTAL_CORE, CRYSTAL_SHELL, OBJECT_LENS, LAMPS, SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA, RUNES -> true;
+                case CRYSTAL_CORE, CRYSTAL_SHELL, CRYSTAL_WHITE, OBJECT_LENS, LAMPS, SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA, RUNES -> true;
                 default -> false;
             };
         }
@@ -207,6 +207,7 @@ public final class ToolMotion {
                 case RUNES -> wave(1.65, x * 1.35 + z * .36, .42f);
                 case CRYSTAL_CORE -> wave(1.56, x * 1.5 + y * 2.2 + z * .8, .63f);
                 case CRYSTAL_SHELL -> wave(1.56, x * 1.5 + y * 2.2 + z * .8, .76f);
+                case CRYSTAL_WHITE -> wave(1.56, x * 1.5 + y * 2.2 + z * .8, .75f);
                 case OBJECT_LENS -> wave(2.4, z * .52, .86f);
                 case LAMPS -> lampBrightness(x);
                 case SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA -> {
@@ -219,6 +220,11 @@ public final class ToolMotion {
                 red *= flash + (1 - flash) * intensity * (150 / 255f);
                 green *= flash + (1 - flash) * intensity * (92 / 255f);
                 blue *= flash + (1 - flash) * intensity * (240 / 255f);
+            } else if (movement == Movement.CRYSTAL_WHITE) {
+                int tint = InfoPointTool.color();
+                red *= intensity * ((tint >> 16) & 255) / 255f;
+                green *= intensity * ((tint >> 8) & 255) / 255f;
+                blue *= intensity * (tint & 255) / 255f;
             } else {
                 red *= intensity;
                 green *= intensity;

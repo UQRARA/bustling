@@ -27,6 +27,13 @@ public final class PatchSkinPacks implements Opcodes {
     }
 
     private static void renderer(ClassNode owner) {
+        var appearance = method(owner, "pickMobEntry");
+        for (var insn : appearance.instructions.toArray()) {
+            if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "AppearanceModes") && call.name.equals("pickMob")) {
+                call.owner = MOD + "CrowdRoster";
+                call.name = "pick";
+            }
+        }
         MethodNode pick = method(owner, "pickSkin");
         if (!pick.desc.equals("(" + EMITTER + "ID)" + SKIN)) {
             throw new IllegalStateException("Unexpected skin selection signature");
@@ -52,17 +59,34 @@ public final class PatchSkinPacks implements Opcodes {
         if (factories != 1) throw new IllegalStateException("Expected one crowd entity factory");
 
         MethodNode render = method(owner, "onRenderLevel");
-        int rowSlot = -1;
+        int rowSlot = -1, groupSlot = -1, bufferSlot = -1;
         int ghostSlot = -1;
         int models = 0;
         int ids = 0;
-        int animations = 0;
+        int animations = 0, equipment = 0;
         int displayOffsets = 0;
         for (AbstractInsnNode insn : render.instructions.toArray()) {
             if (insn instanceof TypeInsnNode type && type.getOpcode() == CHECKCAST
                     && ("L" + type.desc + ";").equals(GHOST)
                     && type.getNext() instanceof VarInsnNode store && store.getOpcode() == ASTORE) {
                 ghostSlot = store.var;
+            } else if (insn instanceof TypeInsnNode type && type.getOpcode() == CHECKCAST
+                    && ("L" + type.desc + ";").equals(EMITTER)
+                    && type.getNext() instanceof VarInsnNode store && store.getOpcode() == ASTORE) {
+                groupSlot = store.var;
+            } else if (insn instanceof MethodInsnNode call && call.name.equals("bufferSource")
+                    && call.getNext() instanceof VarInsnNode store && store.getOpcode() == ASTORE) {
+                bufferSlot = store.var;
+            } else if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "RenderPolicy")
+                    && call.name.equals("render") && groupSlot >= 0 && ghostSlot >= 0) {
+                var arguments = new InsnList();
+                arguments.add(new VarInsnNode(ALOAD, groupSlot));
+                arguments.add(new VarInsnNode(ALOAD, ghostSlot));
+                render.instructions.insertBefore(call, arguments);
+                call.owner = MOD + "CrowdEquipmentRender";
+                call.name = "mob";
+                call.desc = call.desc.substring(0, call.desc.length() - 2) + EMITTER + GHOST + ")V";
+                equipment++;
             } else if (insn instanceof MethodInsnNode call && call.owner.equals(owner.name) && call.name.equals("pickMobEntry")
                     && call.getNext() instanceof VarInsnNode store && store.getOpcode() == ASTORE) {
                 rowSlot = store.var;
@@ -71,9 +95,15 @@ public final class PatchSkinPacks implements Opcodes {
                 render.instructions.insert(field, new MethodInsnNode(INVOKESTATIC, PACKS, "entityId",
                         "(Ljava/lang/String;)Ljava/lang/String;", false));
                 ids++;
+            } else if (insn instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
+                    && field.owner.equals(MOD + "CrowdData$Emitter") && field.name.equals("count")) {
+                render.instructions.set(field, new MethodInsnNode(INVOKESTATIC, MOD + "CrowdRoster", "requested", "(" + EMITTER + ")I", false));
             } else if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKESTATIC
                     && call.owner.equals(MOD + "MobMotion") && call.name.equals("animate")) {
-                call.owner = MOD + "YsmClientModels";
+                // The renderer now sets up the scoped equipment before animating the entity.
+                render.instructions.insertBefore(call, new InsnNode(POP));
+                render.instructions.insertBefore(call, new InsnNode(POP));
+                render.instructions.set(call, new InsnNode(POP));
                 animations++;
             } else if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "CrowdNavigation")
                     && call.name.equals("hasActive") && call.desc.equals("(" + EMITTER + ")Z")) {
@@ -82,17 +112,19 @@ public final class PatchSkinPacks implements Opcodes {
                 render.instructions.set(call, new InsnNode(ICONST_0));
                 displayOffsets++;
             } else if (insn instanceof MethodInsnNode call && call.owner.equals(PLAYER_MODEL)
-                    && call.name.equals("renderToBuffer") && rowSlot >= 0 && ghostSlot >= 0) {
+                    && call.name.equals("renderToBuffer") && rowSlot >= 0 && ghostSlot >= 0 && groupSlot >= 0 && bufferSlot >= 0) {
                 InsnList overlay = new InsnList();
                 overlay.add(new VarInsnNode(ALOAD, rowSlot));
                 overlay.add(new MethodInsnNode(INVOKESTATIC, PACKS, "hasPackSkin", "(" + ROW + ")Z", false));
                 overlay.add(new VarInsnNode(ALOAD, ghostSlot));
+                overlay.add(new VarInsnNode(ALOAD, groupSlot));
+                overlay.add(new VarInsnNode(ALOAD, bufferSlot));
                 render.instructions.insertBefore(call, overlay);
                 render.instructions.set(call, playerAnimation(call));
                 models++;
             }
         }
-        if (models != 1 || ids != 1 || animations != 1 || displayOffsets != 1) {
+        if (models != 1 || ids != 1 || animations != 1 || displayOffsets != 1 || equipment != 1) {
             throw new IllegalStateException("Unexpected crowd model, entity animation or spacing hooks");
         }
         presence(render);
@@ -111,9 +143,11 @@ public final class PatchSkinPacks implements Opcodes {
 
     private static void mobAnimation(ClassNode owner) {
         var animate = method(owner, "animate");
+        String walk = "net/minecraft/world/entity/WalkAnimationState";
+        int active = 0, steps = 0;
         for (var insn : animate.instructions.toArray()) {
-            if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "WorldSystem")
-                    && call.name.equals("active") && call.desc.equals("(DDD)Z")) {
+            if (!(insn instanceof MethodInsnNode call)) continue;
+            if (call.owner.equals(MOD + "WorldSystem") && call.name.equals("active") && call.desc.equals("(DDD)Z")) {
                 var actor = new InsnList();
                 actor.add(new VarInsnNode(ALOAD, 1));
                 actor.add(new VarInsnNode(ALOAD, 2));
@@ -121,10 +155,18 @@ public final class PatchSkinPacks implements Opcodes {
                 call.owner = MOD + "CrowdNavigation";
                 call.name = "activeAnimation";
                 call.desc = "(DDD" + EMITTER + GHOST + ")Z";
-                return;
+                active++;
+            } else if (call.owner.equals(walk) && call.name.equals("update") && call.desc.equals("(FF)V")) {
+                var actor = new InsnList();
+                actor.add(new VarInsnNode(ALOAD, 1));
+                actor.add(new VarInsnNode(ALOAD, 2));
+                animate.instructions.insertBefore(call, actor);
+                animate.instructions.set(call, new MethodInsnNode(INVOKESTATIC, MOD + "CrowdNavigation", "animateWalk",
+                        "(L" + walk + ";FF" + EMITTER + GHOST + ")V", false));
+                steps++;
             }
         }
-        throw new IllegalStateException("Missing legacy world-only animation check");
+        if (active != 1 || steps == 0) throw new IllegalStateException("Missing crowd movement animation hooks");
     }
 
     private static void polygonSurface(ClassNode owner) {
@@ -135,6 +177,13 @@ public final class PatchSkinPacks implements Opcodes {
         commit.instructions.add(new MethodInsnNode(INVOKESTATIC, owner.name, "draft", "()" + LIST, false));
         commit.instructions.add(new MethodInsnNode(INVOKESTATIC, MOD + "AreaPlacement", "commit", "(" + LIST + ")V", false));
         commit.instructions.add(new InsnNode(RETURN));
+        var draft = method(owner, "drawDraft");
+        draft.instructions.clear();
+        draft.tryCatchBlocks.clear();
+        draft.localVariables = null;
+        for (int argument = 0; argument < 4; argument++) draft.instructions.add(new VarInsnNode(ALOAD, argument));
+        draft.instructions.add(new MethodInsnNode(INVOKESTATIC, MOD + "AreaPlacement", "drawDraft", draft.desc, false));
+        draft.instructions.add(new InsnNode(RETURN));
         var draw = method(owner, "drawRegion");
         int heights = 0;
         for (var insn : draw.instructions.toArray()) {
@@ -209,7 +258,7 @@ public final class PatchSkinPacks implements Opcodes {
 
     private static MethodInsnNode playerAnimation(MethodInsnNode call) {
         return new MethodInsnNode(INVOKESTATIC, ANIMATION, "renderPlayer",
-                "(L" + PLAYER_MODEL + ";" + call.desc.substring(1, call.desc.length() - 2) + "Z" + GHOST + ")V", false);
+                "(L" + PLAYER_MODEL + ";" + call.desc.substring(1, call.desc.length() - 2) + "Z" + GHOST + EMITTER + "Lnet/minecraft/client/renderer/MultiBufferSource;)V", false);
     }
 
     private static void presence(MethodNode render) {
@@ -332,7 +381,23 @@ public final class PatchSkinPacks implements Opcodes {
 
     private static void nodeFlow(ClassNode owner) {
         nodeGeometry(owner);
+        var create = method(owner, "create");
+        int initialLanes = 0;
+        for (var instruction : create.instructions.toArray()) {
+            if (instruction instanceof FieldInsnNode lane && lane.getOpcode() == PUTFIELD
+                    && lane.owner.equals(MOD + "CrowdFlow$State") && lane.name.equals("lane")) {
+                var seedLane = new InsnList();
+                seedLane.add(new InsnNode(POP2));
+                seedLane.add(new VarInsnNode(ALOAD, 0));
+                seedLane.add(new VarInsnNode(ILOAD, 1));
+                seedLane.add(new MethodInsnNode(INVOKESTATIC, MOD + "NodeGeometry", "initialLane", "(" + EMITTER + "I)D", false));
+                create.instructions.insertBefore(lane, seedLane);
+                initialLanes++;
+            }
+        }
+        if (initialLanes != 1) throw new IllegalStateException("Missing initial flow lane");
         MethodNode at = method(owner, "at");
+        at.access &= ~ACC_PRIVATE;
         for (AbstractInsnNode instruction : at.instructions.toArray()) {
             if (!(instruction instanceof FieldInsnNode field) || field.getOpcode() != GETFIELD
                     || !field.owner.equals(MOD + "CrowdFlow$State") || !field.name.equals("direction")) continue;
@@ -344,7 +409,9 @@ public final class PatchSkinPacks implements Opcodes {
             hook.add(new VarInsnNode(ALOAD, 0));
             hook.add(new VarInsnNode(DLOAD, 2));
             hook.add(new MethodInsnNode(INVOKESTATIC, MOD + "NodeGeometry", "lane", "(D" + EMITTER + "D)D", false));
-            at.instructions.insert(offset, hook);
+            var keepLane = new InsnNode(POP2);
+            at.instructions.set(offset, keepLane);
+            at.instructions.insert(keepLane, hook);
             return;
         }
         throw new IllegalStateException("Missing flow lane offset");
@@ -450,12 +517,28 @@ public final class PatchSkinPacks implements Opcodes {
         return node.methods.stream().filter(method -> method.name.equals(name)).findFirst().orElseThrow();
     }
 
+    private static void removeObjectMembership(ClassNode owner) {
+        var remove = method(owner, "removeMob");
+        for (var insn : remove.instructions.toArray()) {
+            if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "CrowdData") && call.name.equals("save")) {
+                var cleanup = new InsnList();
+                cleanup.add(new VarInsnNode(ALOAD, 0));
+                cleanup.add(new VarInsnNode(ALOAD, 1));
+                cleanup.add(new MethodInsnNode(INVOKESTATIC, MOD + "CrowdTeams", "removeObjectType",
+                        "(" + EMITTER + "Ljava/lang/String;)V", false));
+                remove.instructions.insertBefore(call, cleanup);
+                return;
+            }
+        }
+        throw new IllegalStateException("Missing object removal save");
+    }
+
     public static void main(String[] args) throws Exception {
         Path output = Path.of(args[1]);
         try (ZipFile base = new ZipFile(args[0])) {
             for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "MobMotion", "RenderPolicy", "ClientOnly",
                     "CrowdData$Emitter", "CrowdFlow", "CrowdBounds", "DeleteTool", "SelectionRenderer", "SelectionVisuals",
-                    "PolygonTool", "SelectionTool", "ToolScreen", "ClientInit"}) {
+                    "PolygonTool", "SelectionTool", "ToolScreen", "ClientInit", "EditTool"}) {
                 String name = MOD + simpleName + ".class";
                 ClassNode node = new ClassNode();
                 try (var input = base.getInputStream(base.getEntry(name))) {
@@ -472,6 +555,13 @@ public final class PatchSkinPacks implements Opcodes {
                                 "Ljava/util/Map<Ljava/lang/Integer;Ljava/lang/Double;>;", null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "openBoundary", "Ljava/lang/Boolean;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "subLevel", "Ljava/util/UUID;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "pointType", "Ljava/lang/String;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "pointWeight", "Ljava/lang/Double;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "pointRadius", "Ljava/lang/Double;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "pointStay", "Ljava/lang/Integer;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "equipment", "Ldev/bustling/CrowdLoadouts$Profile;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "teams", LIST,
+                                "Ljava/util/List<Ldev/bustling/CrowdTeams$Team;>;", null));
                     }
                     case "CrowdFlow" -> nodeFlow(node);
                     case "CrowdBounds" -> plannerBounds(node);
@@ -496,6 +586,7 @@ public final class PatchSkinPacks implements Opcodes {
                     }
                     case "SelectionVisuals" -> nodePathPreview(node);
                     case "ToolScreen" -> nodeModeTab(node);
+                    case "EditTool" -> removeObjectMembership(node);
                     case "ClientInit" -> {
                         toolModifier(node);
                         nodeModeTooltip(node);

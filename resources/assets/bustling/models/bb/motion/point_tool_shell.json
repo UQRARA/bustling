@@ -1,0 +1,120 @@
+{
+  "ambientocclusion": false,
+  "textures": {
+    "atlas": "bustling:block/bustling_models/tools",
+    "particle": "bustling:block/bustling_models/tools",
+    "finish": "bustling:block/bustling_models/point_glass"
+  },
+  "render_type": "minecraft:translucent",
+  "elements": [
+    {
+      "from": [
+        5.5,
+        16,
+        5.5
+      ],
+      "to": [
+        10.5,
+        21,
+        10.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            0.0,
+            5.0,
+            5.0
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "east": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            0.0,
+            5.0,
+            5.0
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "south": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            0.0,
+            5.0,
+            5.0
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "west": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            0.0,
+            5.0,
+            5.0
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "up": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            0.0,
+            5.0,
+            5.0
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "down": {
+          "texture": "#finish",
+          "uv": [
+            0.0,
+            0.0,
+            5.0,
+            5.0
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        }
+      },
+      "shade": false,
+      "rotation": {
+        "origin": [
+          8,
+          18.5,
+          8
+        ],
+        "axis": "y",
+        "angle": 45,
+        "rescale": false
+      }
+    }
+  ]
+}
