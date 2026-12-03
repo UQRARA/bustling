@@ -9,3 +9,7 @@ __pycache__/
 .idea/
 .vscode/
 .gradle/
+/run/
+/run-data/
+/mcmodsrepo/
+!/gradle/wrapper/gradle-wrapper.jar

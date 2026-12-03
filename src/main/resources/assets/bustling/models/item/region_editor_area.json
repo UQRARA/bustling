@@ -1,0 +1,4 @@
+{
+  "parent": "bustling:bb/region_editor_area",
+  "render_type": "minecraft:translucent"
+}

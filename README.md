@@ -1,16 +1,16 @@
 # 熙熙攘攘 · Bustling
 
-![Bustling](resources/assets/bustling/icon.png)
+![Bustling](src/main/resources/assets/bustling/icon.png)
 
-为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.21.1 · NeoForge 21.1.x**。
+为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Forge 47.4.0**。
 
-[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-forge-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 
 1. 将 JAR 放进 `mods`。工具位于创造模式的「熙熙攘攘」分页。
 2. 手持**区域编辑器**，按住 Alt 滚动切换模式。左键放置节点，右键完成。路径放两个点形成条带，三个及以上可闭合成环。节点模式下，左键点线插入节点。选中角点后，按住 Alt 左右拖动调整圆角，左键确认。
-3. 用**对象编辑器**设置白模、实体和皮肤包。支持原版实体、内置皮肤包和可选的 Yes Steve Model 2.6.5。在皮肤包列表悬停可查看立体预览。
+3. 用**对象编辑器**设置白模、实体和皮肤包。支持原版实体、内置皮肤包和可选的兼容版本 Yes Steve Model。在皮肤包列表悬停可查看立体预览。
 4. 空手右键**扩散装置**，可设置范围、密度、衰减和红石控制。**复制工具**可在不同布局间复制共通设置，Alt＋右键打开复制选项。
 5. **客户端设置**可调整人数上限、站立比例、活跃半径、CPU 预算、互动、阴影和脚步声。绿色、蓝色和红色按钮分别选择性能、均衡、质量预设，再点一次恢复自定义。互动半径一直可调。
 6. 从**客户端设置**打开**地图规划**。地图内用滚轮缩放、中键拖动平移，右侧设置可滚动查看。选择模式下点击路径或区域可改设置，点节点可拖动或用 `Delete` 删除。用透切查看下层，`Ctrl+Z` 和 `Ctrl+Y` 撤销和重做。
@@ -18,8 +18,6 @@
 互动值为正时恐惧，为负时吸引，为零时关闭。在人流范围内停留时，屏幕顶部显示圆形进度提示。恐惧为红色，耗时 5 秒。吸引为白色，耗时 10 秒。少部分个体会提前反应，人流需看见玩家才会开始靠拢或躲避。
 
 本地皮肤包位于 `config/bustling/skin-packs/`。YSM 模型可放入 `config/yes_steve_model/custom/`，然后在对象编辑器的皮肤包列表里打开「YSM 皮肤包」。[皮肤包示例](examples/README.txt)
-
-使用 Sable 或《机械动力：航空学》时，先组装移动结构，再在结构上放置扩散装置。人流、边界和阴影随结构移动，并会自动绕开其他移动结构的实体方块。路径和区域可布置在静态地形上。
 
 ## 联机
 

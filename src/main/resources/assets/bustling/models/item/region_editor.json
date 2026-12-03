@@ -1,0 +1,24 @@
+{
+  "parent": "bustling:bb/region_editor_area",
+  "render_type": "minecraft:translucent",
+  "overrides": [
+    {
+      "predicate": {
+        "bustling:mode": 0.0
+      },
+      "model": "bustling:item/region_editor_area"
+    },
+    {
+      "predicate": {
+        "bustling:mode": 1.0
+      },
+      "model": "bustling:item/region_editor_path"
+    },
+    {
+      "predicate": {
+        "bustling:mode": 2.0
+      },
+      "model": "bustling:item/region_editor_delete"
+    }
+  ]
+}
