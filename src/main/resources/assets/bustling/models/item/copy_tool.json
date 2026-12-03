@@ -1,0 +1,11 @@
+{
+  "parent": "bustling:bb/copy_tool",
+  "overrides": [
+    {
+      "predicate": {
+        "bustling:clipboard": 1.0
+      },
+      "model": "bustling:bb/copy_tool_loaded"
+    }
+  ]
+}

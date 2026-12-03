@@ -1,0 +1,33 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.bustling.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "bustling.refmap.json",
+  "plugin": "dev.bustling.BustlingMixinPlugin",
+  "client": [
+    "IrisShadowRendererMixin",
+    "CustomNpcOverlayMixin",
+    "ToolItemModelMixin",
+    "DeviceModelMixin",
+    "ClientDevicePlacementMixin",
+    "NodeMouseMixin",
+    "NodeAttackMixin",
+    "EditorMouseMixin",
+    "EditorKeyboardMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "mixins": [
+    "ToolStackMixin",
+    "DevicePlacementMixin",
+    "DeviceLifecycleMixin",
+    "DeviceSpawnerMixin",
+    "DeviceRedstoneMixin",
+    "StructureBlockLayoutsMixin",
+    "StructureTemplateIdMixin",
+    "StructureTemplatePlacementMixin",
+    "StructureStartLayoutsMixin"
+  ]
+}

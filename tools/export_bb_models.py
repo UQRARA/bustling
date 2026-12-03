@@ -8,7 +8,7 @@ from struct import unpack_from
 import json
 
 ROOT = Path(__file__).resolve().parents[1]
-RESOURCES = ROOT / "resources"
+RESOURCES = ROOT / "src" / "main" / "resources"
 MANIFEST = json.loads((ROOT / "Blockbench" / "manifest.json").read_text(encoding="utf-8"))
 ATLAS = MANIFEST["atlas"]
 MODELS = MANIFEST["models"]
@@ -309,7 +309,7 @@ def validate():
         check((RESOURCES / path).read_bytes() == expected, f"{path}: runtime texture differs from the source")
     for path, expected in build_models(atlas).items():
         check(read_json(RESOURCES / path) == expected, f"{path}: export is out of date")
-    print("Validated the Blockbench projects, texture atlas and NeoForge model layers.")
+    print("Validated the Blockbench projects, texture atlas and model layers.")
 
 
 if __name__ == "__main__":
