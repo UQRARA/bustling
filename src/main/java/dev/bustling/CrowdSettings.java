@@ -88,7 +88,11 @@ final class CrowdSettings {
     private static void copy(CrowdData.Emitter target, CrowdData.Emitter source, Set<Field> fields) {
         for (Field field : fields) switch (field) {
             case DENSITY -> target.density = source.density;
-            case SPEED -> target.speed = source.speed;
+            case SPEED -> {
+                target.speed = source.speed;
+                target.speedMin = source.speedMin;
+                target.speedMax = source.speedMax;
+            }
             case SIZE -> target.size = source.size;
             case SPACING -> target.spacing = source.spacing;
             case APPEARANCE -> target.appearance = source.appearance;
@@ -102,7 +106,7 @@ final class CrowdSettings {
                 var mobs = new ArrayList<CrowdData.Emitter.MobWeight>();
                 if (source.mobs != null) {
                     for (var mob : source.mobs) if (mob != null) {
-                        mobs.add(new CrowdData.Emitter.MobWeight(mob.id, mob.weight, mob.nbt, mob.name));
+                        mobs.add(ObjectEntries.copy(mob));
                     }
                 }
                 target.skins = skins;

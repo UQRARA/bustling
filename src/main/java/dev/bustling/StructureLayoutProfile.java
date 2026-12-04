@@ -54,6 +54,7 @@ record StructureLayoutProfile(int version, List<CrowdData.Emitter> layouts, Stri
             identify(row, LOCAL_DIMENSION, Integer.toString(layouts.size()));
             if (CrowdEdits.valid(row)) layouts.add(row);
         }
+        PathBranches.normalize(layouts);
         return new StructureLayoutProfile(VERSION, List.copyOf(layouts), null);
     }
 
@@ -66,9 +67,16 @@ record StructureLayoutProfile(int version, List<CrowdData.Emitter> layouts, Stri
     CrowdData.Emitter instantiate(int index, String dimension, String placement, BlockPos origin, StructurePlaceSettings settings) {
         var row = transform(layouts.get(index), position -> locate(position, origin, settings));
         String seed = dimension + "|" + placement + "|" + origin.asLong() + "|" + settings.getMirror() + "|"
-                + settings.getRotation() + "|" + settings.getRotationPivot().asLong() + "|" + index;
-        identify(row, dimension, UUID.nameUUIDFromBytes(seed.getBytes(StandardCharsets.UTF_8)).toString());
+                + settings.getRotation() + "|" + settings.getRotationPivot().asLong();
+        identify(row, dimension, placedKey(seed + "|" + index));
+        if (row.branchAt != null) row.branchAt = placedKey(seed + "|junction|" + row.branchAt);
+        if (row.branchEndAt != null) row.branchEndAt = placedKey(seed + "|junction|" + row.branchEndAt);
+        if (row.pathJunctions != null) row.pathJunctions.replaceAll((node, tag) -> placedKey(seed + "|junction|" + tag));
         return row;
+    }
+
+    private static String placedKey(String seed) {
+        return UUID.nameUUIDFromBytes(seed.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
     BlockPos placementAnchor(int index, BlockPos origin, StructurePlaceSettings settings) {

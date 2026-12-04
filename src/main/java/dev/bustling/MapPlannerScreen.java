@@ -49,6 +49,8 @@ final class MapPlannerScreen extends UiScreen {
     private CrowdData.Emitter preview;
     private String diffuserId, notice = "";
     private int selectedNode = -1, dragNode = -1;
+    private PlannerLayout pendingBranchParent;
+    private boolean branchKeyArmed;
     private double pressX, pressY, boxX, boxY;
     private boolean insert, panning, selectionPress, boxing;
     private boolean gestureChanged, finishAfterRelease, deleteHeld;
@@ -292,6 +294,7 @@ final class MapPlannerScreen extends UiScreen {
     private void switchMode(Mode next) {
         if (next == mode) return;
         commitGesture();
+        pendingBranchParent = null;
         LayoutHistory.anchor(null);
         mode = next;
         draft = freshDraft();
@@ -325,6 +328,7 @@ final class MapPlannerScreen extends UiScreen {
     private void finishDrawing() {
         commitGesture();
         if (!drawing()) return;
+        pendingBranchParent = null;
         LayoutHistory.anchor(null);
         mode = Mode.SELECT;
         if (draft != null && draft.original == null) draft = null;
@@ -347,7 +351,9 @@ final class MapPlannerScreen extends UiScreen {
             rejectGesture();
             return;
         }
-        if (!persist(draft, List.of(), List.of(), keepDrawing)) rejectGesture();
+        var parent = pendingBranchParent;
+        if (!persist(draft, parent == null ? List.of() : List.of(parent), List.of(), keepDrawing)) rejectGesture();
+        pendingBranchParent = null;
     }
 
     private void rejectGesture() {
@@ -361,6 +367,13 @@ final class MapPlannerScreen extends UiScreen {
     private void history(boolean redo) {
         commitGesture();
         if (!ClientCrowdStore.planningReady()) return;
+        if (pendingBranchParent != null) {
+            pendingBranchParent = null;
+            mode = Mode.SELECT;
+            clearSelection();
+            LayoutHistory.anchor(null);
+            return;
+        }
         var outcome = LayoutHistory.step(dimension, redo);
         if (outcome.status() == LayoutHistory.Status.APPLIED) {
             var cursor = outcome.cursor();
@@ -391,7 +404,7 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     CrowdData.Emitter selectedGroup() {
-        return row(draft == null ? diffuserId : draft.id);
+        return PathBranches.owner(row(draft == null ? diffuserId : draft.id));
     }
 
     void openObjectSettings() {
@@ -552,14 +565,15 @@ final class MapPlannerScreen extends UiScreen {
             for (var row : CrowdData.EMITTERS) {
                 if (!visible(row) || InfoPoints.isPoint(row) || draft != null && draft.id.equals(row.id)) continue;
                 if (DiffuserData.isDiffuser(row)) drawDevice(g, row);
-                else drawLayout(g, row, boxSelection.contains(row.id) ? SELECTED : row.isLine() ? PATH : AREA, boxSelection.contains(row.id));
+                else drawLayout(g, row, boxSelection.contains(row.id) ? SELECTED : layoutColor(row), boxSelection.contains(row.id));
             }
             if (preview != null) {
-                drawLayout(g, preview, draft.path ? PATH : AREA, true);
+                drawLayout(g, preview, layoutColor(preview), true);
                 for (int i = 0; i < draft.nodes.size(); i++) {
                     var node = draft.nodes.get(i);
                     if (node[1] <= layoutCeiling()) marker(g, node,
-                            i == selectedNode ? SELECTED : draft.path ? PATH : AREA, i == selectedNode ? 4 : 3);
+                            i == selectedNode ? SELECTED : draft.junctions.containsKey(i) ? 0xff7edac6 : layoutColor(preview),
+                            i == selectedNode ? 4 : 3);
                 }
                 if (selectedNode >= 0 && draft.nodes.get(selectedNode)[1] <= layoutCeiling()) nodeRing(g, draft.nodes.get(selectedNode));
             }
@@ -604,8 +618,10 @@ final class MapPlannerScreen extends UiScreen {
                 : sidebarContentEnd > sidebarBottom && mx >= sideX && mx < sideX + sideW && my >= sidebarTop
                         && my < sidebarBottom ? tr("planner.scroll_settings")
                 : insert ? tr("planner.insert_tip")
-                : selectedNode >= 0 && !drawing() ? tr("planner.node", selectedNode + 1, draft.nodes.size()) + " · " + tr("planner.node_controls")
+                : selectedNode >= 0 && !drawing() ? tr("planner.node", selectedNode + 1, draft.nodes.size()) + " · "
+                    + tr(PathBranches.junction(draft, selectedNode) ? "planner.branch_key" : "planner.node_controls")
                 : preview != null && !drawing() && NodeGeometry.openBoundary(preview) ? tr("planner.open_boundary") + " · " + tr("planner.selected_tip")
+                : preview != null && preview.branchAt != null ? tr(drawing() ? "planner.branch_draw" : "planner.branch_shared")
                 : mode == Mode.SELECT && draft != null && draft.original != null ? tr("planner.selected_tip")
                 : mode == Mode.SELECT ? tr("planner.controls") : tr("planner.draw_tip");
         int y = py(panelH - 13);
@@ -819,6 +835,10 @@ final class MapPlannerScreen extends UiScreen {
     private int sy(double z) { return (int)Math.round(mapY + mapH / 2d + (z - centerZ) * zoom); }
     private boolean overMap(double x, double y) { return x >= mapX && x < mapX + mapW && y >= mapY && y < mapY + mapH; }
 
+    private static int layoutColor(CrowdData.Emitter row) {
+        return row.branchAt != null ? 0xff7edac6 : row.isLine() ? PATH : AREA;
+    }
+
     @Override public boolean mouseScrolled(double x, double y, double vertical) {
         if (vertical != 0 && sliceSlider.isMouseOver(x, y)) {
             changeCeiling(ceiling + (vertical > 0 ? 1 : -1));
@@ -834,6 +854,7 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     @Override public boolean mouseClicked(double x, double y, int button) {
+        branchKeyArmed = false;
         if (super.mouseClicked(x, y, button)) return true;
         if (!overMap(x, y)) return false;
         if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
@@ -879,7 +900,17 @@ final class MapPlannerScreen extends UiScreen {
     private void clickNode(NodeHit node, double x, double y) {
         boolean same = draft != null && draft.id.equals(node.id);
         PlannerLayout target = same ? draft : new PlannerLayout(row(node.id));
-        if (draft != null && selectedNode >= 0 && nodeAction != NodeAction.NONE) {
+        if (draft != null && selectedNode >= 0 && nodeAction != NodeAction.MERGE
+                && PathBranches.pair(draft, selectedNode, target, node.index)) {
+            var joined = PathBranches.join(new PlannerLayout(row(draft.id)), selectedNode, target, node.index);
+            if (joined == null || !persist(joined.parent(), List.of(joined.child()), List.of())) {
+                notice = tr("planner.branch_invalid");
+            } else {
+                selectedNode = dragNode = -1;
+                notice = tr("planner.branch_joined");
+                refreshPreview();
+            }
+        } else if (draft != null && selectedNode >= 0 && nodeAction != NodeAction.NONE) {
             link(target, node.index, nodeAction == NodeAction.MERGE);
         } else if (draft != null && selectedNode >= 0 && (!same || selectedNode != node.index)
                 && draft.endpoint(selectedNode) && target.endpoint(node.index) && draft.path == target.path) {
@@ -926,6 +957,10 @@ final class MapPlannerScreen extends UiScreen {
             return;
         }
         if (first.endpoint(start) && target.endpoint(end) && first.path == target.path) {
+            if (first.branchAt != null || target.branchAt != null) {
+                notice = tr("planner.branch_detach_first");
+                return;
+            }
             PlannerTopology.Chain original = PlannerTopology.arc(first, 0, first.nodes.size(), false);
             if (same) {
                 if (merge) first.remove(start);
@@ -993,7 +1028,8 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     private void disconnect() {
-        if (draft == null || selectedNode < 0 || !ClientCrowdStore.planningReady()) return;
+        if (draft == null || draft.original == null || selectedNode < 0 || !ClientCrowdStore.planningReady()) return;
+        if (detachBranch(new PlannerLayout(draft.original))) return;
         var first = draft;
         int index = selectedNode, count = first.nodes.size();
         if (first.closed) {
@@ -1012,6 +1048,7 @@ final class MapPlannerScreen extends UiScreen {
             var original = PlannerTopology.arc(first, 0, count, false);
             var second = new PlannerLayout(dimension, first.path);
             PlannerTopology.arc(first, index, count - index, false).apply(second, false);
+            second.junctions.remove(0);
             PlannerTopology.arc(first, 0, index + 1, false).apply(first, false);
             if (persist(first, List.of(second), List.of())) selectedNode = -1;
             else original.apply(first, false);
@@ -1029,18 +1066,23 @@ final class MapPlannerScreen extends UiScreen {
         if (draft == null) return null;
         boolean connecting = nodeAction != NodeAction.NONE;
         boolean endpoint = selectedNode >= 0 && draft.endpoint(selectedNode);
+        boolean parent = PathBranches.junction(draft, selectedNode);
         for (var row : CrowdData.EMITTERS) {
             if (!visible(row) || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row)) continue;
             boolean selectedLayout = draft.id.equals(row.id);
-            if (!selectedLayout && !connecting && (!endpoint || draft.path != row.isLine())) continue;
+            if (!selectedLayout && !connecting && (!(endpoint || parent) || draft.path != row.isLine())) continue;
             var controls = selectedLayout ? draft.nodes : NodeGeometry.controls(row);
             boolean open = row.isLine() ? row.path != null && row.path.size() == controls.size() : NodeGeometry.openBoundary(row);
             for (int i = 0; i < controls.size(); i++) {
-                if (!selectedLayout && !connecting && (!open || i != 0 && i != controls.size() - 1)) continue;
+                if (!selectedLayout && !connecting) {
+                    boolean otherEnd = open && (i == 0 || i == controls.size() - 1);
+                    if (!(otherEnd && (endpoint || parent) || !otherEnd && endpoint && draft.path)) continue;
+                }
                 double[] p = controls.get(i);
                 if (p[1] > layoutCeiling()) continue;
                 double dx = sx(p[0]) - x, dy = sy(p[2]) - y, sq = dx * dx + dy * dy;
-                if (sq > best || sq == best && p[1] <= highest) continue;
+                if (sq > best || sq == best && (p[1] < highest
+                        || p[1] == highest && (!selectedLayout || found != null && draft.id.equals(found.id)))) continue;
                 best = sq;
                 highest = p[1];
                 found = new NodeHit(row.id, i);
@@ -1053,6 +1095,7 @@ final class MapPlannerScreen extends UiScreen {
         if (!ClientCrowdStore.planningReady() || selectionPress || dragNode >= 0) return;
         if (draft != null && selectedNode >= 0 && draft.original != null) {
             var edited = new PlannerLayout(draft.original);
+            if (detachBranch(edited)) return;
             var result = edited.removeNode(selectedNode);
             if (result != PlannerLayout.Removal.REMOVED) notice = edited.removalMessage(result);
             else if (persist(edited, List.of(), List.of())) {
@@ -1096,6 +1139,17 @@ final class MapPlannerScreen extends UiScreen {
             resetSelection();
             notice = tr("planner.deleted");
         });
+    }
+
+    private boolean detachBranch(PlannerLayout edited) {
+        int retained = PathBranches.detach(edited, selectedNode, CrowdData.EMITTERS);
+        if (retained < 0) return false;
+        if (persist(edited, List.of(), List.of())) {
+            selectedNode = retained;
+            notice = tr("planner.branch_cut");
+            updateControls();
+        }
+        return true;
     }
 
     private void drawBox(GuiGraphics g) {
@@ -1143,7 +1197,7 @@ final class MapPlannerScreen extends UiScreen {
 
     private void place(double wx, double wz) {
         if (draft == null || !ClientCrowdStore.planningReady()) return;
-        if (draft.nodes.size() >= 3) {
+        if (draft.branchAt == null && draft.nodes.size() >= 3) {
             double[] first = draft.nodes.get(0);
             if (Math.hypot(first[0] - wx, first[2] - wz) < ForgeJdk.clamp(5 / zoom, .55, 2)) {
                 draft.closed = true;
@@ -1317,6 +1371,9 @@ final class MapPlannerScreen extends UiScreen {
 
     @Override public boolean keyPressed(int key, int scan, int modifiers) {
         boolean typing = getFocused() instanceof UiValue value && value.editing();
+        if (key == GLFW.GLFW_KEY_LEFT_CONTROL || key == GLFW.GLFW_KEY_RIGHT_CONTROL) {
+            branchKeyArmed = !typing && mode == Mode.SELECT && draft != null && PathBranches.junction(draft, selectedNode);
+        } else branchKeyArmed = false;
         if (!typing && PathContinuation.shortcut(key, modifiers)) {
             history(key == GLFW.GLFW_KEY_Y);
             return true;
@@ -1351,7 +1408,31 @@ final class MapPlannerScreen extends UiScreen {
 
     @Override public boolean keyReleased(int key, int scan, int modifiers) {
         if (key == GLFW.GLFW_KEY_DELETE) deleteHeld = false;
+        if ((key == GLFW.GLFW_KEY_LEFT_CONTROL || key == GLFW.GLFW_KEY_RIGHT_CONTROL) && branchKeyArmed) {
+            branchKeyArmed = false;
+            startBranch();
+            return true;
+        }
         return super.keyReleased(key, scan, modifiers);
+    }
+
+    private void startBranch() {
+        if (mode != Mode.SELECT || draft == null || draft.original == null
+                || !PathBranches.junction(draft, selectedNode) || !ClientCrowdStore.planningReady()) return;
+        var parent = row(draft.id);
+        if (!draft.canApplyTo(parent)) {
+            notice = tr("planner.conflict");
+            return;
+        }
+        pendingBranchParent = new PlannerLayout(parent);
+        var branch = new PlannerLayout(dimension, true);
+        branch.branchAt = PathBranches.mark(pendingBranchParent, selectedNode);
+        branch.add(0, draft.nodes.get(selectedNode).clone());
+        LayoutHistory.anchor(null);
+        mode = Mode.PATH;
+        draft = branch;
+        resetSelection();
+        notice = tr("planner.branch_draw");
     }
 
     @Override public void onClose() {

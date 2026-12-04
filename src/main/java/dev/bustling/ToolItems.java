@@ -13,11 +13,11 @@ public final class ToolItems {
 
     public enum Kind implements StringRepresentable {
         REGION("region_editor", "Region Editor"),
+        POINT("point_tool", "Point Tool"),
         OBJECT("object_editor", "Object Editor"),
         COPY("copy_tool", "Copy Tool"),
         SETTINGS("client_settings", "Client Settings"),
-        DEVICE("diffusion_device", "Diffusion Device"),
-        POINT("point_tool", "Point Tool");
+        DEVICE("diffusion_device", "Diffusion Device");
 
         public final String id;
         private final String label;

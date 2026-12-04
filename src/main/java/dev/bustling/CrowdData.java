@@ -212,6 +212,9 @@ public final class CrowdData {
       public int diffuserLimit;
       public Boolean redstoneControlled;
       public Map<Integer, Double> nodeRadii;
+      public Map<Integer, String> pathJunctions;
+      public String branchAt, branchEndAt;
+      public Double speedMin, speedMax;
       public Boolean openBoundary;
       public UUID subLevel;
       public String pointType;
@@ -278,6 +281,7 @@ public final class CrowdData {
 
       public static final class MobWeight {
          public String id = "minecraft:cow";
+         public String entryId;
          public double weight = 1.0;
          public String nbt = "";
          public String name = "";

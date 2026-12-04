@@ -13,6 +13,7 @@ public final class ToolConfig {
     public static double width = 3.0;
     public static double size = 1.875;
     public static double speed = 1.0;
+    static Double speedMin, speedMax;
     public static double spacing = 0.9;
     public static boolean ground = true;
     public static int laneCount = 3;
@@ -52,6 +53,11 @@ public final class ToolConfig {
             slowLevel = (int)ToolConfig.clamp(root.slowLevel, 0.0, 3.0, 0.0);
             size = ToolConfig.clamp(root.size, 0.5, 4.0, 1.875);
             speed = ToolConfig.clamp(root.speed, 0.1, 6.0, 1.0);
+            if (root.speedMin != null && root.speedMax != null) {
+                speedMin = CrowdSpeed.bound(root.speedMin);
+                speedMax = Math.max(speedMin, CrowdSpeed.bound(root.speedMax));
+                speed = (speedMin + speedMax) * .5;
+            } else speedMin = speedMax = null;
             spacing = ToolConfig.clamp(root.spacing, 0.2, 5.0, 0.9);
             ground = root.ground;
             laneCount = root.laneCount;
@@ -77,6 +83,8 @@ public final class ToolConfig {
             root.slowLevel = slowLevel;
             root.size = size;
             root.speed = speed;
+            root.speedMin = speedMin;
+            root.speedMax = speedMax;
             root.spacing = spacing;
             root.ground = ground;
             root.laneCount = laneCount;
@@ -99,6 +107,7 @@ public final class ToolConfig {
         public int count = 200;
         public double size = 1.875;
         public double speed = 1.0;
+        public Double speedMin, speedMax;
         public double spacing = 0.9;
         public double width = 3.0;
         public boolean pushEnabled = true;
@@ -109,6 +118,43 @@ public final class ToolConfig {
         public double groundMin = 5.0;
         public double groundMax = 10.0;
         public boolean avoid = true;
+    }
+
+    static void readSpeed(CrowdData.Emitter row) {
+        speed = row.speed;
+        speedMin = row.speedMin;
+        speedMax = row.speedMax;
+    }
+
+    static void applySpeed(CrowdData.Emitter row) {
+        row.speed = speed;
+        row.speedMin = speedMin;
+        row.speedMax = speedMax;
+    }
+
+    static void resetSpeed() {
+        speed = 1;
+        speedMin = speedMax = null;
+    }
+
+    static double lowerSpeed() { return CrowdSpeed.bound(speedMin == null ? speed : speedMin); }
+
+    static double upperSpeed() { return CrowdSpeed.bound(speedMax == null ? speed : speedMax); }
+
+    static void setLowerSpeed(double value) {
+        value = CrowdSpeed.bound(value);
+        setSpeed(value, Math.max(value, upperSpeed()));
+    }
+
+    static void setUpperSpeed(double value) {
+        value = CrowdSpeed.bound(value);
+        setSpeed(Math.min(value, lowerSpeed()), value);
+    }
+
+    private static void setSpeed(double lower, double upper) {
+        speedMin = lower;
+        speedMax = upper;
+        speed = (lower + upper) * .5;
     }
 
     static Mode settingsMode() {
