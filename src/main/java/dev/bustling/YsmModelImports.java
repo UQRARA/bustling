@@ -5,7 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Locale;
-import net.minecraftforge.event.server.ServerAboutToStartEvent;
+import net.minecraft.server.MinecraftServer;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
@@ -16,7 +16,7 @@ final class YsmModelImports {
 
     private YsmModelImports() {}
 
-    static void prepare(ServerAboutToStartEvent event) {
+    static void prepare(MinecraftServer server) {
         if (!YsmSupport.available()) return;
         try {
             int count = stageModels(SkinPackFiles.root(), YsmSupport.customFolder());

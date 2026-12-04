@@ -25,7 +25,7 @@ final class LayoutFilterScreen extends UiScreen {
 
     @Override protected void buildWidgets() {
         int first = panelH >= 172 ? 55 : 32;
-        int pitch = ForgeJdk.clamp((panelH - first - 19) / 4, 18, 24);
+        int pitch = Java17.clamp((panelH - first - 19) / 4, 18, 24);
         for (var kind : LayoutFilter.Kind.values()) {
             var button = new UiButton(px(11), py(first + kind.ordinal() * pitch), panelW - 22, 17, tr(kind.label),
                     kind.icon, UiButton.Style.ROW, false, true, () -> LayoutFilter.toggle(kind));

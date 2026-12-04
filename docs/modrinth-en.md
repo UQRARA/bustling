@@ -17,8 +17,8 @@ Bustling adds decorative crowds to Minecraft. Use paths, polygonal areas, or red
 
 ## Compatibility
 
-This build targets **Minecraft Java Edition 1.20.1** with **Forge 47.4.0**. In multiplayer, the server stores and synchronizes crowd layouts and Diffusion Device settings. Each client simulates and renders its own crowds. Multiplayer editors need the same release on both client and server.
+This build targets **Minecraft Java Edition 1.20.1** with **Fabric Loader 0.15.11 or later** and **Fabric API 0.92.2+1.20.1 or later for Minecraft 1.20.1**. In multiplayer, the server stores and synchronizes crowd layouts and Diffusion Device settings. Each client simulates and renders its own crowds. Multiplayer editors need the same release on both client and server.
 
 **Optional integration.** With a compatible version of **Yes Steve Model** installed, available YSM models can be selected from the skin pack picker in the Object Editor.
 
-[Download Beta 27 for Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-forge-1.20.1)
+[Download Beta 27 for Fabric 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-fabric-1.20.1)

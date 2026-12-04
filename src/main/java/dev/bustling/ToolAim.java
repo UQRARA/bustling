@@ -6,8 +6,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent.RenderTickEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 /** Read-only target for the crosshair preview. Committed selections belong to the edit panel. */
 public final class ToolAim {
@@ -22,8 +21,8 @@ public final class ToolAim {
         }
     }
 
-    static void beginFrame(RenderTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.START) return;
+    static void beginFrame() {
+
 
         preview = null;
         NodeTool.resetAim();
@@ -44,8 +43,8 @@ public final class ToolAim {
         return preview;
     }
 
-    public static boolean previewEnabled(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return false;
+    public static boolean previewEnabled(WorldRenderContext event) {
+
         return (WorldSystem.enabled || holdingTool()) && RenderPolicy.allowToolRender();
     }
 

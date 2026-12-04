@@ -27,7 +27,7 @@ final class WorldEnvironmentScreen extends UiScreen {
     }
 
     @Override protected void buildWidgets() {
-        pitch = ForgeJdk.clamp((panelH - 34) / 7, 12, 19);
+        pitch = Java17.clamp((panelH - 34) / 7, 12, 19);
         for (var option : EnvironmentPopulation.Condition.values()) {
             addRenderableWidget(new UiValue(px(panelW - 78), py(rowY(option)), 56, pitch - 2, 0, 100, 5,
                     () -> WorldSystem.environmentPercent(option),

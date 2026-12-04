@@ -25,7 +25,7 @@ final class FormationTrail {
         if (step < 1e-6) return;
         distance += step;
         double yaw = Math.atan2(dx, dz);
-        var last = ForgeJdk.last(marks);
+        var last = Java17.last(marks);
         double turn = yaw - last.position.yaw;
         if (distance - last.distance >= .24 || distance - last.distance >= .09 && Math.cos(turn) < .94) {
             marks.add(new Mark(distance, new Position(x, z, yaw)));

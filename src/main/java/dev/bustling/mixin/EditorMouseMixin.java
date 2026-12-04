@@ -1,6 +1,7 @@
 package dev.bustling.mixin;
 
 import dev.bustling.ClientToolInput;
+import dev.bustling.ClientInit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import org.lwjgl.glfw.GLFW;
@@ -17,6 +18,11 @@ abstract class EditorMouseMixin {
         if (action != GLFW.GLFW_PRESS) return;
         var mc = Minecraft.getInstance();
         if (window == mc.getWindow().getWindow() && mc.mouseHandler.isMouseGrabbed()
-                && mc.options.keyUse.matchesMouse(button) && ClientToolInput.useEditor(mc)) callback.cancel();
+                && mc.options.keyUse.matchesMouse(button) && ClientToolInput.use(mc)) callback.cancel();
+    }
+
+    @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
+    private void bustling$scrollTool(long window, double horizontal, double vertical, CallbackInfo callback) {
+        if (window == Minecraft.getInstance().getWindow().getWindow() && ClientInit.scroll(vertical)) callback.cancel();
     }
 }

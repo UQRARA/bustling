@@ -178,11 +178,11 @@ public final class ClientSkinPacks {
         long seed = (long) group.hashCode() * 31 + index + 0x9e3779b97f4a7c15L;
         seed = (seed ^ seed >>> 30) * 0xbf58476d1ce4e5b9L;
         seed = (seed ^ seed >>> 27) * 0x94d049bb133111ebL;
-        int roll = Math.floorMod(seed ^ seed >>> 31, ForgeJdk.last(skins).upperBound());
+        int roll = Math.floorMod(seed ^ seed >>> 31, Java17.last(skins).upperBound());
         for (WeightedSkin skin : skins) {
             if (roll < skin.upperBound()) return skin.skin();
         }
-        return ForgeJdk.last(skins).skin();
+        return Java17.last(skins).skin();
     }
 
     public static SkinLibrary.Skin selectSkin(CrowdData.Emitter emitter, int index) {

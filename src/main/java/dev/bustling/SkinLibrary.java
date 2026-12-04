@@ -11,7 +11,7 @@ import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 public final class SkinLibrary {
    private static final List<SkinLibrary.Skin> SKINS = new ArrayList<>();
@@ -61,7 +61,7 @@ public final class SkinLibrary {
          counter = 0;
          addBuiltin(var0, "steve", false);
          addBuiltin(var0, "alex", true);
-         Path var1 = FMLPaths.CONFIGDIR.get().resolve("bustling").resolve("skins");
+         Path var1 = FabricLoader.getInstance().getConfigDir().resolve("bustling").resolve("skins");
 
          try {
             Files.createDirectories(var1);

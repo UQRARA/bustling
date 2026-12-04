@@ -16,7 +16,7 @@ final class CrowdPace {
 
     static double repulsionSpeed(double baseSpeed, double distance, int range) {
         if (range <= 0) return 0;
-        double influence = ForgeJdk.clamp(1 - distance / range, 0, 1);
+        double influence = Java17.clamp(1 - distance / range, 0, 1);
         return Math.max(.2, baseSpeed) * 2.5 * Math.pow(influence, 1.2);
     }
 
@@ -24,12 +24,12 @@ final class CrowdPace {
         double progress = approaching
                 ? (distance - PlayerApproach.HOLD_DISTANCE - .3) / 1.3
                 : (range - distance) / Math.max(.5, range * .65);
-        double t = ForgeJdk.clamp(progress, 0, 1);
+        double t = Java17.clamp(progress, 0, 1);
         return t * t * (3 - 2 * t);
     }
 
     static double speed(double walkingSpeed, double baseSpeed, double effort) {
-        double runningSpeed = ForgeJdk.clamp(baseSpeed * 1.9, 3.8, 7);
+        double runningSpeed = Java17.clamp(baseSpeed * 1.9, 3.8, 7);
         return walkingSpeed + Math.max(0, runningSpeed - walkingSpeed) * effort;
     }
 
@@ -45,7 +45,7 @@ final class CrowdPace {
     static double pursuit(double previous, double playerAdvance, double seconds) {
         // Ignore player teleports between samples.
         if (Math.abs(playerAdvance) > 8 * seconds) return 0;
-        return ForgeJdk.clamp(previous + playerAdvance - .5 * seconds, 0, .7);
+        return Java17.clamp(previous + playerAdvance - .5 * seconds, 0, .7);
     }
 
     static boolean escapeRunning(boolean alreadyRunning, double pursuit, double distance, int range, double reaction) {
@@ -59,6 +59,6 @@ final class CrowdPace {
     }
 
     static float runBlend(float movement) {
-        return ForgeJdk.clamp(movement - 1, 0, 1);
+        return Java17.clamp(movement - 1, 0, 1);
     }
 }

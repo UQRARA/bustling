@@ -39,7 +39,7 @@ final class EnvironmentPopulation {
     }
 
     private static double ease(double progress) {
-        double t = ForgeJdk.clamp(progress, 0.0, 1.0);
+        double t = Java17.clamp(progress, 0.0, 1.0);
         return t * t * (3.0 - 2.0 * t);
     }
 

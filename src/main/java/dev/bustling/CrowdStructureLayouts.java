@@ -38,10 +38,6 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.storage.LevelResource;
-import net.minecraftforge.event.AddReloadListenerEvent;
-import net.minecraftforge.event.server.ServerStoppedEvent;
-import net.minecraftforge.event.server.ServerStoppingEvent;
-import net.minecraftforge.event.TickEvent.ServerTickEvent;
 
 /** Optional layout presets for vanilla template placement and generated structure starts. */
 public final class CrowdStructureLayouts {
@@ -57,8 +53,14 @@ public final class CrowdStructureLayouts {
 
     private CrowdStructureLayouts() {}
 
-    static void reload(AddReloadListenerEvent event) {
-        event.addListener(new SimplePreparableReloadListener<PackProfiles>() {
+    static void reload(net.fabricmc.fabric.api.resource.ResourceManagerHelper resources) {
+        resources.registerReloadListener(new StructureReload());
+    }
+
+    private static final class StructureReload extends SimplePreparableReloadListener<PackProfiles>
+            implements net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener {
+            @Override public ResourceLocation getFabricId() { return new ResourceLocation("bustling", "structure_layouts"); }
+
             @Override protected PackProfiles prepare(ResourceManager manager, ProfilerFiller profiler) {
                 return new PackProfiles(readPack(manager, "bustling/structures"),
                         readPack(manager, "bustling/structure_starts"));
@@ -67,7 +69,6 @@ public final class CrowdStructureLayouts {
             @Override protected void apply(PackProfiles loaded, ResourceManager manager, ProfilerFiller profiler) {
                 profiles = loaded;
             }
-        });
     }
 
     private static Map<ResourceLocation, StructureLayoutProfile> readPack(ResourceManager manager, String directory) {
@@ -185,14 +186,14 @@ public final class CrowdStructureLayouts {
         if (!layouts.isEmpty()) INSERTIONS.add(new Insertion(level, List.copyOf(layouts)));
     }
 
-    static void tick(ServerTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-        drain(event.getServer(), 16); }
+    static void tick(MinecraftServer server) {
 
-    static void stopping(ServerStoppingEvent event) { drain(event.getServer(), Integer.MAX_VALUE); }
+        drain(server, 16); }
 
-    static void stopped(ServerStoppedEvent event) {
-        INSERTIONS.removeIf(insertion -> insertion.level.getServer() == event.getServer());
+    static void stopping(MinecraftServer server) { drain(server, Integer.MAX_VALUE); }
+
+    static void stopped(MinecraftServer server) {
+        INSERTIONS.removeIf(insertion -> insertion.level.getServer() == server);
     }
 
     private static void drain(MinecraftServer server, int batches) {

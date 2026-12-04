@@ -89,7 +89,7 @@ final class ObjectEntries {
     static void setMobWeightByKey(CrowdData.Emitter row, String key, double weight) {
         if (row == null || row.mobs == null || !Double.isFinite(weight)) return;
         for (var mob : row.mobs) if (mob != null && key(mob).equals(key)) {
-            balance(row.mobs, mob, ForgeJdk.clamp(weight, 0, 1));
+            balance(row.mobs, mob, Java17.clamp(weight, 0, 1));
             CrowdData.save();
             return;
         }

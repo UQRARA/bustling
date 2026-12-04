@@ -1,8 +1,9 @@
 package dev.bustling;
 
+import net.minecraft.client.gui.GuiGraphics;
+
 import java.util.Arrays;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.client.event.RenderGuiEvent;
 
 final class DwellHud {
     private static final int SIZE = 7;
@@ -12,12 +13,12 @@ final class DwellHud {
 
     private DwellHud() {}
 
-    static void render(RenderGuiEvent.Post event) {
+    static void render(GuiGraphics graphics) {
         var mc = Minecraft.getInstance();
         if (mc.screen != null || mc.options.hideGui) return;
         double progress = CrowdNavigation.dwellProgress(mc);
         if (progress < 0) return;
-        var g = event.getGuiGraphics();
+        var g = graphics;
         int left = (g.guiWidth() - SIZE) / 2, top = 8;
         int fill = WorldSystem.playerRadius < 0 ? 0xF8FAFC : 0xFF5D62;
         for (int i = 0; i < CIRCLE.length; i++) {

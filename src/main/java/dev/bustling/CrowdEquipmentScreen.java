@@ -55,18 +55,18 @@ final class CrowdEquipmentScreen extends UiScreen {
 
     @Override protected void buildWidgets() {
         gridY = 41;
-        rowStride = ForgeJdk.clamp((panelH - gridY - 23) / SLOTS.length, 14, 25);
-        gridX = ForgeJdk.clamp(panelW / 6, 42, 55) + 12;
-        int inventorySpace = ForgeJdk.clamp(panelW - 160, 105, 177);
-        cell = ForgeJdk.clamp(Math.min(rowStride - 5, (panelW - gridX - inventorySpace) / COUNT - 2), 9, 20);
+        rowStride = Java17.clamp((panelH - gridY - 23) / SLOTS.length, 14, 25);
+        gridX = Java17.clamp(panelW / 6, 42, 55) + 12;
+        int inventorySpace = Java17.clamp(panelW - 160, 105, 177);
+        cell = Java17.clamp(Math.min(rowStride - 5, (panelW - gridX - inventorySpace) / COUNT - 2), 9, 20);
         slotStride = cell + 3;
         sideX = gridX + COUNT * slotStride + 10;
         sideW = panelW - sideX - 9;
         sideY = 31;
-        valueStride = ForgeJdk.clamp((panelH - 82) / COUNT, 14, 21);
+        valueStride = Java17.clamp((panelH - 82) / COUNT, 14, 21);
         int inventoryWidth = (sideW - 14) / INVENTORY_COLUMNS;
         int inventoryHeight = (panelH - inventoryY() - 53) / 5;
-        inventoryStride = ForgeJdk.clamp(Math.min(inventoryWidth, inventoryHeight), 8, 18);
+        inventoryStride = Java17.clamp(Math.min(inventoryWidth, inventoryHeight), 8, 18);
         values.clear();
         restore = clear = null;
         if (view == View.OVERVIEW) return;

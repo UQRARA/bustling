@@ -168,7 +168,7 @@ final class PlannerLayout {
     static boolean validGeometry(CrowdData.Emitter row) {
         return CrowdEdits.valid(row) && (row.isLine() || NodeGeometry.openBoundary(row) || CrowdBounds.project(row,
                 (row.a[0] + row.b[0]) * .5, (row.a[2] + row.b[2]) * .5,
-                ForgeJdk.clamp(.3 * row.size / 1.875, .18, 1.2)) != null);
+                Java17.clamp(.3 * row.size / 1.875, .18, 1.2)) != null);
     }
 
     CrowdData.Emitter preview() {
@@ -190,7 +190,7 @@ final class PlannerLayout {
             if (closed && points.size() >= 3) points.add(points.get(0).clone());
             if (!nodes.isEmpty()) {
                 row.a = nodes.get(0).clone();
-                row.b = ForgeJdk.last(nodes).clone();
+                row.b = Java17.last(nodes).clone();
             }
         } else {
             row.polygon = points;

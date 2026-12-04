@@ -78,7 +78,7 @@ final class CrowdWater {
 
     // The signed value preserves an idle water pose in the existing ghost render data.
     static float movement(double intensity) {
-        return -1 - (float)ForgeJdk.clamp(intensity, 0, 1);
+        return -1 - (float)Java17.clamp(intensity, 0, 1);
     }
 
     static boolean floating(float movement) {
@@ -86,6 +86,6 @@ final class CrowdWater {
     }
 
     static float swimBlend(float movement) {
-        return ForgeJdk.clamp(-movement - 1, 0, 1);
+        return Java17.clamp(-movement - 1, 0, 1);
     }
 }

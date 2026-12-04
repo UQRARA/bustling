@@ -155,7 +155,7 @@ record StructureLayoutProfile(int version, List<CrowdData.Emitter> layouts, Stri
             if (row.polygon != null && !row.polygon.isEmpty()) LayoutSurface.bounds(row);
             if (row.isLine() && row.path != null && row.path.size() >= 2) {
                 row.a = row.path.get(0).clone();
-                row.b = ForgeJdk.last(row.path).clone();
+                row.b = Java17.last(row.path).clone();
             }
         }
     }

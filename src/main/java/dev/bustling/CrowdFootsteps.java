@@ -34,7 +34,7 @@ final class CrowdFootsteps {
         BlockPos pos = BlockPos.containing(x, y - .04, z);
         var material = level.getBlockState(pos);
         if (material.isAir()) return;
-        var sound = material.getSoundType(level, pos, null);
+        var sound = material.getSoundType();
         level.playLocalSound(worldPosition.x, worldPosition.y, worldPosition.z, sound.getStepSound(), SoundSource.NEUTRAL,
                 Math.min(.25f, .16f * sound.getVolume()), sound.getPitch(), false);
         played++;

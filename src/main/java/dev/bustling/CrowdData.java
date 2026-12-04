@@ -10,8 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
-import net.minecraftforge.fml.loading.FMLPaths;
-import net.minecraftforge.server.ServerLifecycleHooks;
+import net.fabricmc.loader.api.FabricLoader;
 
 public final class CrowdData {
    public static Runnable reloadListener;
@@ -23,7 +22,7 @@ public final class CrowdData {
 
    public static boolean serverActive() {
       try {
-         return ServerLifecycleHooks.getCurrentServer() != null;
+         return Bustling.server() != null;
       } catch (Throwable var1) {
          return false;
       }
@@ -31,7 +30,7 @@ public final class CrowdData {
 
    public static String worldKey() {
       try {
-         MinecraftServer var0 = ServerLifecycleHooks.getCurrentServer();
+         MinecraftServer var0 = Bustling.server();
          if (var0 != null) {
             String var1 = var0.getWorldData().getLevelName();
             String var2 = var1.replaceAll("[^a-zA-Z0-9_.-]", "_");
@@ -56,7 +55,7 @@ public final class CrowdData {
       Path var0 = file();
 
       try {
-         Path var1 = FMLPaths.CONFIGDIR.get();
+         Path var1 = FabricLoader.getInstance().getConfigDir();
          Path var2 = file();
          if (!Files.exists(var2)) {
             for (String var6 : new String[]{"bustling.json", "crowdflow.json"}) {
@@ -97,7 +96,7 @@ public final class CrowdData {
    private static void adoptLegacyIfEmpty() {
       if (EMITTERS.isEmpty()) {
          try {
-            Path var0 = FMLPaths.CONFIGDIR.get();
+            Path var0 = FabricLoader.getInstance().getConfigDir();
 
             for (String var4 : new String[]{"bustling.json", "crowdflow.json"}) {
                Path var5 = var0.resolve(var4);

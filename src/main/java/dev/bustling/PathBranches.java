@@ -53,7 +53,7 @@ final class PathBranches {
             String junction = mark(parent, parentNode);
             if (junction.equals(child.branchAt) || PlannerTopology.same(point, child.nodes.get(0))) return null;
             child.branchEndAt = null;
-            if (!PlannerTopology.same(point, ForgeJdk.last(child.nodes)) && !child.add(child.nodes.size(), point.clone())) return null;
+            if (!PlannerTopology.same(point, Java17.last(child.nodes)) && !child.add(child.nodes.size(), point.clone())) return null;
             child.nodes.set(child.nodes.size() - 1, point.clone());
             child.branchEndAt = junction;
             return new Join(parent, child);
@@ -194,7 +194,7 @@ final class PathBranches {
                 if (attachment == null) break;
                 current = attachment.road;
             }
-            for (var branch : ForgeJdk.reversed(chain)) {
+            for (var branch : Java17.reversed(chain)) {
                 var attachment = parent(anchors, branch);
                 if (attachment == null) {
                     branch.branchAt = null;
@@ -215,8 +215,8 @@ final class PathBranches {
                     }
                     resolveEnd(anchors, branch, owner);
                     CrowdSettings.paste(branch, owner);
-                    double half = ForgeJdk.clamp(owner.density, 0, 200) * .5;
-                    branch.count = (int)ForgeJdk.clamp(Math.round(half * densityUnits(NodeGeometry.path(branch))), 0, 20_000);
+                    double half = Java17.clamp(owner.density, 0, 200) * .5;
+                    branch.count = (int)Java17.clamp(Math.round(half * densityUnits(NodeGeometry.path(branch))), 0, 20_000);
                     branch.density = (int)Math.round(half);
                 }
                 done.add(branch);
@@ -248,7 +248,7 @@ final class PathBranches {
             branch.branchEndAt = null;
             return;
         }
-        if (!Arrays.equals(ForgeJdk.last(branch.path), point)) {
+        if (!Arrays.equals(Java17.last(branch.path), point)) {
             var path = new ArrayList<>(branch.path);
             path.set(last, point.clone());
             branch.path = path;
@@ -354,7 +354,7 @@ final class PathBranches {
 
         double sampleCount(CrowdData.Emitter main) {
             if (row == main) return Math.max(0, main.count);
-            return densityUnits * ForgeJdk.clamp(main.density, 0, 200) * .5;
+            return densityUnits * Java17.clamp(main.density, 0, 200) * .5;
         }
     }
 
@@ -420,7 +420,7 @@ final class PathBranches {
                 if (road.row.branchEndAt != null) {
                     hash = hash * 31 + road.row.branchEndAt.hashCode();
                     connect(junctions, lanes, road, road.row.branchEndAt, anchors.get(new Key(road.row.dim, road.row.branchEndAt)),
-                            road.length, ForgeJdk.last(road.points));
+                            road.length, Java17.last(road.points));
                 }
             }
             signature = hash;
@@ -442,7 +442,7 @@ final class PathBranches {
         }
 
         int population() {
-            return (int)ForgeJdk.clamp(Math.round(spawnWeights[spawnWeights.length - 1]), 0, 20_000);
+            return (int)Java17.clamp(Math.round(spawnWeights[spawnWeights.length - 1]), 0, 20_000);
         }
 
         Road spawnRoad(int index) {
@@ -465,7 +465,7 @@ final class PathBranches {
                 for (int i = 1; i < road.points.size(); i++) {
                     double[] a = road.points.get(i - 1), b = road.points.get(i);
                     double dx = b[0] - a[0], dz = b[2] - a[2], squared = dx * dx + dz * dz;
-                    double t = squared < 1e-9 ? 0 : ForgeJdk.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / squared, 0, 1);
+                    double t = squared < 1e-9 ? 0 : Java17.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / squared, 0, 1);
                     double px = a[0] + dx * t, pz = a[2] + dz * t;
                     double dy = Double.isFinite(y) ? y - (a[1] + (b[1] - a[1]) * t) : 0;
                     double distance = (px - x) * (px - x) + (pz - z) * (pz - z) + dy * dy;
@@ -609,7 +609,7 @@ final class PathBranches {
                 route.recent = hub;
                 route.turning = true;
             } else if (route.chosen != null) {
-                double speed = ForgeJdk.clamp(row.speed, 0, 5);
+                double speed = Java17.clamp(row.speed, 0, 5);
                 return new double[]{(hub.point[0] - x) * speed / separation, (hub.point[2] - z) * speed / separation};
             }
         }
@@ -623,9 +623,9 @@ final class PathBranches {
             }
         }
         double lane = flow.lane;
-        double lookAhead = ForgeJdk.clamp(row.speed * .6, .4, .9);
+        double lookAhead = Java17.clamp(row.speed * .6, .4, .9);
         if (route.recent != null && route.turning) {
-            flow.lane *= ForgeJdk.clamp(distance(route.recent, x, z) / LEAVE_RADIUS, 0, 1);
+            flow.lane *= Java17.clamp(distance(route.recent, x, z) / LEAVE_RADIUS, 0, 1);
         }
         double[] ahead;
         try {
@@ -634,7 +634,7 @@ final class PathBranches {
             flow.lane = lane;
         }
         double dx = ahead[0] - x, dz = ahead[2] - z, distance = Math.hypot(dx, dz);
-        double speed = ForgeJdk.clamp(row.speed, 0, 5);
+        double speed = Java17.clamp(row.speed, 0, 5);
         return distance < .03 ? new double[]{0, 0} : new double[]{dx * speed / distance, dz * speed / distance};
     }
 

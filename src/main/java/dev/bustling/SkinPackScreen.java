@@ -47,7 +47,7 @@ final class SkinPackScreen extends UiScreen {
         ysm.accent(accent).tip(tr("ysm_pack.open_tip"));
         ysm.lock(!YsmSupport.available(), tr("ysm_pack.unavailable"));
         addRenderableWidget(ysm);
-        offset = ForgeJdk.clamp(offset, 0, maxOffset());
+        offset = Java17.clamp(offset, 0, maxOffset());
         var emitter = EditTool.selected();
         var font = Minecraft.getInstance().font;
         for (int i = 0; i < visibleRows && i + offset < rows.size(); i++) {
@@ -99,7 +99,7 @@ final class SkinPackScreen extends UiScreen {
     }
 
     private void scroll(int step) {
-        int target = ForgeJdk.clamp(offset + step, 0, maxOffset());
+        int target = Java17.clamp(offset + step, 0, maxOffset());
         if (target != offset) {
             offset = target;
             rebuild();

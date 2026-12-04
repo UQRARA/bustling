@@ -63,7 +63,7 @@ public final class DiffuserScreen extends UiScreen {
         right = 18 + col;
         valueWidth = Math.min(70, Math.max(55, col - 40));
         topRow = panelH >= 175 ? 58 : 26;
-        pitch = ForgeJdk.clamp((panelH - topRow - 40) / 3, 18, 24);
+        pitch = Java17.clamp((panelH - topRow - 40) / 3, 18, 24);
         addField(8, topRow, DiffuserData.MIN_RADIUS, DiffuserData.MAX_RADIUS, 1, 1,
                 e -> e.diffuserRadius, (e,v) -> e.diffuserRadius = v, tr("device.radius_tip"));
         addField(right, topRow, 0, 200, 1, 0, e -> e.density, (e,v) -> e.density = (int)v, tr("device.density_tip"));

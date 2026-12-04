@@ -76,7 +76,7 @@ final class YsmPackScreen extends UiScreen {
         entries = entries(YsmClientModels.models(), prefix);
         if (selected != null && !entries.contains(selected)) selected = null;
         visibleRows = Math.max(1, (panelH - LIST_TOP - 28) / ROW_PITCH);
-        offset = ForgeJdk.clamp(offset, 0, maxOffset());
+        offset = Java17.clamp(offset, 0, maxOffset());
         rowButtons.clear();
         var font = Minecraft.getInstance().font;
         for (int i = 0; i < visibleRows && i + offset < entries.size(); i++) {
@@ -156,7 +156,7 @@ final class YsmPackScreen extends UiScreen {
     }
 
     private void scroll(int change) {
-        int next = ForgeJdk.clamp(offset + change, 0, maxOffset());
+        int next = Java17.clamp(offset + change, 0, maxOffset());
         if (next != offset) {
             offset = next;
             rebuild();

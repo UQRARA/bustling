@@ -13,7 +13,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.fml.ModList;
+import net.fabricmc.loader.api.FabricLoader;
 
 /** Optional collision for Create contraptions and carriage entities in the client world. */
 final class CreateObstacles {
@@ -40,7 +40,7 @@ final class CreateObstacles {
     static void begin(ClientLevel level, Vec3 camera, long tick) {
         active.clear();
         if (installed == null) {
-            installed = ModList.get().isLoaded("create");
+            installed = FabricLoader.getInstance().isModLoaded("create");
             if (installed) {
                 try {
                     contraptionType = Class.forName("com.simibubi.create.content.contraptions.AbstractContraptionEntity");
@@ -70,8 +70,8 @@ final class CreateObstacles {
                 double speed = delta.length() + edgeSpeed;
                 if (speed > .035) {
                     double buffer = .60 + Math.min(1.4, speed * 3);
-                    ahead = bounds.expandTowards(ForgeJdk.clamp(delta.x * 8, -14, 14), ForgeJdk.clamp(delta.y * 8, -6, 6),
-                            ForgeJdk.clamp(delta.z * 8, -14, 14)).inflate(buffer, .25, buffer);
+                    ahead = bounds.expandTowards(Java17.clamp(delta.x * 8, -14, 14), Java17.clamp(delta.y * 8, -6, 6),
+                            Java17.clamp(delta.z * 8, -14, 14)).inflate(buffer, .25, buffer);
                 }
             }
             active.add(new Obstacle(bounds, ahead, ahead == null ? Map.of() : new HashMap<>()));
@@ -121,8 +121,8 @@ final class CreateObstacles {
         return obstacle.sight.computeIfAbsent(BlockPos.containing(eye.scale(2)), key -> {
             var box = obstacle.solid;
             var center = box.getCenter();
-            var near = new Vec3(ForgeJdk.clamp(eye.x, box.minX, box.maxX), ForgeJdk.clamp(eye.y, box.minY, box.maxY),
-                    ForgeJdk.clamp(eye.z, box.minZ, box.maxZ));
+            var near = new Vec3(Java17.clamp(eye.x, box.minX, box.maxX), Java17.clamp(eye.y, box.minY, box.maxY),
+                    Java17.clamp(eye.z, box.minZ, box.maxZ));
             return visibleRay(eye, near.lerp(center, .08)) || visibleRay(eye, center);
         });
     }

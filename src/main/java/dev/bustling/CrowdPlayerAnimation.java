@@ -26,7 +26,7 @@ final class CrowdPlayerAnimation {
         float water = (transition == null ? floating ? 1 : 0 : transition.water) * (1 - seat);
         float turn = transition == null ? 0 : transition.turn;
         float swim = CrowdWater.swimBlend(movement);
-        float walk = smooth(ForgeJdk.clamp(movement, 0, 1));
+        float walk = smooth(Java17.clamp(movement, 0, 1));
         float run = smooth(CrowdPace.runBlend(movement));
         float stride = (float)Math.sin(ghost.gait());
         float sway = (float)Math.cos(ghost.gait());

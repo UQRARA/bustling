@@ -21,8 +21,8 @@ import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.storage.LevelResource;
-import net.minecraftforge.fml.loading.FMLPaths;
-import dev.bustling.ForgePackets;
+import net.fabricmc.loader.api.FabricLoader;
+import dev.bustling.FabricPackets;
 
 /** Local metadata cache. Device deletion waits for the server's authoritative snapshot. */
 public final class ClientCrowdStore {
@@ -229,8 +229,8 @@ public final class ClientCrowdStore {
         }
     }
 
-    static void tick(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void tick() {
+
         long now = System.nanoTime();
         if (!PENDING_EDITS.isEmpty() && now - PENDING_EDITS.getFirst().sentAt() >= LayoutTransfer.TIMEOUT
                 || refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
@@ -265,7 +265,7 @@ public final class ClientCrowdStore {
 
     static boolean supportsDevicePower() {
         var connection = Minecraft.getInstance().getConnection();
-        return connection != null && ForgePackets.remote(connection.getConnection()) && ForgePackets.remote(connection.getConnection());
+        return connection != null && FabricPackets.Client.canSend(LayoutPayloads.Edit.TYPE);
     }
 
     public static void resetSession() {
@@ -296,23 +296,23 @@ public final class ClientCrowdStore {
 
     private static boolean canSend(Minecraft mc) {
         var connection = mc.getConnection();
-        return connection != null && ForgePackets.remote(connection.getConnection());
+        return connection != null && (FabricPackets.Client.canSend(LayoutPayloads.Edit.TYPE)
+                || FabricPackets.Client.canSend(EditPayload.TYPE));
     }
 
     private static boolean fragmented() {
         var connection = Minecraft.getInstance().getConnection();
-        return connection != null && ForgePackets.remote(connection.getConnection())
-                && ForgePackets.remote(connection.getConnection());
+        return connection != null && FabricPackets.Client.canSend(LayoutPayloads.Edit.TYPE);
     }
 
     private static void sendEdit(String json) {
         if (fragmented()) {
             for (var part : LayoutTransfer.split(json, LayoutTransfer.EDIT_BYTES)) {
-                ForgePackets.sendToServer(new LayoutPayloads.Edit(part));
+                FabricPackets.Client.send(new LayoutPayloads.Edit(part));
             }
         } else {
             if (json.length() > LayoutTransfer.LEGACY_CHARACTERS) throw new IllegalArgumentException("Layout edit exceeds legacy limit");
-            ForgePackets.sendToServer(new EditPayload(json));
+            FabricPackets.Client.send(new EditPayload(json));
         }
     }
 
@@ -350,7 +350,7 @@ public final class ClientCrowdStore {
         ToolConfig.groundMax = e.groundMax;
     }
 
-    private static Path clientFolder() { return FMLPaths.CONFIGDIR.get().resolve("bustling/client"); }
+    private static Path clientFolder() { return FabricLoader.getInstance().getConfigDir().resolve("bustling/client"); }
 
     private static Path legacyFile() { return clientFolder().resolve("data.json"); }
 

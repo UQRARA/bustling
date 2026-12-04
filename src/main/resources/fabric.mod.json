@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "bustling",
+  "version": "${version}",
+  "name": "Bustling",
+  "description": "Configurable background crowds for Minecraft paths, plazas and structures.",
+  "license": "MIT",
+  "authors": ["UQRARA"],
+  "contact": {"sources": "https://github.com/UQRARA/bustling/tree/fabric-1.20.1"},
+  "icon": "assets/bustling/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.bustling.Bustling"],
+    "client": ["dev.bustling.ClientInit"],
+    "jei_mod_plugin": ["dev.bustling.compat.jei.BustlingJeiPlugin"]
+  },
+  "mixins": ["bustling.mixins.json"],
+  "accessWidener": "bustling.accesswidener",
+  "depends": {
+    "fabricloader": ">=0.15.11",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": ">=0.92.2"
+  }
+}

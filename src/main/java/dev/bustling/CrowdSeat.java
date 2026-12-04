@@ -68,7 +68,7 @@ final class CrowdSeat {
 
     static List<String> configuredBlocks() { return List.copyOf(blocks.keySet()); }
     static Height height(String id) { return blocks.get(id); }
-    static void setChance(int percent) { chance = ForgeJdk.clamp(percent, 0, 100); }
+    static void setChance(int percent) { chance = Java17.clamp(percent, 0, 100); }
 
     static boolean add(Block block) {
         String id = BuiltInRegistries.BLOCK.getKey(block).toString();

@@ -25,14 +25,14 @@ public final class ShadowGeometry {
             boolean slim = (ghost.idx() & 1) != 0;
             var model = CrowdRenderer.casterModel(slim);
             if (model == null) return;
-            float weight = (float)Math.sin(ghost.gait()) * .62f * ForgeJdk.clamp(ghost.move(), 0, 1);
+            float weight = (float)Math.sin(ghost.gait()) * .62f * Java17.clamp(ghost.move(), 0, 1);
             model.rightArm.xRot = weight;
             model.leftArm.xRot = -weight;
             model.rightLeg.xRot = -weight * .9f;
             model.leftLeg.xRot = weight * .9f;
             model.rightArm.zRot = model.leftArm.zRot = 0;
             model.head.xRot = 0;
-            model.head.yRot = (float)Math.sin(ghost.gait() * .31) * .1f * ForgeJdk.clamp(ghost.move(), 0, 1);
+            model.head.yRot = (float)Math.sin(ghost.gait() * .31) * .1f * Java17.clamp(ghost.move(), 0, 1);
             pose.mulPose(Axis.YP.rotation((float)Math.PI + ghost.yaw()));
             pose.scale(-1, -1, 1);
             float scale = ghost.size() / 2;

@@ -9,7 +9,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.fml.ModList;
+import net.fabricmc.loader.api.FabricLoader;
 import org.joml.Quaterniondc;
 import org.joml.Quaterniond;
 import org.joml.Matrix3d;
@@ -143,7 +143,7 @@ final class SablePlots {
                 var b = previous.rotation;
                 double similarity = Math.abs(a.x() * b.x() + a.y() * b.y() + a.z() * b.z() + a.w() * b.w());
                 double diameter = Math.hypot(Math.hypot(bounds.getXsize(), bounds.getYsize()), bounds.getZsize());
-                rimSpeed = diameter * Math.acos(ForgeJdk.clamp(similarity, 0, 1));
+                rimSpeed = diameter * Math.acos(Java17.clamp(similarity, 0, 1));
             }
             structures.add(new Structure((UUID) invoke(api.id, plot), frame, bounds, plotBounds, movement, rimSpeed));
         }
@@ -186,7 +186,7 @@ final class SablePlots {
         }
 
         private static Api find() {
-            if (!ModList.get().isLoaded("sable")) return null;
+            if (!FabricLoader.getInstance().isModLoaded("sable")) return null;
             try {
                 return new Api();
             } catch (ReflectiveOperationException | LinkageError failure) {

@@ -5,7 +5,6 @@ import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.Heightmap.Types;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 
 public final class CrowdDemo {
    private static final String PREFIX = "demo-";
@@ -15,8 +14,8 @@ public final class CrowdDemo {
    private CrowdDemo() {
    }
 
-   public static void onTick(ClientTickEvent var0) {
-        if (var0.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+   public static void onTick() {
+
 
       if (!autoDone && System.getProperty("bustling.demo") != null) {
          Minecraft var1 = Minecraft.getInstance();

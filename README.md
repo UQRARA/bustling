@@ -2,13 +2,13 @@
 
 ![Bustling](src/main/resources/assets/bustling/icon.png)
 
-为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Forge 47.4.0**。
+为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Fabric 0.15.11+**。
 
-[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-forge-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-fabric-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 
-1. 将 JAR 放进 `mods`。工具位于创造模式的「熙熙攘攘」分页。
+1. 安装 Fabric Loader 和 Fabric API 0.92.2+1.20.1，然后将 Bustling JAR 放进 `mods`。工具位于创造模式的「熙熙攘攘」分页。
 2. 手持**区域编辑器**，按住 Alt 滚动切换模式。左键放置节点，右键完成。路径放两个点形成条带，三个及以上可闭合成环。节点模式下，左键点线插入节点。选中角点后，按住 Alt 左右拖动调整圆角，左键确认。
 3. 用**对象编辑器**设置白模、实体和皮肤包。支持原版实体、内置皮肤包和可选的兼容版本 Yes Steve Model。在皮肤包列表悬停可查看立体预览。
 4. 空手右键**扩散装置**，可设置范围、密度、衰减和红石控制。**复制工具**可在不同布局间复制共通设置，Alt＋右键打开复制选项。

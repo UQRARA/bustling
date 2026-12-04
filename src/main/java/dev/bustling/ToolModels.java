@@ -15,7 +15,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraftforge.client.event.ModelEvent;
+import dev.bustling.mixin.BakedRegistryAccessor;
+import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManager;
 
 /** Models are baked as standalone assets; the vanilla item and block registries stay untouched. */
 public final class ToolModels {
@@ -54,21 +59,22 @@ public final class ToolModels {
         return new ResourceLocation("bustling", "bb/" + name);
     }
 
-    public static void register(ModelEvent.RegisterAdditional event) {
-        MODELS.forEach(event::register);
-        PARTS.values().stream().flatMap(List::stream).map(PartDefinition::location).distinct().forEach(event::register);
-    }
+    public static void register() {
+        ModelLoadingPlugin.register(context -> {
+            context.addModels(MODELS);
+            context.addModels(PARTS.values().stream().flatMap(List::stream).map(PartDefinition::location).distinct().toList());
+            var carrier = BlockModelShaper.stateToModelLocation(Blocks.SPAWNER.defaultBlockState());
+            context.modifyModelAfterBake().register((model, bake) ->
+                    model != null && carrier.equals(bake.id()) ? new DeviceCarrierModel(model) : model);
+        });
+        ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
+            @Override public ResourceLocation getFabricId() { return new ResourceLocation("bustling", "tool_models"); }
 
-    static void bakingCompleted(ModelEvent.BakingCompleted event) {
-        assemblies.clear();
-        ClientSkinPacks.clearModels();
-    }
-
-    static void wrapDeviceCarrier(ModelEvent.ModifyBakingResult event) {
-        var key = BlockModelShaper.stateToModelLocation(Blocks.SPAWNER.defaultBlockState());
-        BakedModel diffuser = event.getModels().get(DEVICE);
-        if (diffuser != null) event.getModels().computeIfPresent(key,
-                (id, carrier) -> new DeviceCarrierModel(carrier, diffuser));
+            @Override public void onResourceManagerReload(ResourceManager manager) {
+                assemblies.clear();
+                ClientSkinPacks.clearModels();
+            }
+        });
     }
 
     private record PartDefinition(ResourceLocation location, Movement movement) {}
@@ -121,7 +127,7 @@ public final class ToolModels {
 
     private static BakedModel loadedModel(ResourceLocation location) {
         var manager = Minecraft.getInstance().getModelManager();
-        BakedModel model = manager.getModel(location);
+        BakedModel model = ((BakedRegistryAccessor)manager).bustling$getBakedRegistry().get(location);
         return model == manager.getMissingModel() ? null : model;
     }
 

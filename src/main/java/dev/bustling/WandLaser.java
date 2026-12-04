@@ -13,8 +13,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import org.joml.Matrix4f;
 
 public final class WandLaser {
@@ -46,19 +45,13 @@ public final class WandLaser {
         }
     }
 
-    public static void placeFromInput(Player player, InputEvent.InteractionKeyMappingTriggered event) {
-        Shot previous = shots.peekLast();
-        ClientOnly.place(player);
-        if (!shots.isEmpty() && previous != shots.peekLast()) event.setSwingHand(false);
-    }
-
     public static void clear() {
         shots.clear();
         shotLevel = null;
     }
 
-    public static void draw(RenderLevelStageEvent event) {
-        if (shots.isEmpty() || event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+    public static void draw(WorldRenderContext event) {
+        if (shots.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
         if (!WorldSystem.enabled || mc.level != shotLevel || mc.player == null
                 || !ToolItems.isRegion(mc.player.getMainHandItem())) {
@@ -70,8 +63,8 @@ public final class WandLaser {
         while (!shots.isEmpty() && shots.peekFirst().expired(now)) shots.removeFirst();
         if (shots.isEmpty() || !RenderPolicy.allowRender()) return;
 
-        PoseStack pose = event.getPoseStack();
-        Vec3 camera = event.getCamera().getPosition();
+        PoseStack pose = event.matrixStack();
+        Vec3 camera = event.camera().getPosition();
         RenderType type = RenderType.lightning();
         var buffers = mc.renderBuffers().bufferSource();
         VertexConsumer vertices = buffers.getBuffer(type);

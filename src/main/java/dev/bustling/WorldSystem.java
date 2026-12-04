@@ -20,7 +20,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 /** Local world-panel preferences. No setting here is included in server metadata. */
 public final class WorldSystem {
@@ -93,13 +93,13 @@ public final class WorldSystem {
     private WorldSystem() {}
 
     public static Path file() {
-        return FMLPaths.CONFIGDIR.get().resolve("bustling-world.properties");
+        return FabricLoader.getInstance().getConfigDir().resolve("bustling-world.properties");
     }
 
     public static void normalize() {
-        playerRadius = ForgeJdk.clamp(playerRadius, -MAX_PLAYER_RADIUS, MAX_PLAYER_RADIUS);
+        playerRadius = Java17.clamp(playerRadius, -MAX_PLAYER_RADIUS, MAX_PLAYER_RADIUS);
         activeRadius = Math.max(1, Math.min(MAX_ACTIVE_RADIUS, activeRadius));
-        navigationBudget = ForgeJdk.clamp(navigationBudget, 1, MAX_NAVIGATION_BUDGET);
+        navigationBudget = Java17.clamp(navigationBudget, 1, MAX_NAVIGATION_BUDGET);
         maxTotal = Math.max(0, Math.min(MAX_TOTAL, maxTotal));
         standingFraction = Double.isFinite(standingFraction)
                 ? Math.max(0, Math.min(1, standingFraction)) : .35;
@@ -159,7 +159,7 @@ public final class WorldSystem {
                 activeEnabled = bool(p, "activeEnabled", activeEnabled);
                 environmentEnabled = bool(p, "environmentEnabled", true);
                 for (var condition : EnvironmentPopulation.Condition.values()) {
-                    ENVIRONMENT_PERCENT.put(condition, ForgeJdk.clamp(integer(p, "environment." + condition.key(), condition.defaultPercent), 0, 100));
+                    ENVIRONMENT_PERCENT.put(condition, Java17.clamp(integer(p, "environment." + condition.key(), condition.defaultPercent), 0, 100));
                 }
                 String fullSeats = p.getProperty("worldSystem.fullHeightSeatBlocks");
                 String halfSeats = p.getProperty("worldSystem.halfHeightSeatBlocks");
@@ -384,7 +384,7 @@ public final class WorldSystem {
     }
 
     static void setEnvironmentPercent(EnvironmentPopulation.Condition condition, int percent) {
-        ENVIRONMENT_PERCENT.put(condition, ForgeJdk.clamp(percent, 0, 100));
+        ENVIRONMENT_PERCENT.put(condition, Java17.clamp(percent, 0, 100));
         save();
     }
 
@@ -456,7 +456,7 @@ public final class WorldSystem {
         }
         if (allocationTick == tick) return;
         allocationTick = tick;
-        long baseline = useEmitterCounts ? requestedTotal : Math.min(requestedTotal, ForgeJdk.clamp(maxTotal, 0, MAX_TOTAL));
+        long baseline = useEmitterCounts ? requestedTotal : Math.min(requestedTotal, Java17.clamp(maxTotal, 0, MAX_TOTAL));
         long reserved = Math.min(baseline, formationTotal);
         long ambient = Math.round((baseline - reserved) * environmentRatio(level, tick));
         long limit = reserved + ambient;

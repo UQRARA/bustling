@@ -8,7 +8,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.event.entity.player.ItemTooltipEvent;
 
 public final class ToolNames {
     private ToolNames() {}
@@ -33,12 +32,10 @@ public final class ToolNames {
     private static final int SUMMARY_COLOR = 0xC9974C;
     private static final int HIGHLIGHT_COLOR = 0xF1DD79;
 
-    public static void addInstructions(ItemTooltipEvent event) {
-        ItemStack item = event.getItemStack();
+    public static void addInstructions(ItemStack item, java.util.List<Component> lines) {
         ToolItems.Kind kind = ToolItems.kind(item);
         if (kind == null) return;
 
-        var lines = event.getToolTip();
         if (kind == ToolItems.Kind.DEVICE) {
             for (int i = lines.size() - 1; i > 0; i--) {
                 if (!spawnerHint(lines.get(i))) continue;

@@ -16,7 +16,7 @@ final class PlannerSlider extends AbstractSliderButton {
     }
 
     void sync(double current, String label, boolean enabled) {
-        value = ForgeJdk.clamp(current, 0, 1);
+        value = Java17.clamp(current, 0, 1);
         if (!getMessage().getString().equals(label)) setMessage(Component.literal(label));
         active = enabled;
     }

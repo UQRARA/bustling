@@ -9,8 +9,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.MultiBufferSource.BufferSource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent.Stage;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import org.joml.Matrix4f;
 
 public final class SelectionRenderer {
@@ -33,9 +32,9 @@ public final class SelectionRenderer {
    private SelectionRenderer() {
    }
 
-   public static void onRenderLevel(RenderLevelStageEvent var0) {
+   public static void onRenderLevel(WorldRenderContext var0) {
       if (ToolAim.previewEnabled(var0)) {
-         if (var0.getStage() == Stage.AFTER_ENTITIES) {
+         {
             Minecraft var1 = Minecraft.getInstance();
             if (var1.level != null && var1.player != null) {
                ItemStack var2 = var1.player.getMainHandItem();
@@ -72,8 +71,8 @@ public final class SelectionRenderer {
                      var11 = 0.18F;
                   }
 
-                  Vec3 var13 = var0.getCamera().getPosition();
-                  PoseStack var14 = var0.getPoseStack();
+                  Vec3 var13 = var0.camera().getPosition();
+                  PoseStack var14 = var0.matrixStack();
                   BufferSource var15 = var1.renderBuffers().bufferSource();
                   VertexConsumer var16 = var15.getBuffer(RenderType.debugQuads());
                   var14.pushPose();

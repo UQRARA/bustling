@@ -242,8 +242,8 @@ final class CrowdSpacing {
             double across = -dx * inwardZ + dz * inwardX;
             double gap = clearance(actor, other);
             if (ahead < -gap * .35 || ahead > gap * 2.5 || Math.abs(across) > gap * 2.5) continue;
-            double weight = ForgeJdk.clamp(1 - Math.abs(ahead - gap) / (1.5 * gap), 0, 1);
-            balance += weight * ForgeJdk.clamp(across / gap, -1, 1);
+            double weight = Java17.clamp(1 - Math.abs(ahead - gap) / (1.5 * gap), 0, 1);
+            balance += weight * Java17.clamp(across / gap, -1, 1);
         }
         return Math.abs(balance) < .25 ? preferred : balance > 0 ? -1 : 1;
     }
@@ -252,7 +252,7 @@ final class CrowdSpacing {
         if (x * x + z * z < limit - EPSILON) return false;
         double length = dx * dx + dz * dz;
         if (length < EPSILON) return false;
-        double closest = ForgeJdk.clamp(-(x * dx + z * dz) / length, 0, 1);
+        double closest = Java17.clamp(-(x * dx + z * dz) / length, 0, 1);
         double nearX = x + dx * closest, nearZ = z + dz * closest;
         return nearX * nearX + nearZ * nearZ < limit - EPSILON;
     }

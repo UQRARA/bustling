@@ -592,18 +592,18 @@ public final class EditScreen extends UiScreen {
         var shares = team == null ? null : new ArrayList<Double>();
         if (team != null) for (int i = 0; i < team.objects().size(); i++) {
             int index = boundKeys.indexOf(team.objects().get(i));
-            shares.add(ForgeJdk.clamp(team.share(i, index < 0 ? 0 : boundRows.get(index).weight), 0, 1));
+            shares.add(Java17.clamp(team.share(i, index < 0 ? 0 : boundRows.get(index).weight), 0, 1));
         }
         for (var row : scope) {
             double ratio = row == target ? fraction : (1 - fraction) * (others > 0 ? weight(row, team) / others : 1d / (scope.size() - 1));
             if (shares == null) row.object().weight = ratio;
-            else shares.set(team.objects().indexOf(row.keys().get(0)), ForgeJdk.clamp(ratio, 0, 1));
+            else shares.set(team.objects().indexOf(row.keys().get(0)), Java17.clamp(ratio, 0, 1));
         }
         if (team == null) CrowdData.save();
         else updateTeam(team, team.withShares(shares));
     }
 
-    private int modeFieldWidth() { return ForgeJdk.clamp(listWidth / 3, 42, 72); }
+    private int modeFieldWidth() { return Java17.clamp(listWidth / 3, 42, 72); }
 
     private int modeFieldX() { return px(LIST_X + listWidth - 6 - modeFieldWidth()); }
 
@@ -780,9 +780,9 @@ public final class EditScreen extends UiScreen {
     private void showGroupMenu(List<GroupAction> actions, int x, int y) {
         groupMenu = actions;
         menuWidth = menuWidth();
-        menuX = ForgeJdk.clamp(x, 4, width - menuWidth - 4);
+        menuX = Java17.clamp(x, 4, width - menuWidth - 4);
         int bottom = Math.min(height - 4, py(ruleY) - 3);
-        menuY = ForgeJdk.clamp(y, 4, Math.max(4, bottom - menuHeight()));
+        menuY = Java17.clamp(y, 4, Math.max(4, bottom - menuHeight()));
     }
 
     private int menuWidth() { return Math.min(120, width - 8); }
@@ -902,8 +902,8 @@ public final class EditScreen extends UiScreen {
         if (!dragging && Math.hypot(x - dragX, y - dragY) < 3) return true;
         dragging = true;
         lastClickedGroup = null;
-        dragToX = ForgeJdk.clamp(x, px(LIST_X) + 1, px(LIST_X + listWidth) - 1);
-        dragToY = ForgeJdk.clamp(y, py(listTop) + 1, py(listTop + listHeight) - 1);
+        dragToX = Java17.clamp(x, px(LIST_X) + 1, px(LIST_X + listWidth) - 1);
+        dragToY = Java17.clamp(y, py(listTop) + 1, py(listTop + listHeight) - 1);
         double top = Math.min(dragY, dragToY), bottom = Math.max(dragY, dragToY);
         selectedMobs.clear();
         selectedMobs.addAll(dragBase);

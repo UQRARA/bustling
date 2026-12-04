@@ -5,8 +5,7 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import dev.bustling.ForgePackets;
-import net.minecraftforge.server.ServerLifecycleHooks;
+import dev.bustling.FabricPackets;
 
 public final class BustlingNet {
     private static final Gson GSON = new Gson();
@@ -16,11 +15,11 @@ public final class BustlingNet {
     private BustlingNet() {}
 
     private static boolean canSend(ServerPlayer player) {
-        return player.connection != null && ForgePackets.remote(player.connection.connection);
+        return (FabricPackets.canSend(player, LayoutPayloads.Sync.TYPE) || FabricPackets.canSend(player, SyncPayload.TYPE));
     }
 
     private static boolean fragmented(ServerPlayer player) {
-        return ForgePackets.remote(player.connection.connection);
+        return FabricPackets.canSend(player, LayoutPayloads.Sync.TYPE);
     }
 
     public static void sendTo(ServerPlayer player) {
@@ -36,7 +35,7 @@ public final class BustlingNet {
 
     private static void sendLegacy(ServerPlayer player, String json) {
         if (json.length() <= LayoutTransfer.LEGACY_CHARACTERS) {
-            ForgePackets.sendToPlayer(player, new SyncPayload(json));
+            FabricPackets.sendToPlayer(player, new SyncPayload(json));
         } else if (!legacyLimitLogged) {
             legacyLimitLogged = true;
             System.getLogger("Bustling").log(System.Logger.Level.WARNING,
@@ -57,7 +56,7 @@ public final class BustlingNet {
     }
 
     private static void sendParts(ServerPlayer player, List<LayoutTransfer.Part> parts) {
-        for (var part : parts) ForgePackets.sendToPlayer(player, new LayoutPayloads.Sync(part));
+        for (var part : parts) FabricPackets.sendToPlayer(player, new LayoutPayloads.Sync(part));
     }
 
     private static void sendDelta(ServerPlayer player, CrowdEdits.Delta delta) {
@@ -77,7 +76,7 @@ public final class BustlingNet {
                     delta.upserts(), delta.removals(), sequence, true));
             else sendLegacy(sender, ServerCrowdStore.networkJson(sequence));
         }
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        MinecraftServer server = Bustling.server();
         if (server == null) return;
         List<LayoutTransfer.Part> parts = null;
         String legacy = null;
@@ -94,7 +93,7 @@ public final class BustlingNet {
     }
 
     public static void broadcast() {
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        MinecraftServer server = Bustling.server();
         if (server != null) for (ServerPlayer player : server.getPlayerList().getPlayers()) sendLayouts(player);
     }
 
@@ -102,13 +101,13 @@ public final class BustlingNet {
         DiffuserPowerPayload[] packets = null;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!canSend(player)) continue;
-            if (ForgePackets.remote(player.connection.connection)) {
+            if (FabricPackets.canSend(player, DiffuserPowerPayload.TYPE)) {
                 if (packets == null) {
                     packets = changes.entrySet().stream()
                             .map(change -> new DiffuserPowerPayload(change.getKey(), change.getValue()))
                             .toArray(DiffuserPowerPayload[]::new);
                 }
-                for (DiffuserPowerPayload packet : packets) ForgePackets.sendToPlayer(player, packet);
+                for (DiffuserPowerPayload packet : packets) FabricPackets.sendToPlayer(player, packet);
             } else sendLayouts(player);
         }
     }

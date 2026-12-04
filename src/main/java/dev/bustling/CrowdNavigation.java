@@ -7,7 +7,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
@@ -691,8 +690,8 @@ public final class CrowdNavigation {
         a.x=x;a.y=y;a.z=z;a.yaw=ghost.yaw();a.flow=PathBranches.create(domain,ghost.idx());PathBranches.attach(domain,a.flow,x,y,z);a.yaw=a.flow.heading;a.turnSide=(ghost.idx()&1)==0?1:-1;group.agents.put(ghost.idx(),a);return a;
     }
     /** Plans movement once per client game tick. The renderer only interpolates these trajectories. */
-    static void tick(ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void tick() {
+
 
         Minecraft mc = Minecraft.getInstance();
         if (!WorldSystem.enabled || mc.level == null || mc.player == null
@@ -755,7 +754,7 @@ public final class CrowdNavigation {
     }
 
     static void beginFrame(float partial) {
-        frameTime = (simulationTick + ForgeJdk.clamp((double)partial, 0, 1)) / 20.0;
+        frameTime = (simulationTick + Java17.clamp((double)partial, 0, 1)) / 20.0;
     }
 
     public static void sample(CrowdData.Emitter emitter, double rendererTime, List<CrowdSampler.Ghost> out) {
@@ -1038,7 +1037,7 @@ public final class CrowdNavigation {
             }
             a.hidden = false;
             if (Math.abs(feet - a.y) < .001) return true;
-            double nextY = a.y + ForgeJdk.clamp(feet - a.y, -CrowdWater.RISE_SPEED * dt, CrowdWater.RISE_SPEED * dt);
+            double nextY = a.y + Java17.clamp(feet - a.y, -CrowdWater.RISE_SPEED * dt, CrowdWater.RISE_SPEED * dt);
             if (!vertical(a.x, a.y, a.z, nextY, radius, height)
                     || blockedByStructures(a.x, a.y, a.z, a.x, nextY, a.z, radius, height)) return false;
             a.scratchCount = 0;
@@ -1179,7 +1178,7 @@ public final class CrowdNavigation {
             group.priority = new byte[n];
         }
         Vec3 viewer = playerPosition(mc.player);
-        double activeRadius = ForgeJdk.clamp(WorldSystem.activeRadius, 1, WorldSystem.MAX_ACTIVE_RADIUS);
+        double activeRadius = Java17.clamp(WorldSystem.activeRadius, 1, WorldSystem.MAX_ACTIVE_RADIUS);
         if (!group.formations.isEmpty()) planFormations(e, group, time, ghosts, viewer, activeRadius, influence);
         for (int i = 0; i < n; i++) {
             var target = ghosts.get(i);
@@ -1237,7 +1236,7 @@ public final class CrowdNavigation {
             if (!finishing && ready) {
                 if (remainingQueries() > 0 || flat(a.renderX,a.renderY,a.renderZ,a.renderX,a.renderZ,r,h,true)) {
                     double elapsed = a.tick == Long.MIN_VALUE ? period / 20.0 : (tick - a.tick) / 20.0;
-                    double dt = ForgeJdk.clamp(elapsed, .05, .15);
+                    double dt = Java17.clamp(elapsed, .05, .15);
                     a.x=a.renderX;a.y=a.renderY;a.z=a.renderZ;
                     a.runEffort = 0;
                     if(settle(a,r,h,e.ground,time,dt)){
@@ -1337,7 +1336,7 @@ public final class CrowdNavigation {
         var yield = CrowdSpacing.yieldForFormation(actor.body, NEIGHBORS, actor.x, actor.z);
         if (yield == null) return false;
         double heading = Math.atan2(yield.dx(), yield.dz());
-        double step = ForgeJdk.clamp(row.speed, .8, 1.75) * dt;
+        double step = Java17.clamp(row.speed, .8, 1.75) * dt;
         // Only commit a sidestep if there is a shoulder. Small sideways moves inside a doorway just alternate.
         for (double direction : new double[]{heading, heading - .30, heading + .30}) {
             double x = actor.x + Math.sin(direction) * .54, z = actor.z + Math.cos(direction) * .54;
@@ -1346,7 +1345,7 @@ public final class CrowdNavigation {
         }
         double forwardX = yield.forwardX(), forwardZ = yield.forwardZ();
         if (Math.hypot(forwardX, forwardZ) < .1) return false;
-        double correction = ForgeJdk.clamp(yield.across(), -.28, .28);
+        double correction = Java17.clamp(yield.across(), -.28, .28);
         double ahead = Math.atan2(forwardX - forwardZ * correction, forwardZ + forwardX * correction);
         return stepAside(row, actor, ahead, r, h, time, dt, step)
                 || stepAside(row, actor, Math.atan2(forwardX, forwardZ), r, h, time, dt, step);
@@ -1674,8 +1673,8 @@ public final class CrowdNavigation {
             // Face into the empty portion of the path near each end instead of clamping all the groups to one point.
             if (flow.direction > 0 && position < rear && position <= length - rear) flow.direction = -1;
             else if (flow.direction < 0 && position > length - rear && position >= rear) flow.direction = 1;
-            position = flow.direction > 0 ? ForgeJdk.clamp(position, rear, length - front)
-                    : ForgeJdk.clamp(position, front, length - rear);
+            position = flow.direction > 0 ? Java17.clamp(position, rear, length - front)
+                    : Java17.clamp(position, front, length - rear);
         }
         flow.progress = position;
         return flow;
@@ -1838,7 +1837,7 @@ public final class CrowdNavigation {
             boolean passed = detour.rounded && next != null && distance < .46 && dx * vx + dz * vz < 0;
             if (distance <= .14 || passed) { detour.at++; continue; }
             if (detour.rounded && next != null && distance < .56) {
-                double lookAhead = ForgeJdk.clamp((.56 - distance) / Math.hypot(vx, vz), 0, 1);
+                double lookAhead = Java17.clamp((.56 - distance) / Math.hypot(vx, vz), 0, 1);
                 dx += vx * lookAhead;
                 dz += vz * lookAhead;
             } else if (next == null || !detour.rounded) speed = Math.min(speed, distance * 5);
@@ -1903,7 +1902,7 @@ public final class CrowdNavigation {
             if (simulationTick - other.plannedAt <= 3 && other.flow != null && other.passage == null && Math.abs(other.y - team.y) < 2.5
                     && ahead > -tail - .9 && ahead < 5.5 && Math.abs(across) < 5.5) {
                 double progress = team.x * cos - team.z * sin;
-                return ForgeJdk.clamp((team.passingSide - progress) * 1.5, 0, .85) + 1e-5;
+                return Java17.clamp((team.passingSide - progress) * 1.5, 0, .85) + 1e-5;
             }
             team.passing = null;
         }
@@ -2059,7 +2058,7 @@ public final class CrowdNavigation {
                                                        double heading, double travel, double speed) {
         double nextYaw = CrowdFlow.rotate(team.yaw, heading, .26);
         double turning = Math.abs(CrowdFlow.rotate(0, heading - nextYaw, Math.PI));
-        double step = speed * .10 * ForgeJdk.clamp(1 - turning / .77, 0, 1);
+        double step = speed * .10 * Java17.clamp(1 - turning / .77, 0, 1);
         if (step < .005) {
             holdPosition(lead);
             turnInPlace(lead, nextYaw, time, .10);
@@ -2096,8 +2095,8 @@ public final class CrowdNavigation {
             double preferred = actor.across;
             if (team.leftReach < .04 && team.roomRight < queueGap && team.roomLeft >= queueGap) preferred = -preferred;
             else if (team.halfWidth - team.leaderAcross < .04 && team.roomLeft < queueGap && team.roomRight >= queueGap) preferred = -preferred;
-            double across = singleFile ? 0 : ForgeJdk.clamp(preferred, -team.roomLeft, team.roomRight);
-            if (simulationTick < actor.shoulderUntil) across = ForgeJdk.clamp(across, -actor.shoulderLimit, actor.shoulderLimit);
+            double across = singleFile ? 0 : Java17.clamp(preferred, -team.roomLeft, team.roomRight);
+            if (simulationTick < actor.shoulderUntil) across = Java17.clamp(across, -actor.shoulderLimit, actor.shoulderLimit);
             double behind = singleFile && team.queueRanks[i] > 0 ? team.queueRanks[i] * queueGap : -actor.ahead;
             if (!singleFile && Math.abs(preferred) > .1 && Math.abs(across) < queueGap * .70) {
                 behind += Math.min(queueGap, Math.abs(preferred - across));
@@ -2167,13 +2166,13 @@ public final class CrowdNavigation {
     }
 
     private static double approach(double current, double target, double step) {
-        return current + ForgeJdk.clamp(target - current, -step, step);
+        return current + Java17.clamp(target - current, -step, step);
     }
 
     private static double rejoinSpeed(Agent actor, double speed, double distance, double limit) {
-        actor.runEffort = actor.floating ? 0 : ForgeJdk.clamp((distance - limit + .18) * 2.8, 0, 1);
+        actor.runEffort = actor.floating ? 0 : Java17.clamp((distance - limit + .18) * 2.8, 0, 1);
         return actor.floating ? CrowdWater.SWIM_SPEED
-                : ForgeJdk.clamp(Math.max(.65, speed * 1.16) + 1.55 * actor.runEffort, .65, 3.8);
+                : Java17.clamp(Math.max(.65, speed * 1.16) + 1.55 * actor.runEffort, .65, 3.8);
     }
 
     private static FormationStep stepTowardSlot(CrowdData.Emitter row, Formation team, Agent actor,
@@ -2234,7 +2233,7 @@ public final class CrowdNavigation {
         double angle = Math.atan2(nx - mover.x, nz - mover.z);
         double across = (body.x - mover.x) * Math.cos(angle) - (body.z - mover.z) * Math.sin(angle);
         int side = Math.abs(across) < .04 ? ((body.id & 1) == 0 ? 1 : -1) : across > 0 ? 1 : -1;
-        double step = ForgeJdk.clamp(Math.hypot(nx - mover.x, nz - mover.z) + .18, .22, .45);
+        double step = Java17.clamp(Math.hypot(nx - mover.x, nz - mover.z) + .18, .22, .45);
         SPACING.nearbyIncludingFormation(body, body.x, body.y, body.z, NEIGHBORS);
         NEIGHBORS.remove(mover.body);
         var previousDomain = domain;
@@ -2468,7 +2467,7 @@ public final class CrowdNavigation {
             return false;
         }
         double heading = retreat ? (distance < .001 ? index * 2.3999632297 : Math.atan2(x, z)) : Math.atan2(YIELD[0], YIELD[1]);
-        double speed = ForgeJdk.clamp(emitter.speed, 1.8, 2.6);
+        double speed = Java17.clamp(emitter.speed, 1.8, 2.6);
         double length = retreat ? Math.min(speed * dt, PlayerApproach.RETREAT_DISTANCE - distance) : speed * dt;
         for (double turn : AVOID_TURNS) {
             double dx = Math.sin(heading + turn) * length, dz = Math.cos(heading + turn) * length;
@@ -2496,7 +2495,7 @@ public final class CrowdNavigation {
         double offsetX = actor.x - actor.playerX, offsetZ = actor.z - actor.playerZ;
         double distance = Math.hypot(offsetX, offsetZ);
         if (approaching && distance >= PlayerApproach.HOLD_DISTANCE && distance < PlayerApproach.HOLD_DISTANCE + .025) return;
-        double baseSpeed = ForgeJdk.clamp(emitter.speed, .8, 5);
+        double baseSpeed = Java17.clamp(emitter.speed, .8, 5);
         double walkSpeed = approaching ? baseSpeed : Math.min(3, CrowdPace.repulsionSpeed(emitter.speed, distance, range));
         double effort = actor.interactionStyle == CrowdPace.Style.RUN
                 ? CrowdPace.runningEffort(approaching, distance, range) : 0;
@@ -2560,7 +2559,7 @@ public final class CrowdNavigation {
                                            double height, double time, double dt, double x, double z, double distance,
                                            int range) {
         double budget = 2.4 + Math.floorMod(index * 23, 17) * .12;
-        double speed = ForgeJdk.clamp(emitter.speed * .7, .6, 1.8);
+        double speed = Java17.clamp(emitter.speed * .7, .6, 1.8);
         double step = Math.min(speed * dt, budget - actor.approachSlide);
         if (step < .01) return false;
         double inwardX = -x / distance, inwardZ = -z / distance;
@@ -2628,7 +2627,7 @@ public final class CrowdNavigation {
             double squared = dx * dx + dz * dz;
             if (squared < 1e-8) continue;
             double offsetX = x - start[0], offsetZ = z - start[2];
-            double fraction = ForgeJdk.clamp((offsetX * dx + offsetZ * dz) / squared, 0, 1);
+            double fraction = Java17.clamp((offsetX * dx + offsetZ * dz) / squared, 0, 1);
             offsetX -= dx * fraction;
             offsetZ -= dz * fraction;
             double distance = Math.hypot(offsetX, offsetZ);
@@ -2785,7 +2784,7 @@ public final class CrowdNavigation {
             clearPointRoute(a);
             return false;
         }
-        double speed = ForgeJdk.clamp(pace, .1, a.floating ? CrowdWater.SWIM_SPEED : CrowdSpeed.MAX);
+        double speed = Java17.clamp(pace, .1, a.floating ? CrowdWater.SWIM_SPEED : CrowdSpeed.MAX);
         if (walkToPoint(row, a, index, distance, speed, time, dt)) return true;
         if (bypassing) skipPointBypass(row, a, index);
         else {
@@ -2943,7 +2942,7 @@ public final class CrowdNavigation {
         if (!canRoute) a.detour.reset();
         else if (followDetour(e, a, r, h, time, dt, speed)) return;
         if (wander && !terrainChoice && Math.abs(CrowdFlow.rotate(0, desired - a.flow.heading, Math.PI)) > 1.05) {
-            double reach = ForgeJdk.clamp(a.goalDistance, .25, .85);
+            double reach = Java17.clamp(a.goalDistance, .25, .85);
             if (canRoute && !Double.isFinite(trace(a.x, y, a.z, a.x + Math.sin(desired) * reach,
                     a.z + Math.cos(desired) * reach, r, h, e.ground, null))) {
                 findDetour(e, a, index, r, h, tick, desired, true);
@@ -3195,7 +3194,7 @@ public final class CrowdNavigation {
             a.runBlend += (running - a.runBlend) * blend;
             var motion = a.motionPose;
             double yawDelta = a.renderYaw - previousYaw;
-            double turn = ForgeJdk.clamp(Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) / dt * .20, -1, 1);
+            double turn = Java17.clamp(Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) / dt * .20, -1, 1);
             motion.turn += (float)((turn - motion.turn) * (1 - Math.exp(-dt * 9)));
             motion.seat += (float)(((seated(a) ? 1 : 0) - motion.seat) * (1 - Math.exp(-dt * 9)));
             motion.water += (float)(((a.floating ? 1 : 0) - motion.water) * (1 - Math.exp(-dt * 7)));

@@ -7,11 +7,6 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.world.item.ItemDisplayContext;
-import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.event.TickEvent.RenderTickEvent;
-import net.minecraftforge.client.model.BakedModelWrapper;
-import net.minecraftforge.client.model.pipeline.VertexConsumerWrapper;
 
 public final class ToolMotion {
     private static final double REST_SPEED = 48;
@@ -28,11 +23,11 @@ public final class ToolMotion {
 
     private ToolMotion() {}
 
-    static void advance(RenderTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.START) return;
+    static void advance() {
+
 
         long now = System.nanoTime();
-        double delta = lastFrame == 0 ? 0 : ForgeJdk.clamp((now - lastFrame) / 1_000_000_000.0, 0, 0.1);
+        double delta = lastFrame == 0 ? 0 : Java17.clamp((now - lastFrame) / 1_000_000_000.0, 0, 0.1);
         lastFrame = now;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.isPaused()) return;
@@ -70,7 +65,7 @@ public final class ToolMotion {
         }
     }
 
-    static final class Assembly extends BakedModelWrapper<BakedModel> {
+    public static final class Assembly extends BakedModelDelegate {
         private final List<BakedModel> passes;
 
         Assembly(BakedModel body, List<BakedModel> passes) {
@@ -78,19 +73,10 @@ public final class ToolMotion {
             this.passes = List.copyOf(passes);
         }
 
-        @Override
-        public BakedModel applyTransform(ItemDisplayContext context, PoseStack pose, boolean leftHand) {
-            originalModel.applyTransform(context, pose, leftHand);
-            return this;
-        }
-
-        @Override
-        public List<BakedModel> getRenderPasses(ItemStack stack, boolean fabulous) {
-            return passes;
-        }
+        public List<BakedModel> passes() { return passes; }
     }
 
-    public static final class Part extends BakedModelWrapper<BakedModel> {
+    public static final class Part extends BakedModelDelegate {
         private final Movement movement;
 
         Part(BakedModel source, Movement movement) {
@@ -184,19 +170,20 @@ public final class ToolMotion {
         return signalPhase(preset) < .078 ? .48f : 1;
     }
 
-    private static final class WaveLight extends VertexConsumerWrapper {
+    private static final class WaveLight implements VertexConsumer {
         private final Movement movement;
         private final float flash;
+        private final VertexConsumer delegate;
 
         private WaveLight(VertexConsumer delegate, Movement movement) {
-            super(delegate);
+            this.delegate = delegate;
             this.movement = movement;
             flash = movement == Movement.RUNES ? PasteEffects.whiteFlash() : 0;
         }
 
         @Override
-        public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float red, float green, float blue,
-                                float alpha, int light, int overlay, boolean readExistingColor) {
+        public void putBulkData(PoseStack.Pose pose, BakedQuad quad, float[] brightness, float red, float green,
+                                float blue, int[] light, int overlay, boolean readExistingColor) {
             int[] data = quad.getVertices();
             int stride = data.length / 4;
             float x = 0, y = 0, z = 0;
@@ -214,7 +201,7 @@ public final class ToolMotion {
                 case LAMPS -> lampBrightness(x);
                 case SPARK, SPARK_TRAIL, SPARK_ACCENT, SPARK_EXTRA -> {
                     var preset = WorldSystem.performancePreset();
-                    yield (float)(1 - .65 * ForgeJdk.clamp(sparkAge(preset, movement.sparkIndex()) / SPARK_LIFETIME, 0, 1));
+                    yield (float)(1 - .65 * Java17.clamp(sparkAge(preset, movement.sparkIndex()) / SPARK_LIFETIME, 0, 1));
                 }
                 default -> 1;
             };
@@ -233,7 +220,17 @@ public final class ToolMotion {
                 blue *= intensity;
             }
             boolean scanner = movement == Movement.OBJECT_LENS;
-            parent.putBulkData(pose, quad, red, green, blue, alpha, light, overlay, readExistingColor && !scanner);
+            delegate.putBulkData(pose, quad, brightness, red, green, blue, light, overlay, readExistingColor && !scanner);
         }
+
+        @Override public VertexConsumer vertex(double x, double y, double z) { delegate.vertex(x, y, z); return this; }
+        @Override public VertexConsumer color(int r, int g, int b, int a) { delegate.color(r, g, b, a); return this; }
+        @Override public VertexConsumer uv(float u, float v) { delegate.uv(u, v); return this; }
+        @Override public VertexConsumer overlayCoords(int u, int v) { delegate.overlayCoords(u, v); return this; }
+        @Override public VertexConsumer uv2(int u, int v) { delegate.uv2(u, v); return this; }
+        @Override public VertexConsumer normal(float x, float y, float z) { delegate.normal(x, y, z); return this; }
+        @Override public void endVertex() { delegate.endVertex(); }
+        @Override public void defaultColor(int r, int g, int b, int a) { delegate.defaultColor(r, g, b, a); }
+        @Override public void unsetDefaultColor() { delegate.unsetDefaultColor(); }
     }
 }

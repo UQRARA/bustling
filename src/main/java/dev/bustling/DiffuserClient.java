@@ -7,7 +7,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import org.joml.Matrix4f;
 
 public final class DiffuserClient {
@@ -97,8 +97,8 @@ public final class DiffuserClient {
         return closest;
     }
 
-    public static void draw(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+    public static void draw(WorldRenderContext event) {
+
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || !ToolAim.holdingTool()
                 || !RenderPolicy.allowToolRender()) return;
@@ -110,8 +110,8 @@ public final class DiffuserClient {
             hovered = ToolAim.fixedSelectionMode() ? EditTool.selected() : ToolAim.current(mc).diffuser();
         }
         Ring highlighted = deleting ? Ring.DELETE : Ring.TARGET;
-        Vec3 camera = event.getCamera().getPosition();
-        PoseStack pose = event.getPoseStack();
+        Vec3 camera = event.camera().getPosition();
+        PoseStack pose = event.matrixStack();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         RenderType type = RenderType.debugQuads();
         VertexConsumer vertices = null;

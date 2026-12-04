@@ -48,7 +48,7 @@ public final class SelectionVisuals {
       if (var3 != null && !var3.isEmpty()) {
          int var11 = var3.size() - 1;
          double[] var12 = (double[])var3.get(0);
-         double[] var13 = (double[])ForgeJdk.last(var3);
+         double[] var13 = (double[])Java17.last(var3);
          boolean var14 = var11 >= 3 && Math.hypot(var12[0] - var13[0], var12[2] - var13[2]) < 0.05;
          double var15 = 128.0 + var9 * 2.2;
          double var17 = var15 * var15;

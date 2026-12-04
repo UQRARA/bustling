@@ -13,9 +13,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 
@@ -156,7 +154,7 @@ public final class NodeTool {
         if (!Screen.hasAltDown() || edit.target.limit <= 0) return false;
         if (Double.isFinite(dx) && dx != 0) {
             double previous = edit.radius();
-            edit.drag = ForgeJdk.clamp(edit.drag + dx * RADIUS_PER_PIXEL, 0, edit.ceiling());
+            edit.drag = Java17.clamp(edit.drag + dx * RADIUS_PER_PIXEL, 0, edit.ceiling());
             if (previous != edit.radius()) edit.preview = null;
         }
         return true;
@@ -240,8 +238,8 @@ public final class NodeTool {
         return List.copyOf(changes.values());
     }
 
-    static void key(InputEvent.Key event) {
-        if (event.getKey() != GLFW.GLFW_KEY_DELETE || event.getAction() != GLFW.GLFW_PRESS) return;
+    public static void key(int key, int action, int modifiers) {
+        if (key != GLFW.GLFW_KEY_DELETE || action != GLFW.GLFW_PRESS) return;
         Minecraft mc = Minecraft.getInstance();
         if (edit == null || !active(mc) || edit.level != mc.level || !ClientCrowdStore.planningReady()) return;
         var layout = new PlannerLayout(edit.target.layout);
@@ -266,8 +264,8 @@ public final class NodeTool {
         }
     }
 
-    static void tick(ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.START) return;
+    static void tick() {
+
 
         Minecraft mc = Minecraft.getInstance();
         if (resetHeld && !mc.options.keyUse.isDown()) resetHeld = false;
@@ -365,12 +363,12 @@ public final class NodeTool {
         return Texts.tr(edit.movement != null ? "node.move_hint" : edit.target.limit > 0 ? "node.drag_hint" : "node.point_hint");
     }
 
-    static void draw(RenderLevelStageEvent event) {
+    static void draw(WorldRenderContext event) {
         Minecraft mc = Minecraft.getInstance();
         if (!active(mc) || !ToolAim.previewEnabled(event)) return;
         Pick target = current(mc);
-        Vec3 eye = event.getCamera().getPosition();
-        var pose = event.getPoseStack();
+        Vec3 eye = event.camera().getPosition();
+        var pose = event.matrixStack();
         var buffers = mc.renderBuffers().bufferSource();
         var quads = RenderType.debugQuads();
         var consumer = buffers.getBuffer(quads);
