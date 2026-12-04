@@ -46,9 +46,12 @@ final class PlannerInspector {
         screen.addOption(weight);
         add("common.density", "planner.density_tip", row, 0, 200, 1, 0, false, e -> e.density, (e,v) -> e.density = (int)v);
         add("tool.width", "tool.width_tip", row + 18, 1, 20, .5, 1, true, e -> e.width, (e,v) -> e.width = v);
-        add("tool.speed", "tool.speed_tip", row + 36, .1, 6, .1, 1, false, e -> e.speed, (e,v) -> e.speed = v);
-        add("tool.spacing", "tool.spacing_tip", row + 54, .2, 5, .1, 1, false, e -> e.spacing, (e,v) -> e.spacing = v);
-        add("common.step", "common.step_tip", row + 72, 0, 2, .25, 2, false, e -> e.stepHeight, (e,v) -> e.stepHeight = v);
+        add("tool.speed_min", "tool.speed_min_tip", row + 36, CrowdSpeed.MIN, CrowdSpeed.MAX, .05, 2, false,
+                CrowdSpeed::lower, CrowdSpeed::setLower);
+        add("tool.speed_max", "tool.speed_max_tip", row + 54, CrowdSpeed.MIN, CrowdSpeed.MAX, .05, 2, false,
+                CrowdSpeed::upper, CrowdSpeed::setUpper);
+        add("tool.spacing", "tool.spacing_tip", row + 72, .2, 5, .1, 1, false, e -> e.spacing, (e,v) -> e.spacing = v);
+        add("common.step", "common.step_tip", row + 90, 0, 2, .25, 2, false, e -> e.stepHeight, (e,v) -> e.stepHeight = v);
     }
 
     private void add(String label, String tip, int y, double min, double max, double step, int decimals,
@@ -95,7 +98,7 @@ final class PlannerInspector {
         var row = screen.selectedGroup();
         if (selected == null || row == null || row.mobs == null || !row.mobs.contains(selected)
                 || !ClientCrowdStore.planningReady()) return;
-        EditTool.setMobWeightByKey(row, selected.id + "|" + (selected.nbt == null ? "" : selected.nbt), value / 100);
+        ObjectEntries.setMobWeightByKey(row, ObjectEntries.key(selected), value / 100);
     }
 
     private void changeModel(int direction) {

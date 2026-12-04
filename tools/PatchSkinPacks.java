@@ -305,7 +305,6 @@ public final class PatchSkinPacks implements Opcodes {
     }
 
     private static final String CONFIG = MOD + "ToolConfig";
-    private static final String MODE = "L" + CONFIG + "$Mode;";
     private static final String LIST = "Ljava/util/List;";
 
     private static void nodeGeometry(ClassNode owner) {
@@ -454,40 +453,6 @@ public final class PatchSkinPacks implements Opcodes {
                 && field.owner.equals(CONFIG) && field.name.equals("mode");
     }
 
-    private static void nodeModeTab(ClassNode owner) {
-        String label = "Ljava/lang/String;";
-        replaceWithModeHelper(method(owner, "modeLabel"), "label", "(" + MODE + ")" + label, new VarInsnNode(ALOAD, 0));
-        replaceWithModeHelper(method(owner, "modeTip"), "tip", "(" + MODE + ")" + label, new VarInsnNode(ALOAD, 0));
-        replaceWithModeHelper(method(owner, "modeIcon"), "icon", "(" + MODE + ")I", new VarInsnNode(ALOAD, 0));
-        replaceWithModeHelper(method(owner, "titleIcon"), "icon", "(" + MODE + ")I", new FieldInsnNode(GETSTATIC, CONFIG, "mode", MODE));
-        replaceWithModeHelper(method(owner, "accentColor"), "accent", "()I", null);
-        replaceWithModeHelper(method(owner, "backgroundMode"), "backdrop", "()" + label, null);
-        replaceWithModeHelper(method(owner, "resetLockReason"), "lockReason", "()" + label, null);
-
-        for (String name : new String[]{"buildWidgets", "drawContent"}) {
-            for (AbstractInsnNode insn : method(owner, name).instructions.toArray()) {
-                if (insn instanceof MethodInsnNode call && call.owner.equals(CONFIG + "$Mode") && call.name.equals("values")) {
-                    call.owner = MOD + "ToolModeUi";
-                    call.name = "panelModes";
-                }
-            }
-        }
-        for (String name : new String[]{"canReset", "syncLocks", "drawContent"}) {
-            MethodNode method = method(owner, name);
-            for (AbstractInsnNode insn : method.instructions.toArray()) {
-                if (modeField(insn) && insn.getNext() instanceof FieldInsnNode compare && compare.name.equals("DELETE")) {
-                    method.instructions.set(insn, new MethodInsnNode(INVOKESTATIC, MOD + "ToolConfig", "settingsMode", "()" + MODE, false));
-                }
-                if (insn instanceof LdcInsnNode key && key.cst.equals("tool.delete_lock")
-                        && insn.getNext() instanceof MethodInsnNode translate && translate.name.equals("tr")) {
-                    method.instructions.remove(insn);
-                    method.instructions.set(translate, new MethodInsnNode(INVOKESTATIC, MOD + "ToolModeUi",
-                            "lockReason", "()Ljava/lang/String;", false));
-                }
-            }
-        }
-    }
-
     private static void toolModifier(ClassNode owner) {
         int count = 0;
         for (MethodNode method : owner.methods) {
@@ -517,28 +482,54 @@ public final class PatchSkinPacks implements Opcodes {
         return node.methods.stream().filter(method -> method.name.equals(name)).findFirst().orElseThrow();
     }
 
-    private static void removeObjectMembership(ClassNode owner) {
-        var remove = method(owner, "removeMob");
-        for (var insn : remove.instructions.toArray()) {
-            if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "CrowdData") && call.name.equals("save")) {
-                var cleanup = new InsnList();
-                cleanup.add(new VarInsnNode(ALOAD, 0));
-                cleanup.add(new VarInsnNode(ALOAD, 1));
-                cleanup.add(new MethodInsnNode(INVOKESTATIC, MOD + "CrowdTeams", "removeObjectType",
-                        "(" + EMITTER + "Ljava/lang/String;)V", false));
-                remove.instructions.insertBefore(call, cleanup);
-                return;
+    private static void redirectObjects(ClassNode owner, String name, int references, boolean weight) {
+        var target = method(owner, name);
+        target.instructions.clear();
+        target.tryCatchBlocks.clear();
+        target.localVariables = null;
+        for (int local = 0; local < references; local++) target.instructions.add(new VarInsnNode(ALOAD, local));
+        if (weight) target.instructions.add(new VarInsnNode(DLOAD, references));
+        target.instructions.add(new MethodInsnNode(INVOKESTATIC, MOD + "ObjectEntries", name, target.desc, false));
+        target.instructions.add(new InsnNode(RETURN));
+    }
+
+    private static void toolSpeedSettings(ClassNode owner) {
+        int replaced = 0;
+        for (var target : owner.methods) for (var insn : target.instructions.toArray()) {
+            if (!(insn instanceof FieldInsnNode store) || !store.name.equals("speed")) continue;
+            var load = insn.getPrevious();
+            if (store.getOpcode() == PUTFIELD && store.owner.equals(MOD + "CrowdData$Emitter")) {
+                boolean reset = load.getOpcode() == DCONST_1 && owner.name.equals(MOD + "ToolDefaults");
+                boolean apply = load instanceof FieldInsnNode field && field.getOpcode() == GETSTATIC
+                        && field.owner.equals(CONFIG) && field.name.equals("speed");
+                if (!reset && !apply) continue;
+                target.instructions.remove(load);
+                target.instructions.set(store, new MethodInsnNode(INVOKESTATIC, reset ? MOD + "CrowdSpeed" : CONFIG,
+                        reset ? "reset" : "applySpeed", "(" + EMITTER + ")V", false));
+                replaced++;
+            } else if (store.getOpcode() == PUTSTATIC && store.owner.equals(CONFIG)) {
+                boolean reset = load.getOpcode() == DCONST_1 && owner.name.equals(MOD + "ToolDefaults");
+                boolean read = load instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
+                        && field.owner.equals(MOD + "CrowdData$Emitter") && field.name.equals("speed");
+                if (!reset && !read) continue;
+                target.instructions.remove(load);
+                target.instructions.set(store, new MethodInsnNode(INVOKESTATIC, CONFIG,
+                        reset ? "resetSpeed" : "readSpeed", reset ? "()V" : "(" + EMITTER + ")V", false));
+                replaced++;
             }
         }
-        throw new IllegalStateException("Missing object removal save");
+        if (replaced != (owner.name.equals(MOD + "SelectionTool") ? 1 : 2)) {
+            throw new IllegalStateException("Missing speed assignments in " + owner.name + ": " + replaced);
+        }
     }
 
     public static void main(String[] args) throws Exception {
         Path output = Path.of(args[1]);
         try (ZipFile base = new ZipFile(args[0])) {
             for (String simpleName : new String[]{"CommonInit", "CrowdRenderer", "MobMotion", "RenderPolicy", "ClientOnly",
-                    "CrowdData$Emitter", "CrowdFlow", "CrowdBounds", "DeleteTool", "SelectionRenderer", "SelectionVisuals",
-                    "PolygonTool", "SelectionTool", "ToolScreen", "ClientInit", "EditTool"}) {
+                    "CrowdData$Emitter", "CrowdFlow", "CrowdFlow$State", "CrowdBounds", "DeleteTool", "SelectionRenderer", "SelectionVisuals",
+                    "PolygonTool", "SelectionTool", "ToolDefaults", "ClientInit", "EditTool",
+                    "CrowdData$Emitter$MobWeight", "AppearanceModes"}) {
                 String name = MOD + simpleName + ".class";
                 ClassNode node = new ClassNode();
                 try (var input = base.getInputStream(base.getEntry(name))) {
@@ -550,9 +541,19 @@ public final class PatchSkinPacks implements Opcodes {
                     case "MobMotion" -> mobAnimation(node);
                     case "RenderPolicy" -> groundShadowCamera(node);
                     case "ClientOnly" -> layoutRaycast(node);
+                    case "CrowdData$Emitter$MobWeight" ->
+                            node.fields.add(new FieldNode(ACC_PUBLIC, "entryId", "Ljava/lang/String;", null, null));
+                    case "AppearanceModes" -> redirectObjects(node, "addMob", 4, false);
+                    case "ToolDefaults" -> toolSpeedSettings(node);
                     case "CrowdData$Emitter" -> {
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "speedMin", "Ljava/lang/Double;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "speedMax", "Ljava/lang/Double;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "nodeRadii", "Ljava/util/Map;",
                                 "Ljava/util/Map<Ljava/lang/Integer;Ljava/lang/Double;>;", null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "pathJunctions", "Ljava/util/Map;",
+                                "Ljava/util/Map<Ljava/lang/Integer;Ljava/lang/String;>;", null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "branchAt", "Ljava/lang/String;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "branchEndAt", "Ljava/lang/String;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "openBoundary", "Ljava/lang/Boolean;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "subLevel", "Ljava/util/UUID;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "pointType", "Ljava/lang/String;", null, null));
@@ -564,6 +565,8 @@ public final class PatchSkinPacks implements Opcodes {
                                 "Ljava/util/List<Ldev/bustling/CrowdTeams$Team;>;", null));
                     }
                     case "CrowdFlow" -> nodeFlow(node);
+                    case "CrowdFlow$State" -> node.fields.add(new FieldNode(ACC_PUBLIC, "branchRoute",
+                            "Ldev/bustling/PathBranches$Route;", null, null));
                     case "CrowdBounds" -> plannerBounds(node);
                     case "DeleteTool", "SelectionRenderer" -> nodeGeometry(node);
                     case "PolygonTool" -> {
@@ -573,6 +576,7 @@ public final class PatchSkinPacks implements Opcodes {
                         pathEditorHook(node, "pathPoint", "place", 0, IRETURN);
                     }
                     case "SelectionTool" -> {
+                        toolSpeedSettings(node);
                         pathEditorHook(node, "pathPoints", "preview", -1, ARETURN);
                         pathEditorHook(node, "finishPath", "finish", 0, RETURN);
                         MethodNode slowdown = method(node, "slowPlayerInCrowd");
@@ -585,8 +589,21 @@ public final class PatchSkinPacks implements Opcodes {
                         }
                     }
                     case "SelectionVisuals" -> nodePathPreview(node);
-                    case "ToolScreen" -> nodeModeTab(node);
-                    case "EditTool" -> removeObjectMembership(node);
+                    case "EditTool" -> {
+                        toolSpeedSettings(node);
+                        redirectObjects(node, "removeMob", 2, false);
+                        redirectObjects(node, "setMobWeightByKey", 2, true);
+                        for (var method : node.methods) {
+                            for (var insn : method.instructions.toArray()) {
+                                if (insn instanceof FieldInsnNode field && field.getOpcode() == PUTSTATIC
+                                        && field.owner.equals(node.name) && field.name.equals("selected")
+                                        && field.desc.equals(EMITTER)) {
+                                    method.instructions.insertBefore(field, new MethodInsnNode(INVOKESTATIC,
+                                            MOD + "PathBranches", "owner", "(" + EMITTER + ")" + EMITTER, false));
+                                }
+                            }
+                        }
+                    }
                     case "ClientInit" -> {
                         toolModifier(node);
                         nodeModeTooltip(node);

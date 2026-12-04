@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -78,6 +79,7 @@ public final class EditScreen extends UiScreen {
     private CrowdData.Emitter rowEmitter;
     private List<CrowdData.Emitter.MobWeight> boundRows = List.of();
     private List<CrowdTeams.ObjectKey> boundKeys = List.of();
+    private final Map<CrowdTeams.ObjectKey, Integer> duplicateNumbers = new HashMap<>();
     private List<CrowdTeams.Team> boundGroups = List.of();
     private record ObjectRow(CrowdData.Emitter.MobWeight object, List<CrowdTeams.ObjectKey> keys, CrowdTeams.Team group) {}
     private final List<ObjectRow> displayRows = new ArrayList<>();
@@ -526,6 +528,7 @@ public final class EditScreen extends UiScreen {
         rowEmitter = emitter();
         boundRows = page == 0 && !entityLocked() ? List.copyOf(entityRows(rowEmitter)) : List.of();
         boundKeys = boundRows.stream().map(CrowdTeams.ObjectKey::of).toList();
+        numberDuplicates();
         boundGroups = page == 0 && rowEmitter != null ? List.copyOf(CrowdTeams.of(rowEmitter)) : List.of();
         rebuildObjectRows();
         var scope = displayRows.stream().filter(item -> item.object() != null).toList();
@@ -557,6 +560,19 @@ public final class EditScreen extends UiScreen {
             if (openTeam != null) field.colors(GROUP_LIST_FIELD);
             rowFields.add(field);
             addRenderableWidget(field);
+        }
+    }
+
+    private void numberDuplicates() {
+        duplicateNumbers.clear();
+        var first = new HashMap<CrowdTeams.ObjectKey, CrowdTeams.ObjectKey>();
+        var counts = new HashMap<CrowdTeams.ObjectKey, Integer>();
+        for (var key : boundKeys) {
+            var model = new CrowdTeams.ObjectKey(key.id(), key.variant());
+            var initial = first.putIfAbsent(model, key);
+            if (initial == null) continue;
+            duplicateNumbers.putIfAbsent(initial, 1);
+            duplicateNumbers.put(key, counts.merge(model, 2, (previous, ignored) -> previous + 1));
         }
     }
 
@@ -1046,8 +1062,10 @@ public final class EditScreen extends UiScreen {
             }
             drawRowBackground(gg, lx, rowY, listWidth, selected, hover);
             if (item.group() == null) {
-                UiKit.text(gg, UiKit.ellipsis(font, mobName(item.object()), listWidth - 62), lx + 8, rowY + 3,
-                        openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
+                Integer number = duplicateNumbers.get(item.keys().getFirst());
+                String suffix = number == null ? "" : " #" + number;
+                String label = UiKit.ellipsis(font, mobName(item.object()), listWidth - 62 - font.width(suffix)) + suffix;
+                UiKit.text(gg, label, lx + 8, rowY + 3, openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
                 continue;
             }
             var group = item.group();

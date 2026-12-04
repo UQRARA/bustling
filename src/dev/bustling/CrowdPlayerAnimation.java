@@ -6,7 +6,7 @@ import com.mojang.math.Axis;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 
-/** Poses white and skinned player models for running and swimming. */
+/** Blends the white and skinned player poses from the same motion the crowd actually follows. */
 final class CrowdPlayerAnimation {
     private CrowdPlayerAnimation() {}
 
@@ -18,82 +18,60 @@ final class CrowdPlayerAnimation {
     static void renderPlayer(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
                              int light, int overlay, int color, boolean layered, CrowdSampler.Ghost ghost,
                              CrowdData.Emitter row, MultiBufferSource buffers) {
-        model.rightLeg.yRot = model.leftLeg.yRot = 0;
-        model.rightLeg.zRot = model.leftLeg.zRot = 0;
-        if (ghost.move() == CrowdSeat.SITTING) {
-            model.rightArm.xRot = model.leftArm.xRot = -.14f;
-            model.rightArm.zRot = .07f;
-            model.leftArm.zRot = -.07f;
-            model.rightLeg.xRot = model.leftLeg.xRot = -1.414f;
-            model.rightLeg.yRot = .314f;
-            model.leftLeg.yRot = -.314f;
-            model.rightLeg.zRot = .079f;
-            model.leftLeg.zRot = -.079f;
-            pose.pushPose();
-            try {
-                pose.translate(0, .69, 0);
-                draw(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
-            } finally { pose.popPose(); }
-            return;
-        }
-        if (CrowdWater.floating(ghost.move())) {
-            renderInWater(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
-            return;
-        }
-        float run = CrowdPace.runBlend(ghost.move());
-        if (run <= .001f) {
-            draw(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
-            return;
-        }
+        float movement = ghost.move();
+        boolean sitting = movement == CrowdSeat.SITTING;
+        boolean floating = CrowdWater.floating(movement);
+        var transition = CrowdNavigation.motionPose(row, ghost.idx());
+        float seat = transition == null ? sitting ? 1 : 0 : transition.seat;
+        float water = (transition == null ? floating ? 1 : 0 : transition.water) * (1 - seat);
+        float turn = transition == null ? 0 : transition.turn;
+        float swim = CrowdWater.swimBlend(movement);
+        float walk = smooth(Math.clamp(movement, 0, 1));
+        float run = smooth(CrowdPace.runBlend(movement));
+        float stride = (float)Math.sin(ghost.gait());
+        float sway = (float)Math.cos(ghost.gait());
+        float armSwing = stride * walk * (.63f + .53f * run);
+        float legSwing = stride * walk * (.57f + .49f * run);
+        float swimStroke = 1.25f * stride * swim;
+        float land = 1 - seat - water;
+        float breastStroke = -1.7f * swim;
 
-        float stride = (float) Math.sin(ghost.gait());
-        float armSwing = stride * (.62f + .58f * run);
-        float legSwing = stride * (.62f * .9f + .48f * run);
-        model.rightArm.xRot = armSwing - .20f * run;
-        model.leftArm.xRot = -armSwing - .20f * run;
-        model.rightLeg.xRot = -legSwing;
-        model.leftLeg.xRot = legSwing;
+        model.rightArm.xRot = (armSwing - .20f * run) * land - .14f * seat + (breastStroke + swimStroke) * water;
+        model.leftArm.xRot = (-armSwing - .20f * run) * land - .14f * seat + (breastStroke - swimStroke) * water;
+        model.rightArm.zRot = (.055f + .035f * walk + .022f * sway * walk) * land
+                + .07f * seat + (.14f + .14f * swim) * water;
+        model.leftArm.zRot = -model.rightArm.zRot;
+        model.rightLeg.xRot = -legSwing * land - 1.414f * seat + .32f * stride * swim * water;
+        model.leftLeg.xRot = legSwing * land - 1.414f * seat - .32f * stride * swim * water;
+        model.rightLeg.yRot = .314f * seat;
+        model.leftLeg.yRot = -.314f * seat;
+        model.rightLeg.zRot = .079f * seat;
+        model.leftLeg.zRot = -.079f * seat;
+
+        float originalHead = model.head.xRot;
+        float breathe = transition == null ? 0
+                : (float)Math.sin(ghost.idx() * 2.3999632297 + CrowdNavigation.animationTime() * 2.2) * .016f;
+        model.head.xRot += (breathe * (1 - walk) + walk * sway * .025f) * land - .2f * swim * water;
+        float pitch = (.035f * walk + .165f * run) * land + 1.45f * swim * water;
+        float roll = (-.11f * turn * (.25f + .75f * walk) + .028f * walk * sway) * land;
+        double pivot = 1.501 - .751 * water;
 
         pose.pushPose();
         try {
-            // The player model is translated by this amount before drawing. Lean around its feet.
-            pose.translate(0, 1.501, 0);
-            pose.mulPose(Axis.XP.rotation(.20f * run));
-            pose.translate(0, -1.501, 0);
+            double bob = land * walk * (.015 + .015 * run) * (1 - Math.abs(sway));
+            pose.translate(0, pivot + .69 * seat - bob - .28 * swim * water, 0);
+            pose.mulPose(Axis.XP.rotation(pitch));
+            pose.mulPose(Axis.ZP.rotation(roll));
+            pose.translate(0, -pivot, 0);
             draw(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
         } finally {
+            model.head.xRot = originalHead;
             pose.popPose();
         }
     }
 
-    private static void renderInWater(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
-                                      int light, int overlay, int color, boolean layered, CrowdSampler.Ghost ghost,
-                             CrowdData.Emitter row, MultiBufferSource buffers) {
-        float swim = CrowdWater.swimBlend(ghost.move());
-        float stroke = (float)Math.sin(ghost.gait());
-        model.rightArm.xRot = (-1.7f + 1.25f * stroke) * swim;
-        model.leftArm.xRot = (-1.7f - 1.25f * stroke) * swim;
-        model.rightArm.zRot = .14f + .14f * swim;
-        model.leftArm.zRot = -model.rightArm.zRot;
-        model.rightLeg.xRot = .32f * stroke * swim;
-        model.leftLeg.xRot = -model.rightLeg.xRot;
-        model.head.xRot = -.2f * swim;
-
-        if (swim <= .001f) {
-            draw(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
-            return;
-        }
-        pose.pushPose();
-        try {
-            // Turn around the torso and raise it to the waterline as the body levels out.
-            double pivot = .75;
-            pose.translate(0, pivot - .28 * swim, 0);
-            pose.mulPose(Axis.XP.rotation(1.45f * swim));
-            pose.translate(0, -pivot, 0);
-            draw(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
-        } finally {
-            pose.popPose();
-        }
+    private static float smooth(float amount) {
+        return amount * amount * (3 - 2 * amount);
     }
 
     private static void draw(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,

@@ -50,6 +50,7 @@ final class CrowdEdits {
 
     static boolean valid(CrowdData.Emitter emitter) {
         if (emitter == null || !validKey(key(emitter)) || !point(emitter.a) || !point(emitter.b)) return false;
+        if (!PathBranches.valid(emitter)) return false;
         if (InfoPoints.isPoint(emitter)) return emitter.equipment == null && InfoPoints.valid(emitter);
         if (NodeGeometry.openBoundary(emitter) && !"region".equals(emitter.type)) return false;
         if (DiffuserData.isDiffuser(emitter)) {
@@ -67,15 +68,14 @@ final class CrowdEdits {
             if (emitter.count < 0 || emitter.count > 20_000) return false;
         }
         return CrowdLoadouts.valid(emitter.equipment) && CrowdTeams.valid(emitter) && NodeGeometry.valid(emitter) && Double.isFinite(emitter.width) && Double.isFinite(emitter.size)
-                && Double.isFinite(emitter.speed) && Double.isFinite(emitter.spread)
+                && Double.isFinite(emitter.speed) && CrowdSpeed.valid(emitter) && Double.isFinite(emitter.spread)
                 && Double.isFinite(emitter.spacing) && Double.isFinite(emitter.alpha)
                 && Double.isFinite(emitter.maxDist) && Double.isFinite(emitter.stepHeight)
                 && (emitter.groundBlocks == null || emitter.groundBlocks.size() <= 512
                     && emitter.groundBlocks.stream().allMatch(id -> id != null && id.length() <= 160))
                 && (emitter.skins == null || emitter.skins.size() <= 512
                     && emitter.skins.stream().allMatch(skin -> skin != null && skin.id != null && Double.isFinite(skin.weight)))
-                && (emitter.mobs == null || emitter.mobs.size() <= 512
-                    && emitter.mobs.stream().allMatch(mob -> mob != null && mob.id != null && Double.isFinite(mob.weight)));
+                && ObjectEntries.valid(emitter.mobs);
     }
 
     private static boolean point(double[] point) {

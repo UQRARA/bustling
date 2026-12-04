@@ -23,19 +23,20 @@ final class CrowdTeams {
     static final ObjectKey ALEX = new ObjectKey("bustling:alex", "");
 
     enum Mode { WANDER, COLUMN, DOUBLE_COLUMN, WEDGE, DIAMOND }
-    record ObjectKey(String id, String variant) {
+    record ObjectKey(String id, String variant, String entryId) {
+        ObjectKey(String id, String variant) { this(id, variant, null); }
         static ObjectKey of(CrowdData.Emitter.MobWeight object) {
-            if (object.nbt == null || object.nbt.isEmpty()) return new ObjectKey(object.id, "");
+            if (object.nbt == null || object.nbt.isEmpty()) return new ObjectKey(object.id, "", object.entryId);
             try {
                 byte[] digest = MessageDigest.getInstance("SHA-256").digest(object.nbt.getBytes(StandardCharsets.UTF_8));
-                return new ObjectKey(object.id, HexFormat.of().formatHex(digest));
+                return new ObjectKey(object.id, HexFormat.of().formatHex(digest), object.entryId);
             } catch (NoSuchAlgorithmException e) {
                 throw new IllegalStateException(e);
             }
         }
 
         boolean valid() {
-            return id != null && !id.isBlank() && id.length() <= 240 && variant != null
+            return id != null && !id.isBlank() && id.length() <= 240 && variant != null && ObjectEntries.validId(entryId)
                     && (variant.isEmpty() || variant.length() == 64 && variant.chars().allMatch(c -> Character.digit(c, 16) >= 0));
         }
     }

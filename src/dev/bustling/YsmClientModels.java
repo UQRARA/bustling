@@ -3,8 +3,6 @@ package dev.bustling;
 import com.mojang.authlib.GameProfile;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -130,25 +128,14 @@ public final class YsmClientModels {
 
     static boolean addModels(CrowdData.Emitter group, List<Model> selected) {
         if (group == null || AppearanceModes.isWhite(group) || selected.isEmpty()) return false;
-        if (group.mobs == null) group.mobs = new ArrayList<>();
-        Set<String> assigned = new HashSet<>();
-        for (var row : group.mobs) {
-            if (row != null) assigned.add(row.id);
-        }
-        boolean added = false;
+        int added = 0;
         for (Model item : selected) {
             String id = item.listing().rowId();
             Model current = models.get(id);
-            if (current == null || !assigned.add(id)) continue;
-            group.mobs.add(new CrowdData.Emitter.MobWeight(id, 1, "", current.listing().name()));
-            added = true;
+            if (current != null && ObjectEntries.append(group, id, "", current.listing().name())) added++;
         }
-        if (!added) return false;
-        group.mobs.removeIf(row -> row == null || AppearanceModes.isDefault(row));
-        double weight = 1.0 / group.mobs.size();
-        for (var row : group.mobs) row.weight = weight;
-        MobMotion.dropGroup(group.id);
-        CrowdData.save();
+        if (added == 0) return false;
+        ObjectEntries.finishAdding(group, added);
         return true;
     }
 

@@ -41,7 +41,7 @@ final class CrowdRoster {
     private CrowdRoster() {}
 
     private static Plan plan(CrowdData.Emitter row) {
-        if (row.teams == null || row.teams.isEmpty() || InfoPoints.isPoint(row)) return null;
+        if (PathBranches.owner(row) != row || row.teams == null || row.teams.isEmpty() || InfoPoints.isPoint(row)) return null;
         long revision = WorldSystem.allocationRevision();
         var previous = cache.get(row);
         if (previous != null && previous.revision == revision) return previous;
@@ -75,7 +75,7 @@ final class CrowdRoster {
             for (var model : available) if (!grouped.contains(model)) regular.add(model, model.weight);
         }
         // Formation indices come first so ambient population changes can trim the tail without touching teams.
-        int ordinaryLeft = groupCount == 0 || !regular.models.isEmpty() ? Math.max(0, row.count) : 0;
+        int ordinaryLeft = groupCount == 0 || !regular.models.isEmpty() ? PathBranches.population(row) : 0;
         for (var team : CrowdTeams.of(row)) {
             if (team.byObject() || team.mode() == CrowdTeams.Mode.WANDER || ordinaryLeft == 0) continue;
             int size = Math.min(team.members(), ordinaryLeft);
@@ -102,8 +102,8 @@ final class CrowdRoster {
 
     static int requested(CrowdData.Emitter row) {
         var plan = plan(row);
-        if (plan == null || plan.groupCount == 0) return Math.max(0, row.count);
-        return Math.min(20_000, plan.groupCount + (plan.regular.models.isEmpty() ? 0 : Math.max(0, row.count)));
+        if (plan == null || plan.groupCount == 0) return PathBranches.population(row);
+        return Math.min(20_000, plan.groupCount + (plan.regular.models.isEmpty() ? 0 : PathBranches.population(row)));
     }
 
     static int formationCount(CrowdData.Emitter row) {

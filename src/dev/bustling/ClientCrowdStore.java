@@ -415,6 +415,7 @@ public final class ClientCrowdStore {
     }
 
     public static void save() {
+        PathBranches.normalize(CrowdData.EMITTERS);
         var current = LayoutHistory.record();
         WorldSystem.invalidate();
         if (canSend(Minecraft.getInstance())) {
