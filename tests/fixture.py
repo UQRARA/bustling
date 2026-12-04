@@ -21,6 +21,12 @@ public record ResourceKey<T>(ResourceLocation location) {
 import net.minecraft.resources.*;
 public class Registries { public static final ResourceKey<?> DIMENSION = new ResourceKey<>(new ResourceLocation("dimension")); }
 ''',
+'net.minecraft.util.Mth': 'public class Mth { public static int floor(double value) { return (int)Math.floor(value); } }',
+'net.minecraft.world.level.ChunkPos': '''
+public record ChunkPos(int x, int z) {
+    public static long asLong(int x, int z) { return (x & 0xffffffffL) | (long)z << 32; }
+}
+''',
 'net.minecraft.core.BlockPos': '''
 public record BlockPos(int x, int y, int z) {
     public static BlockPos containing(double x, double y, double z) {
@@ -250,8 +256,45 @@ public class ServerLifecycleHooks {
     public static net.minecraft.server.MinecraftServer getCurrentServer() { return currentServer; }
 }
 ''',
+'dev.bustling.MobMotion': 'public class MobMotion { public static void dropGroup(String id) {} }',
 'dev.bustling.AppearanceModes': 'public class AppearanceModes { public static boolean isWhite(CrowdData.Emitter e){ return !"entity".equals(e.appearance) && !"skin".equals(e.appearance); } public static java.util.List<CrowdData.Emitter.MobWeight> rows(CrowdData.Emitter e){ return e.mobs; } public static CrowdData.Emitter.MobWeight pickMob(CrowdData.Emitter e,int i){ return isWhite(e) || e.mobs.isEmpty() ? null : e.mobs.get(0); } }',
-'dev.bustling.CrowdBounds': 'public class CrowdBounds { public static boolean validPolygon(java.util.List<double[]> points) { return true; } public static double area(java.util.List<double[]> points) { double area=0; for (int i=0; i<points.size(); i++) { var a=points.get(i); var b=points.get((i+1)%points.size()); area+=a[0]*b[2]-b[0]*a[2]; } return Math.abs(area)*.5; } }',
+'dev.bustling.CrowdBounds': '''
+public class CrowdBounds {
+    public static boolean validPolygon(java.util.List<double[]> points) { return true; }
+    public static double area(java.util.List<double[]> points) {
+        double area = 0;
+        for (int i = 0; i < points.size(); i++) {
+            var a = points.get(i);
+            var b = points.get((i + 1) % points.size());
+            area += a[0] * b[2] - b[0] * a[2];
+        }
+        return Math.abs(area) * .5;
+    }
+    public static boolean segment(CrowdData.Emitter road, double x, double z, double nx, double nz, double radius) {
+        int steps = Math.max(1, (int)Math.ceil(Math.hypot(nx-x, nz-z) / .24));
+        for (int i = 0; i <= steps; i++) {
+            double t = (double)i / steps;
+            if (!inside(road, x + t*(nx-x), z + t*(nz-z), radius)) return false;
+        }
+        return true;
+    }
+    public static boolean inside(CrowdData.Emitter road, double x, double z, double radius) {
+        if (!road.isLine()) return x >= road.a[0] + radius && x <= road.b[0] - radius
+                && z >= road.a[2] + radius && z <= road.b[2] - radius;
+        double room = Math.max(0, road.width * .5 - radius);
+        var points = NodeGeometry.path(road);
+        for (int i = 1; i < points.size(); i++) {
+            var a = points.get(i - 1);
+            var b = points.get(i);
+            double dx = b[0] - a[0], dz = b[2] - a[2];
+            double length = dx * dx + dz * dz;
+            double t = length == 0 ? 0 : Math.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / length, 0, 1);
+            if (Math.hypot(x - a[0] - dx * t, z - a[2] - dz * t) <= room) return true;
+        }
+        return false;
+    }
+}
+''',
 'net.minecraft.server.level.ServerLevel': '''
 import dev.bustling.*;
 import net.minecraft.core.BlockPos;
@@ -392,6 +435,8 @@ public class CrowdData {
         public double[] a = {0, 64, 0}, b = {8, 64, 8};
         public List<double[]> polygon;
         public Map<Integer, Double> nodeRadii;
+        public Map<Integer, String> pathJunctions;
+        public String branchAt, branchEndAt;
         public Boolean openBoundary;
         public java.util.UUID subLevel;
         public String pointType;
@@ -400,6 +445,7 @@ public class CrowdData {
         public List<CrowdTeams.Team> teams;
         public CrowdLoadouts.Profile equipment;
         public double diffuserRadius, diffuserDecay, stepHeight;
+        public Double speedMin, speedMax;
         public double speed = 1, size = 1.875, spacing = .9, spread = 1.2, width = 3, alpha = .35, maxDist = 96, pushRadius = 6;
         public int diffuserLimit, density, count, groundMode;
         public int color = 15266559, slowLevel;
@@ -415,7 +461,7 @@ public class CrowdData {
         public void normalizeType() {}
         public void applyDensity() { count = density; }
         public static class MobWeight {
-            public String id, nbt, name;
+            public String id, nbt, name, entryId;
             public double weight;
             public MobWeight(String id, double weight, String nbt, String name) {
                 this.id = id; this.weight = weight; this.nbt = nbt; this.name = name;

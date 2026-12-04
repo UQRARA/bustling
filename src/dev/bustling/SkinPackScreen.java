@@ -53,16 +53,15 @@ final class SkinPackScreen extends UiScreen {
         for (int i = 0; i < visibleRows && i + offset < rows.size(); i++) {
             ClientSkinPacks.Listing row = rows.get(i + offset);
             String source = tr(row.source().label);
-            String details = tr("skin_pack.entry", "", source, row.count());
+            long added = emitter == null || emitter.mobs == null ? 0 : emitter.mobs.stream()
+                    .filter(weight -> weight != null && row.rowId().equals(weight.id)).count();
+            String suffix = added == 0 ? "" : "  ×" + added;
+            String details = tr("skin_pack.entry", "", source, row.count()) + suffix;
             String name = UiKit.ellipsis(font, row.name(), Math.max(0, panelW - 42 - font.width(details)));
-            String label = tr("skin_pack.entry", name, source, row.count());
+            String label = tr("skin_pack.entry", name, source, row.count()) + suffix;
             UiButton button = new UiButton(px(PAD), py(PNG_TOP + i * ROW_PITCH), panelW - 2 * PAD, 18,
                     label, UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, () -> addPack(row));
-            button.accent(accent);
-            boolean assigned = emitter != null && emitter.mobs != null && emitter.mobs.stream()
-                    .anyMatch(weight -> weight != null && row.rowId().equals(weight.id));
-            button.setSelected(assigned);
-            button.lock(assigned, tr("skin_pack.already_added"));
+            button.accent(accent).tip(tr("skin_pack.add_tip"));
             addRenderableWidget(button);
         }
         int footer = panelH - 24;
@@ -117,8 +116,10 @@ final class SkinPackScreen extends UiScreen {
         if (group == null || !groupId.equals(group.id) || AppearanceModes.isWhite(group)) return;
         String id = row.rowId();
         if (ClientSkinPacks.listing(id) == null) return;
-        AppearanceModes.addMob(group, id, "", row.name());
-        Minecraft.getInstance().setScreen(parent);
+        if (ObjectEntries.append(group, id, "", row.name())) {
+            ObjectEntries.finishAdding(group, 1);
+            Minecraft.getInstance().setScreen(parent);
+        }
     }
 
     @Override public void tick() {

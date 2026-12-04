@@ -1,0 +1,690 @@
+package dev.bustling;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** Saved junctions own the geometry. A connected network runs as one crowd under its main road. */
+final class PathBranches {
+    private record Key(String dimension, String tag) {}
+    private record Anchor(CrowdData.Emitter road, int node) {}
+    record Join(PlannerLayout parent, PlannerLayout child) {}
+
+    private static final double LOOK_AHEAD = .9;
+    private static final double CROSSING_RADIUS = .43;
+    private static final double LEAVE_RADIUS = 1.6;
+    private static final Map<CrowdData.Emitter, CrowdData.Emitter> OWNERS = new IdentityHashMap<>();
+    private static final Map<CrowdData.Emitter, Network> NETWORKS = new IdentityHashMap<>();
+    private static long revision = Long.MIN_VALUE;
+
+    private PathBranches() {}
+
+    static boolean junction(PlannerLayout layout, int index) {
+        return layout.path && index >= 0 && index < layout.nodes.size() && !layout.endpoint(index);
+    }
+
+    static boolean pair(PlannerLayout a, int first, PlannerLayout b, int second) {
+        return a.path && b.path && !a.id.equals(b.id) && a.dimension.equals(b.dimension)
+                && (junction(a, first) && b.endpoint(second) || junction(b, second) && a.endpoint(first));
+    }
+
+    static String mark(PlannerLayout parent, int index) {
+        return parent.junctions.computeIfAbsent(index, ignored -> UUID.randomUUID().toString());
+    }
+
+    static Join join(PlannerLayout a, int first, PlannerLayout b, int second) {
+        if (!pair(a, first, b, second)) return null;
+        boolean firstIsParent = junction(a, first);
+        var parent = firstIsParent ? a : b;
+        var child = firstIsParent ? b : a;
+        int parentNode = firstIsParent ? first : second;
+        int childNode = firstIsParent ? second : first;
+        var known = anchors(CrowdData.EMITTERS);
+        double[] point = parent.nodes.get(parentNode);
+        if (child.branchAt != null && childNode == child.nodes.size() - 1) {
+            var owner = root(known, parent.original);
+            if (owner == null || owner != root(known, child.original)) return null;
+            String junction = mark(parent, parentNode);
+            if (junction.equals(child.branchAt) || PlannerTopology.same(point, child.nodes.getFirst())) return null;
+            child.branchEndAt = null;
+            if (!PlannerTopology.same(point, child.nodes.getLast()) && !child.add(child.nodes.size(), point.clone())) return null;
+            child.nodes.set(child.nodes.size() - 1, point.clone());
+            child.branchEndAt = junction;
+            return new Join(parent, child);
+        }
+        if (ancestryIncludes(known, parent.original, child.original)) return null;
+
+        // Preserve the selected end, adding a connector only if the two nodes are apart.
+        if (childNode != 0) PlannerTopology.arc(child, child.nodes.size() - 1, child.nodes.size(), true).apply(child, false);
+        if (!PlannerTopology.same(point, child.nodes.getFirst()) && !child.add(0, point.clone())) return null;
+        child.nodes.set(0, point.clone());
+        if (child.nodes.size() < 2 || NodeGeometry.pathLength(child.preview()) < .05) return null;
+        child.branchAt = mark(parent, parentNode);
+        return new Join(parent, child);
+    }
+
+    /** Returns the retained node's index, or -1 when this node has no branch connection. */
+    static int detach(PlannerLayout layout, int index, List<CrowdData.Emitter> rows) {
+        if (!layout.path || index < 0 || index >= layout.nodes.size()) return -1;
+        String junction = layout.junctions.get(index);
+        boolean attachedHere = junction != null && rows.stream().anyMatch(road -> road != null
+                && layout.dimension.equals(road.dim) && (junction.equals(road.branchAt) || junction.equals(road.branchEndAt)));
+        if (attachedHere) layout.junctions.remove(index);
+        if (index == 0 && layout.branchAt != null) {
+            var known = anchors(rows);
+            if (known.containsKey(new Key(layout.dimension, layout.branchAt))) return detachStart(layout, known);
+        }
+        if (index == layout.nodes.size() - 1 && layout.branchEndAt != null) {
+            var known = anchors(rows);
+            if (known.containsKey(new Key(layout.dimension, layout.branchEndAt))) {
+                layout.branchEndAt = null;
+                return index;
+            }
+        }
+        return attachedHere ? index : -1;
+    }
+
+    private static int detachStart(PlannerLayout layout, Map<Key, Anchor> known) {
+        var end = layout.branchEndAt == null ? null : known.get(new Key(layout.dimension, layout.branchEndAt));
+        boolean keepEnd = end != null && !ancestryIncludes(known, end.road, layout.original);
+        layout.branchAt = keepEnd ? layout.branchEndAt : null;
+        layout.branchEndAt = null;
+        if (!keepEnd) return 0;
+        int last = layout.nodes.size() - 1;
+        PlannerTopology.arc(layout, last, layout.nodes.size(), true).apply(layout, false);
+        return last;
+    }
+
+    static boolean valid(CrowdData.Emitter row) {
+        if (row.branchAt == null && row.branchEndAt == null && row.pathJunctions == null) return true;
+        if (!row.isLine() || row.subLevel != null || row.path == null || row.path.size() < 2) return false;
+        var controls = NodeGeometry.controls(row);
+        if (row.branchAt != null && (!token(row.branchAt) || NodeGeometry.closed(row))) return false;
+        if (row.branchEndAt != null && (!token(row.branchEndAt) || row.branchAt == null
+                || row.branchEndAt.equals(row.branchAt))) return false;
+        if (row.pathJunctions == null) return true;
+        if (row.pathJunctions.size() > controls.size()) return false;
+        var used = new HashSet<String>();
+        for (var item : row.pathJunctions.entrySet()) {
+            if (item.getKey() == null || item.getKey() < 0 || item.getKey() >= controls.size()
+                    || !token(item.getValue()) || !used.add(item.getValue()) || item.getValue().equals(row.branchAt)
+                    || item.getValue().equals(row.branchEndAt)) return false;
+        }
+        return true;
+    }
+
+    private static boolean token(String tag) {
+        return tag != null && tag.length() <= 64 && !tag.isBlank();
+    }
+
+    private static Map<Key, Anchor> anchors(List<CrowdData.Emitter> rows) {
+        var anchors = new HashMap<Key, Anchor>();
+        for (var row : rows) {
+            if (row == null || !row.isLine() || row.pathJunctions == null || row.path == null || row.subLevel != null) continue;
+            int size = NodeGeometry.controls(row).size();
+            for (var tag : row.pathJunctions.entrySet()) {
+                if (tag.getKey() >= 0 && tag.getKey() < size) {
+                    anchors.putIfAbsent(new Key(row.dim, tag.getValue()), new Anchor(row, tag.getKey()));
+                }
+            }
+        }
+        return anchors;
+    }
+
+    private static Anchor parent(Map<Key, Anchor> anchors, CrowdData.Emitter row) {
+        return row.branchAt == null ? null : anchors.get(new Key(row.dim, row.branchAt));
+    }
+
+    private static boolean ancestryIncludes(Map<Key, Anchor> anchors, CrowdData.Emitter row, CrowdData.Emitter target) {
+        var seen = new HashSet<CrowdData.Emitter>();
+        for (var current = row; current != null && seen.add(current);) {
+            if (current == target) return true;
+            var link = parent(anchors, current);
+            current = link == null ? null : link.road;
+        }
+        return false;
+    }
+
+    private static CrowdData.Emitter root(Map<Key, Anchor> anchors, CrowdData.Emitter row) {
+        var current = row;
+        var seen = new HashSet<CrowdData.Emitter>();
+        while (current != null && current.branchAt != null) {
+            if (!seen.add(current)) return null;
+            var anchor = parent(anchors, current);
+            if (anchor == null) break;
+            current = anchor.road;
+        }
+        return current;
+    }
+
+    /** Called before the editor creates a single journal transaction. */
+    static void normalize(List<CrowdData.Emitter> rows) {
+        var anchors = anchors(rows);
+        boolean remapped = false;
+        for (var row : rows) {
+            if (row == null || row.branchAt == null || row.branchEndAt == null || !valid(row)
+                    || parent(anchors, row) != null) continue;
+            var layout = new PlannerLayout(row);
+            detachStart(layout, anchors);
+            layout.assign(row);
+            remapped = true;
+        }
+        if (remapped) anchors = anchors(rows);
+        var done = new HashSet<CrowdData.Emitter>();
+        for (var row : rows) {
+            if (row == null || row.branchAt == null) continue;
+            if (!valid(row)) continue;
+            var owner = root(anchors, row);
+            if (owner == null) {
+                row.branchAt = null;
+                row.branchEndAt = null;
+                continue;
+            }
+            var chain = new ArrayList<CrowdData.Emitter>();
+            var current = row;
+            while (current.branchAt != null && !done.contains(current)) {
+                chain.add(current);
+                var attachment = parent(anchors, current);
+                if (attachment == null) break;
+                current = attachment.road;
+            }
+            for (var branch : chain.reversed()) {
+                var attachment = parent(anchors, branch);
+                if (attachment == null) {
+                    branch.branchAt = null;
+                    branch.branchEndAt = null;
+                } else {
+                    double[] point = NodeGeometry.controls(attachment.road).get(attachment.node);
+                    if (PlannerTopology.same(point, branch.path.get(1))) {
+                        branch.branchAt = null;
+                        branch.branchEndAt = null;
+                        done.add(branch);
+                        continue;
+                    }
+                    if (!Arrays.equals(branch.path.getFirst(), point)) {
+                        var path = new ArrayList<>(branch.path);
+                        path.set(0, point.clone());
+                        branch.path = path;
+                        branch.a = point.clone();
+                    }
+                    resolveEnd(anchors, branch, owner);
+                    CrowdSettings.paste(branch, owner);
+                    double half = Math.clamp(owner.density, 0, 200) * .5;
+                    branch.count = (int)Math.clamp(Math.round(half * densityUnits(NodeGeometry.path(branch))), 0, 20_000);
+                    branch.density = (int)Math.round(half);
+                }
+                done.add(branch);
+            }
+        }
+        var used = new HashSet<Key>();
+        for (var row : rows) {
+            if (row != null && row.branchAt != null) used.add(new Key(row.dim, row.branchAt));
+            if (row != null && row.branchEndAt != null) used.add(new Key(row.dim, row.branchEndAt));
+        }
+        for (var row : rows) {
+            if (row == null || row.pathJunctions == null) continue;
+            var kept = new HashMap<>(row.pathJunctions);
+            kept.values().removeIf(tag -> !used.contains(new Key(row.dim, tag)));
+            if (kept.size() != row.pathJunctions.size()) row.pathJunctions = kept.isEmpty() ? null : Map.copyOf(kept);
+        }
+    }
+
+    private static void resolveEnd(Map<Key, Anchor> anchors, CrowdData.Emitter branch, CrowdData.Emitter owner) {
+        if (branch.branchEndAt == null) return;
+        var end = anchors.get(new Key(branch.dim, branch.branchEndAt));
+        if (end == null || root(anchors, end.road) != owner) {
+            branch.branchEndAt = null;
+            return;
+        }
+        var point = NodeGeometry.controls(end.road).get(end.node);
+        int last = branch.path.size() - 1;
+        if (PlannerTopology.same(point, branch.path.getFirst()) || PlannerTopology.same(point, branch.path.get(last - 1))) {
+            branch.branchEndAt = null;
+            return;
+        }
+        if (!Arrays.equals(branch.path.getLast(), point)) {
+            var path = new ArrayList<>(branch.path);
+            path.set(last, point.clone());
+            branch.path = path;
+            branch.b = point.clone();
+        }
+    }
+
+    static CrowdData.Emitter owner(CrowdData.Emitter row) {
+        if (row == null || !row.isLine() || row.branchAt == null) return row;
+        refresh();
+        return OWNERS.getOrDefault(row, row);
+    }
+
+    static List<CrowdData.Emitter> roads(CrowdData.Emitter row) {
+        var network = network(row);
+        return network == null ? List.of(row) : network.rows;
+    }
+
+    static int population(CrowdData.Emitter row) {
+        if (!row.isLine()) return Math.max(0, row.count);
+        refresh();
+        if (OWNERS.containsKey(row)) return 0;
+        var network = NETWORKS.get(row);
+        return network == null ? Math.max(0, row.count) : network.population();
+    }
+
+    private static Network network(CrowdData.Emitter row) {
+        if (!row.isLine()) return null;
+        refresh();
+        return NETWORKS.get(row);
+    }
+
+    static void invalidate() {
+        revision = Long.MIN_VALUE;
+        OWNERS.clear();
+        NETWORKS.clear();
+    }
+
+    private static void refresh() {
+        long current = WorldSystem.allocationRevision();
+        if (current == revision) return;
+        revision = current;
+        OWNERS.clear();
+        NETWORKS.clear();
+        var anchors = anchors(CrowdData.EMITTERS);
+        if (anchors.isEmpty()) return;
+        var layouts = new LinkedHashMap<CrowdData.Emitter, List<CrowdData.Emitter>>();
+        for (var row : CrowdData.EMITTERS) {
+            if (row == null || row.branchAt == null || !valid(row)) continue;
+            var root = root(anchors, row);
+            if (root == null || root == row) continue;
+            var attachment = parent(anchors, row);
+            if (attachment == null || !PlannerTopology.same(
+                    row.path.getFirst(), NodeGeometry.controls(attachment.road).get(attachment.node))) continue;
+            OWNERS.put(row, root);
+            layouts.computeIfAbsent(root, ignored -> new ArrayList<>()).add(row);
+        }
+        layouts.forEach((main, branches) -> NETWORKS.put(main, new Network(main, branches, anchors)));
+    }
+
+    private static final class Road {
+        final CrowdData.Emitter row;
+        final List<double[]> points;
+        final List<Link> links = new ArrayList<>();
+        final double length, minX, minZ, maxX, maxZ;
+        final long densityUnits;
+        final boolean closed;
+
+        Road(CrowdData.Emitter row) {
+            this.row = row;
+            points = NodeGeometry.path(row);
+            length = NodeGeometry.pathLength(row);
+            densityUnits = densityUnits(points);
+            closed = NodeGeometry.closed(row);
+            double left = Double.POSITIVE_INFINITY, right = Double.NEGATIVE_INFINITY;
+            double near = Double.POSITIVE_INFINITY, far = Double.NEGATIVE_INFINITY;
+            for (double[] point : points) {
+                left = Math.min(left, point[0]); right = Math.max(right, point[0]);
+                near = Math.min(near, point[2]); far = Math.max(far, point[2]);
+            }
+            minX = left; maxX = right; minZ = near; maxZ = far;
+        }
+
+        boolean near(double x, double z, double extra) {
+            return x >= minX - extra && x <= maxX + extra && z >= minZ - extra && z <= maxZ + extra;
+        }
+
+        double distanceTo(double[] marker) {
+            double progress = 0;
+            for (int i = 1; i < points.size(); i++) {
+                double[] a = points.get(i - 1), b = points.get(i);
+                if (a == marker || Arrays.equals(a, marker)) return progress;
+                progress += Math.hypot(b[0] - a[0], b[2] - a[2]);
+            }
+            return progress;
+        }
+
+        double until(double from, double to, int direction) {
+            double gap = (to - from) * direction;
+            if (closed && gap < -.07) return gap + length;
+            return gap;
+        }
+
+        double sampleCount(CrowdData.Emitter main) {
+            if (row == main) return Math.max(0, main.count);
+            return densityUnits * Math.clamp(main.density, 0, 200) * .5;
+        }
+    }
+
+    private static long densityUnits(List<double[]> points) {
+        double length = 0;
+        for (int i = 1; i < points.size(); i++) {
+            double[] a = points.get(i - 1), b = points.get(i);
+            length += Math.hypot(Math.hypot(a[0] - b[0], a[2] - b[2]), a[1] - b[1]);
+        }
+        return Math.max(1, Math.round(length / 16));
+    }
+
+    private record Link(Hub hub, double progress) {}
+    private record Exit(Road road, double progress, int direction) {}
+
+    private static final class Hub {
+        final double[] point;
+        final List<Exit> exits = new ArrayList<>();
+
+        Hub(double[] point) { this.point = point; }
+
+        void connect(Road road, double progress) {
+            road.links.add(new Link(this, progress));
+            if (road.closed || progress < road.length - .05) exits.add(new Exit(road, progress, 1));
+            if (road.closed || progress > .05) exits.add(new Exit(road, progress, -1));
+        }
+    }
+
+    private record Near(Road road, double x, double z, double distance) {}
+
+    private static final class Network {
+        final List<CrowdData.Emitter> rows;
+        final List<Road> roads;
+        final Road main;
+        final long signature;
+        final double[] spawnWeights;
+
+        Network(CrowdData.Emitter root, List<CrowdData.Emitter> branches, Map<Key, Anchor> anchors) {
+            var entries = new ArrayList<CrowdData.Emitter>();
+            entries.add(root);
+            entries.addAll(branches);
+            rows = List.copyOf(entries);
+            var lanes = new IdentityHashMap<CrowdData.Emitter, Road>();
+            roads = rows.stream().map(row -> {
+                var road = new Road(row);
+                lanes.put(row, road);
+                return road;
+            }).toList();
+            main = roads.getFirst();
+            spawnWeights = new double[roads.size()];
+            double weight = 0;
+            for (int i = 0; i < roads.size(); i++) {
+                weight += roads.get(i).sampleCount(main.row);
+                spawnWeights[i] = weight;
+            }
+            var junctions = new HashMap<String, Hub>();
+            long hash = 0;
+            for (Road road : roads) {
+                hash = hash * 31 + CrowdFlow.signature(road.row);
+                if (road == main) continue;
+                hash = hash * 31 + road.row.branchAt.hashCode();
+                connect(junctions, lanes, road, road.row.branchAt, parent(anchors, road.row), 0, road.points.getFirst());
+                if (road.row.branchEndAt != null) {
+                    hash = hash * 31 + road.row.branchEndAt.hashCode();
+                    connect(junctions, lanes, road, road.row.branchEndAt, anchors.get(new Key(road.row.dim, road.row.branchEndAt)),
+                            road.length, road.points.getLast());
+                }
+            }
+            signature = hash;
+        }
+
+        private static void connect(Map<String, Hub> junctions, Map<CrowdData.Emitter, Road> lanes, Road road,
+                                    String tag, Anchor attachment, double progress, double[] endpoint) {
+            if (attachment == null) return;
+            Road other = lanes.get(attachment.road);
+            if (other == null) return;
+            double[] point = NodeGeometry.controls(other.row).get(attachment.node);
+            if (!PlannerTopology.same(endpoint, point)) return;
+            var hub = junctions.computeIfAbsent(tag, ignored -> {
+                Hub result = new Hub(point);
+                result.connect(other, other.distanceTo(point));
+                return result;
+            });
+            hub.connect(road, progress);
+        }
+
+        int population() {
+            return (int)Math.clamp(Math.round(spawnWeights[spawnWeights.length - 1]), 0, 20_000);
+        }
+
+        Road spawnRoad(int index) {
+            double weight = spawnWeights[spawnWeights.length - 1];
+            if (weight <= 0) return main;
+            double sample = ((hash(index) >>> 11) * 0x1.0p-53) * weight;
+            int low = 0, high = spawnWeights.length - 1;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (sample < spawnWeights[mid]) high = mid;
+                else low = mid + 1;
+            }
+            return roads.get(low);
+        }
+
+        Near nearest(double x, double y, double z) {
+            Near result = null;
+            for (var road : roads) {
+                if (result != null && !road.near(x, z, Math.sqrt(result.distance))) continue;
+                for (int i = 1; i < road.points.size(); i++) {
+                    double[] a = road.points.get(i - 1), b = road.points.get(i);
+                    double dx = b[0] - a[0], dz = b[2] - a[2], squared = dx * dx + dz * dz;
+                    double t = squared < 1e-9 ? 0 : Math.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / squared, 0, 1);
+                    double px = a[0] + dx * t, pz = a[2] + dz * t;
+                    double dy = Double.isFinite(y) ? y - (a[1] + (b[1] - a[1]) * t) : 0;
+                    double distance = (px - x) * (px - x) + (pz - z) * (pz - z) + dy * dy;
+                    if (result == null || distance < result.distance) result = new Near(road, px, pz, distance);
+                }
+            }
+            return result;
+        }
+
+        Near nearest(double x, double z) { return nearest(x, Double.NaN, z); }
+
+        boolean inside(double x, double z, double radius) {
+            double reach = Math.max(0, main.row.width / 2);
+            for (var road : roads) {
+                if (road.near(x, z, reach) && CrowdBounds.inside(road.row, x, z, radius)) return true;
+            }
+            return false;
+        }
+    }
+
+    static final class Route {
+        final Network network;
+        final int seed;
+        Road road;
+        Link pending;
+        Exit chosen;
+        Hub recent;
+        boolean turning;
+        int visits;
+        boolean attached;
+
+        Route(Network network, Road road, int seed) {
+            this.network = network;
+            this.road = road;
+            this.seed = seed;
+        }
+    }
+
+    private static long hash(long seed) {
+        seed = (seed ^ seed >>> 30) * -4658895280553007687L;
+        seed = (seed ^ seed >>> 27) * -7723592293110705685L;
+        return seed ^ seed >>> 31;
+    }
+
+    static long signature(CrowdData.Emitter row) {
+        var network = network(row);
+        return network == null ? CrowdFlow.signature(row) : network.signature;
+    }
+
+    static double[] spawn(CrowdData.Emitter row, int index, double radius) {
+        var network = network(row);
+        return CrowdFlow.spawn(network == null ? row : network.spawnRoad(index).row, index, radius);
+    }
+
+    static CrowdFlow.State create(CrowdData.Emitter row, int index) {
+        var flow = CrowdFlow.create(row, index);
+        var network = network(row);
+        if (network != null) flow.branchRoute = new Route(network, network.main, row.id.hashCode() ^ index * 104729);
+        return flow;
+    }
+
+    static double[] at(CrowdData.Emitter row, CrowdFlow.State flow, double progress) {
+        return CrowdFlow.at(flow.branchRoute == null ? row : flow.branchRoute.road.row, flow, progress);
+    }
+
+    static void attach(CrowdData.Emitter row, CrowdFlow.State flow, double x, double y, double z) {
+        var route = flow.branchRoute;
+        if (route != null) {
+            Near near = route.network.nearest(x, y, z);
+            if (near != null) route.road = near.road;
+            route.pending = null;
+            route.chosen = null;
+        }
+        CrowdFlow.attach(route == null ? row : route.road.row, flow, x, z);
+        if (route != null && !route.attached) {
+            route.attached = true;
+            double[] ahead = CrowdFlow.at(route.road.row, flow, flow.progress + flow.direction * .3);
+            if (Math.hypot(ahead[0] - x, ahead[2] - z) > .04) flow.heading = Math.atan2(ahead[0] - x, ahead[2] - z);
+        }
+    }
+
+    static void moved(CrowdData.Emitter row, CrowdFlow.State flow, double x, double z, double distance) {
+        CrowdFlow.moved(flow.branchRoute == null ? row : flow.branchRoute.road.row, flow, x, z, distance);
+    }
+
+    static double bendSpeed(CrowdData.Emitter row, CrowdFlow.State flow, double speed) {
+        var route = flow.branchRoute;
+        double atBend = NodeGeometry.bendSpeed(route == null ? row : route.road.row, flow.progress, speed);
+        return turning(flow) ? atBend * .86 : atBend;
+    }
+
+    static boolean turning(CrowdFlow.State flow) {
+        var route = flow.branchRoute;
+        return route != null && (route.pending != null || route.recent != null && route.turning);
+    }
+
+    static double[] velocity(CrowdData.Emitter row, CrowdFlow.State flow, double x, double z, double radius) {
+        Route route = flow.branchRoute;
+        if (route == null) return CrowdFlow.velocity(row, flow, x, z, radius);
+
+        if (route.recent != null && distance(route.recent, x, z) > LEAVE_RADIUS) route.recent = null;
+        if (route.pending != null && (route.road.until(flow.progress, route.pending.progress, flow.direction) < -.9
+                || distance(route.pending.hub, x, z) > Math.max(3, row.width))) {
+            route.pending = null;
+            route.chosen = null;
+        }
+        if (route.pending == null) {
+            Link candidate = null;
+            double nearest = LOOK_AHEAD;
+            for (Link link : route.road.links) {
+                double gap = route.road.until(flow.progress, link.progress, flow.direction);
+                if (link.hub != route.recent && gap >= -.12 && gap < nearest) {
+                    candidate = link;
+                    nearest = gap;
+                }
+            }
+            if (candidate != null) {
+                Exit exit = choose(route, flow.direction, candidate.hub);
+                if (exit == null || exit.road == route.road) {
+                    // Through traffic keeps its lane and leaves the junction center for turning traffic.
+                    route.recent = candidate.hub;
+                    route.turning = false;
+                } else {
+                    route.pending = candidate;
+                    route.chosen = exit;
+                }
+            }
+        }
+        if (route.pending != null) {
+            Hub hub = route.pending.hub;
+            double separation = distance(hub, x, z);
+            if (separation <= CROSSING_RADIUS) {
+                Exit exit = route.chosen;
+                if (exit != null) {
+                    route.road = exit.road;
+                    flow.progress = exit.progress;
+                    flow.direction = exit.direction;
+                }
+                route.pending = null;
+                route.chosen = null;
+                route.recent = hub;
+                route.turning = true;
+            } else if (route.chosen != null) {
+                double speed = Math.clamp(row.speed, 0, 5);
+                return new double[]{(hub.point[0] - x) * speed / separation, (hub.point[2] - z) * speed / separation};
+            }
+        }
+        if (!route.road.closed) {
+            if (flow.progress >= route.road.length - .06 && flow.direction > 0) {
+                flow.direction = -1;
+                route.recent = null;
+            } else if (flow.progress <= .06 && flow.direction < 0) {
+                flow.direction = 1;
+                route.recent = null;
+            }
+        }
+        double lane = flow.lane;
+        double lookAhead = Math.clamp(row.speed * .6, .4, .9);
+        if (route.recent != null && route.turning) {
+            flow.lane *= Math.clamp(distance(route.recent, x, z) / LEAVE_RADIUS, 0, 1);
+        }
+        double[] ahead;
+        try {
+            ahead = CrowdFlow.at(route.road.row, flow, flow.progress + flow.direction * lookAhead);
+        } finally {
+            flow.lane = lane;
+        }
+        double dx = ahead[0] - x, dz = ahead[2] - z, distance = Math.hypot(dx, dz);
+        double speed = Math.clamp(row.speed, 0, 5);
+        return distance < .03 ? new double[]{0, 0} : new double[]{dx * speed / distance, dz * speed / distance};
+    }
+
+    private static double distance(Hub hub, double x, double z) {
+        return Math.hypot(x - hub.point[0], z - hub.point[2]);
+    }
+
+    private static Exit choose(Route route, int forward, Hub hub) {
+        int total = 0;
+        for (Exit exit : hub.exits) {
+            if (exit.road == route.road && exit.direction != forward) continue;
+            total += exit.road == route.network.main ? 2 : 1;
+        }
+        if (total == 0) return null;
+        int next = Math.floorMod(hash(route.seed + ++route.visits * 1000003L), total);
+        for (Exit exit : hub.exits) {
+            if (exit.road == route.road && exit.direction != forward) continue;
+            next -= exit.road == route.network.main ? 2 : 1;
+            if (next < 0) return exit;
+        }
+        return null;
+    }
+
+    static boolean inside(CrowdData.Emitter row, double x, double z, double radius) {
+        var network = network(row);
+        return network == null ? CrowdBounds.inside(row, x, z, radius) : network.inside(x, z, radius);
+    }
+
+    static boolean segment(CrowdData.Emitter row, double x, double z, double nextX, double nextZ, double radius) {
+        var network = network(row);
+        if (network == null) return CrowdBounds.segment(row, x, z, nextX, nextZ, radius);
+        int steps = Math.max(1, (int)Math.ceil(Math.hypot(nextX - x, nextZ - z) / .24));
+        for (int i = 1; i <= steps; i++) {
+            double t = (double)i / steps;
+            if (!network.inside(x + (nextX - x) * t, z + (nextZ - z) * t, radius)) return false;
+        }
+        return true;
+    }
+
+    static double[] project(CrowdData.Emitter row, double x, double z, double radius) {
+        var network = network(row);
+        if (network == null) return CrowdBounds.project(row, x, z, radius);
+        if (network.inside(x, z, radius)) return new double[]{x, z};
+        Near nearest = network.nearest(x, z);
+        return nearest == null ? null : CrowdBounds.project(nearest.road.row, x, z, radius);
+    }
+
+    static List<double[]> nearestLine(CrowdData.Emitter row, double x, double z) {
+        var network = network(row);
+        Near near = network == null ? null : network.nearest(x, z);
+        return near == null ? NodeGeometry.path(row) : near.road.points;
+    }
+}

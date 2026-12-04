@@ -47,7 +47,7 @@ final class PathContinuation {
         }
         var layout = new PlannerLayout(row, CrowdData.EMITTERS.contains(row));
         if (flipped(row)) PlannerTopology.arc(layout, layout.nodes.size() - 1, layout.nodes.size(), true).apply(layout, false);
-        if (layout.nodes.size() >= 3 && near(hit, layout.nodes.getFirst())) {
+        if (layout.branchAt == null && layout.nodes.size() >= 3 && near(hit, layout.nodes.getFirst())) {
             layout.closed = true;
             if (!layout.ready()) return invalid("notice.loop_minimum");
             commit(layout, row, null, true);
@@ -57,6 +57,7 @@ final class PathContinuation {
             return true;
         }
         if (end != null) {
+            if (row.branchAt != null || end.row.branchAt != null) return invalid("planner.branch_detach_first");
             var other = new PlannerLayout(end.row);
             var joined = PlannerTopology.join(layout, layout.nodes.size() - 1, other, end.index);
             CrowdData.Emitter output = CrowdData.EMITTERS.contains(row) ? row : end.row;
@@ -143,6 +144,7 @@ final class PathContinuation {
                     || !LayoutFilter.shows(row) || row.path.size() < 2) continue;
             if (NodeGeometry.controls(row).size() != row.path.size()) continue;
             for (int i : new int[]{0, row.path.size() - 1}) {
+                if (i == 0 && row.branchAt != null || i == row.path.size() - 1 && row.branchEndAt != null) continue;
                 double[] p = row.path.get(i);
                 double distance = (hit.x - p[0]) * (hit.x - p[0]) + (hit.z - p[2]) * (hit.z - p[2]);
                 if (distance > best || Math.abs(hit.y - p[1]) > 1) continue;
