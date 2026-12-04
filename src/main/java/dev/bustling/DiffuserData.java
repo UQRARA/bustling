@@ -42,7 +42,7 @@ public final class DiffuserData {
     }
 
     public static double clamp(double value, double min, double max, double fallback) {
-        return Double.isFinite(value) ? ForgeJdk.clamp(value, min, max) : fallback;
+        return Double.isFinite(value) ? Java17.clamp(value, min, max) : fallback;
     }
 
     public static double climb(CrowdData.Emitter emitter) {
@@ -54,8 +54,8 @@ public final class DiffuserData {
         emitter.diffuserRadius = radius;
         emitter.diffuserDecay = clamp(emitter.diffuserDecay, 0, 4, RESET_DECAY);
         emitter.stepHeight = climb(emitter);
-        emitter.diffuserLimit = ForgeJdk.clamp(emitter.diffuserLimit, 0, MAX_TOTAL);
-        emitter.density = ForgeJdk.clamp(emitter.density, 0, 200);
+        emitter.diffuserLimit = Java17.clamp(emitter.diffuserLimit, 0, MAX_TOTAL);
+        emitter.density = Java17.clamp(emitter.density, 0, 200);
         emitter.count = Math.min(emitter.diffuserLimit, (int)Math.round(Math.PI * radius * radius * emitter.density / 256));
         emitter.b = emitter.a.clone();
     }

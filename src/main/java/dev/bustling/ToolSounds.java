@@ -71,7 +71,7 @@ public final class ToolSounds {
 
     public static void place(int pointCount) {
         float base = ToolConfig.mode == ToolConfig.Mode.PATH ? 1.09f : .97f;
-        float pitch = base + .035f * ForgeJdk.clamp(pointCount - 1, 0, 6);
+        float pitch = base + .035f * Java17.clamp(pointCount - 1, 0, 6);
         play(Cue.PLACE, SoundEvents.NOTE_BLOCK_XYLOPHONE.value(), .28f, pitch);
     }
 

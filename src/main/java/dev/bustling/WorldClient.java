@@ -1,59 +1,51 @@
 package dev.bustling;
 
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.IEventBus;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.common.MinecraftForge;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 
 public final class WorldClient {
-    private static boolean busRegistered;
     private WorldClient() {}
-
-    public static void registerBus(IEventBus bus) {
-        if (!busRegistered) {
-            busRegistered = true;
-            bus.addListener(ToolModels::register);
-            bus.addListener(ToolModels::wrapDeviceCarrier);
-            bus.addListener(ToolModels::bakingCompleted);
-        }
-    }
 
     public static void install() {
         WorldSystem.load();
         WorldHooks.openPanel = WorldClient::openWorldPanel;
         WorldHooks.openDiffuser = DiffuserScreen::open;
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::scroll);
-        MinecraftForge.EVENT_BUS.addListener(ClientToolInput::tick);
-        MinecraftForge.EVENT_BUS.addListener(WorldClient::onLogin);
-        MinecraftForge.EVENT_BUS.addListener(WorldClient::onLogout);
-        MinecraftForge.EVENT_BUS.addListener(DiffuserClient::draw);
-        MinecraftForge.EVENT_BUS.addListener(NodeTool::draw);
-        MinecraftForge.EVENT_BUS.addListener(OpenBoundaryRenderer::draw);
-        MinecraftForge.EVENT_BUS.addListener(InfoPointTool::draw);
-        MinecraftForge.EVENT_BUS.addListener(PathContinuation::key);
-        MinecraftForge.EVENT_BUS.addListener(NodeTool::tick);
-        MinecraftForge.EVENT_BUS.addListener(NodeTool::key);
-        MinecraftForge.EVENT_BUS.addListener(WandLaser::draw);
-        MinecraftForge.EVENT_BUS.addListener(PasteEffects::draw);
-        MinecraftForge.EVENT_BUS.addListener(ToolParticles::tick);
-        MinecraftForge.EVENT_BUS.addListener(CrowdNavigation::tick);
-        MinecraftForge.EVENT_BUS.addListener(ClientCrowdStore::tick);
-        MinecraftForge.EVENT_BUS.addListener(YsmClientModels::tick);
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, YsmClientModels::hideNameTag);
-        MinecraftForge.EVENT_BUS.addListener(ToolMotion::advance);
-        MinecraftForge.EVENT_BUS.addListener(DwellHud::render);
-        MinecraftForge.EVENT_BUS.addListener(ToolAim::beginFrame);
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> onLogin(client));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> onLogout());
+        ClientTickEvents.START_CLIENT_TICK.register(client -> NodeTool.tick());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ClientToolInput.tick();
+            ToolParticles.tick();
+            CrowdNavigation.tick();
+            ClientCrowdStore.tick();
+            YsmClientModels.tick();
+        });
+        WorldRenderEvents.START.register(context -> {
+            ToolMotion.advance();
+            ToolAim.beginFrame();
+        });
+        WorldRenderEvents.AFTER_ENTITIES.register(context -> {
+            DiffuserClient.draw(context);
+            NodeTool.draw(context);
+            OpenBoundaryRenderer.draw(context);
+            WandLaser.draw(context);
+        });
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(InfoPointTool::draw);
+        WorldRenderEvents.LAST.register(PasteEffects::draw);
+        HudRenderCallback.EVENT.register((graphics, tickDelta) -> DwellHud.render(graphics));
         WorldSystem.onRuntimeReset = WorldClient::clear;
     }
 
-    private static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
+    private static void onLogin(Minecraft client) {
         ClientCrowdStore.resetSession();
-        ClientCrowdStore.openWorld(Minecraft.getInstance());
+        ClientCrowdStore.openWorld(client);
         ClientSkinPacks.reload();
     }
-    private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+
+    private static void onLogout() {
         NodeTool.clear();
         PathContinuation.clear();
         PointCoverage.clear();

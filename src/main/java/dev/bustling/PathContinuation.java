@@ -5,10 +5,9 @@ import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.InputEvent;
 import org.lwjgl.glfw.GLFW;
 
-final class PathContinuation {
+public final class PathContinuation {
     private record End(CrowdData.Emitter row, int index) {}
     private static boolean reverse;
     private static CrowdEdits.Key selected;
@@ -108,7 +107,7 @@ final class PathContinuation {
         var row = SelectionTool.activePath;
         if (row == null || row.path == null) return List.of();
         var path = NodeGeometry.path(row);
-        return flipped(row) ? ForgeJdk.reversed(path) : path;
+        return flipped(row) ? Java17.reversed(path) : path;
     }
 
     static void finish(CrowdData.Emitter row) {
@@ -166,12 +165,12 @@ final class PathContinuation {
                 && ((mods & GLFW.GLFW_MOD_CONTROL) != 0 || Screen.hasControlDown());
     }
 
-    static void key(InputEvent.Key event) {
+    public static void key(int key, int action, int modifiers) {
         var mc = Minecraft.getInstance();
-        if (event.getAction() != GLFW.GLFW_PRESS || mc.screen != null || mc.player == null || mc.level == null
+        if (action != GLFW.GLFW_PRESS || mc.screen != null || mc.player == null || mc.level == null
                 || ToolConfig.mode != ToolConfig.Mode.PATH || !ToolItems.isRegion(mc.player.getMainHandItem())
-                || !shortcut(event.getKey(), event.getModifiers())) return;
-        step(event.getKey() == GLFW.GLFW_KEY_Y);
+                || !shortcut(key, modifiers)) return;
+        step(key == GLFW.GLFW_KEY_Y);
     }
 
     static void step(boolean redo) {

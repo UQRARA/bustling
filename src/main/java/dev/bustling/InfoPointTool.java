@@ -11,7 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import org.joml.Matrix4f;
 
 final class InfoPointTool {
@@ -114,9 +114,8 @@ final class InfoPointTool {
         return nearest == null ? pick(mc, ToolAim.layoutRay(mc.player, ToolAim.REACH)) : nearest;
     }
 
-    static void draw(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
-                || !LayoutFilter.shows(LayoutFilter.Kind.POINT) || !ToolAim.holdingTool()
+    static void draw(WorldRenderContext event) {
+        if (!LayoutFilter.shows(LayoutFilter.Kind.POINT) || !ToolAim.holdingTool()
                 || !RenderPolicy.allowToolRender()) return;
         var mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
@@ -124,8 +123,8 @@ final class InfoPointTool {
         var item = ToolAim.activeTool(mc);
         boolean deleting = item == ToolItems.Kind.POINT && deleting();
         var hovered = item == ToolItems.Kind.POINT ? target(mc) : null;
-        var camera = event.getCamera().getPosition();
-        var pose = event.getPoseStack();
+        var camera = event.camera().getPosition();
+        var pose = event.matrixStack();
         var buffers = mc.renderBuffers().bufferSource();
         var layer = RenderType.debugQuads();
         var labels = new ArrayList<Label>();
@@ -152,7 +151,7 @@ final class InfoPointTool {
             var text = Component.literal(unreachable ? Texts.tr("point.unreachable_label", title) : title)
                     .withStyle(ChatFormatting.BOLD);
             float half = mc.font.width(text) / 2f;
-            float scale = (float)ForgeJdk.clamp(.032 + .00115 * (Math.sqrt(distance) - 4), .032, .061);
+            float scale = (float)Java17.clamp(.032 + .00115 * (Math.sqrt(distance) - 4), .032, .061);
             pose.pushPose();
             pose.translate(x, a[1] + .80 - camera.y, z);
             pose.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());

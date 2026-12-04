@@ -90,7 +90,7 @@ final class PlannerInspector {
 
     private CrowdData.Emitter.MobWeight model() {
         var values = models();
-        return values.isEmpty() ? null : values.get(ForgeJdk.clamp(modelIndex, 0, values.size() - 1));
+        return values.isEmpty() ? null : values.get(Java17.clamp(modelIndex, 0, values.size() - 1));
     }
 
     private void setWeight(double value) {
@@ -125,7 +125,7 @@ final class PlannerInspector {
         }
         appearance.active = entities.active = ground.active = device.active = ready;
         var options = objectControls ? models() : List.<CrowdData.Emitter.MobWeight>of();
-        var model = options.isEmpty() ? null : options.get(ForgeJdk.clamp(modelIndex, 0, options.size() - 1));
+        var model = options.isEmpty() ? null : options.get(Java17.clamp(modelIndex, 0, options.size() - 1));
         screen.placeSidebarWidget(previous, y + 81, model != null);
         screen.placeSidebarWidget(next, y + 81, model != null);
         screen.placeSidebarWidget(weight, y + 100, model != null);

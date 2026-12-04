@@ -25,9 +25,9 @@ final class PackPreview {
         int w = Math.min(104, g.guiWidth() - 2 * MARGIN);
         int h = Math.min(111, g.guiHeight() - 2 * MARGIN);
         if (w < 48 || h < 54) return false;
-        int left = ForgeJdk.clamp(mouseX + GAP + w <= g.guiWidth() - MARGIN ? mouseX + GAP : mouseX - GAP - w,
+        int left = Java17.clamp(mouseX + GAP + w <= g.guiWidth() - MARGIN ? mouseX + GAP : mouseX - GAP - w,
                 MARGIN, g.guiWidth() - w - MARGIN);
-        int top = ForgeJdk.clamp(mouseY + GAP + h <= g.guiHeight() - MARGIN ? mouseY + GAP : mouseY - GAP - h,
+        int top = Java17.clamp(mouseY + GAP + h <= g.guiHeight() - MARGIN ? mouseY + GAP : mouseY - GAP - h,
                 MARGIN, g.guiHeight() - h - MARGIN);
         g.flush();
         var pose = g.pose();

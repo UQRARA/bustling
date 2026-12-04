@@ -1,27 +1,26 @@
 package dev.bustling;
 
 import java.nio.file.Path;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 /** Optional integration whose method bindings are specific to this YSM release. */
 final class YsmSupport {
     static final String PACKAGE = "com.elfmcys.yesstevemodel.";
-    static final String VERSION = "2.6.5-neoforge+mc1.21.1";
+    static final String VERSION = "2.6.5-fabric+mc1.20.1";
     private static Boolean available;
 
     private YsmSupport() {}
 
     static Path customFolder() {
-        return FMLPaths.CONFIGDIR.get().resolve("yes_steve_model/custom");
+        return FabricLoader.getInstance().getConfigDir().resolve("yes_steve_model/custom");
     }
 
     static synchronized boolean available() {
         if (available != null) return available;
         available = false;
-        var mod = ModList.get().getModContainerById("yes_steve_model");
+        var mod = FabricLoader.getInstance().getModContainer("yes_steve_model");
         if (mod.isEmpty()) return false;
-        if (!VERSION.equals(mod.get().getModInfo().getVersion().toString())) {
+        if (!VERSION.equals(mod.get().getMetadata().getVersion().getFriendlyString())) {
             Bustling.LOGGER.info("Bustling YSM integration supports {}", VERSION);
             return false;
         }

@@ -114,7 +114,7 @@ final class CrowdLoadouts {
     }
 
     static List<Choice> setPercent(List<Choice> row, int index, int value) {
-        int percent = ForgeJdk.clamp(value, 0, 100);
+        int percent = Java17.clamp(value, 0, 100);
         if (!row.isEmpty() && cell(row, index).percent == percent) return row;
         return distribute(editable(row), index, percent);
     }

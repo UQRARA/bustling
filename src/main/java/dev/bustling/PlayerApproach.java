@@ -10,7 +10,7 @@ final class PlayerApproach {
     private PlayerApproach() {}
 
     static double displacement(double distance, double maxStep) {
-        return ForgeJdk.clamp(HOLD_DISTANCE - distance, -maxStep, maxStep);
+        return Java17.clamp(HOLD_DISTANCE - distance, -maxStep, maxStep);
     }
 
     static boolean seesDirection(double yaw, double x, double z, boolean tracking) {
@@ -34,7 +34,7 @@ final class PlayerApproach {
     static boolean allowsStep(double x, double z, double dx, double dz) {
         double lengthSquared = dx * dx + dz * dz;
         if (lengthSquared == 0) return true;
-        double towardClosest = ForgeJdk.clamp(-(x * dx + z * dz) / lengthSquared, 0, 1);
+        double towardClosest = Java17.clamp(-(x * dx + z * dz) / lengthSquared, 0, 1);
         double nearestX = x + towardClosest * dx;
         double nearestZ = z + towardClosest * dz;
         double minimumSquared = Math.min(HOLD_DISTANCE * HOLD_DISTANCE, x * x + z * z);

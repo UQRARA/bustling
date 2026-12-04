@@ -1,11 +1,11 @@
 package dev.bustling;
 
 import net.minecraft.network.FriendlyByteBuf;
-import dev.bustling.ForgePackets.Codec;
-import dev.bustling.ForgePackets.Type;
-import dev.bustling.ForgePackets.Payload;
+import dev.bustling.FabricPackets.Codec;
+import dev.bustling.FabricPackets.Type;
+import dev.bustling.FabricPackets.Payload;
 import net.minecraft.resources.ResourceLocation;
-import dev.bustling.ForgePackets.Registrar;
+import dev.bustling.FabricPackets.Registrar;
 
 public record DiffuserPowerPayload(String deviceId, boolean powered) implements Payload {
     public static final Type<DiffuserPowerPayload> TYPE = new Type<>(DiffuserPowerPayload.class, new ResourceLocation("bustling", "diffuser_power"));

@@ -21,9 +21,6 @@ import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
-import net.minecraftforge.client.event.RenderNameTagEvent;
-import net.minecraftforge.eventbus.api.Event;
 
 public final class YsmClientModels {
     private static final String PREFIX = "bustling:ysm_model/";
@@ -144,8 +141,8 @@ public final class YsmClientModels {
         return model == null ? null : model.listing();
     }
 
-    static void tick(ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void tick() {
+
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != level) {
@@ -175,7 +172,7 @@ public final class YsmClientModels {
 
     private static void refreshCatalog(Player viewer, String language) throws ReflectiveOperationException {
         Map<?, ?> catalog = (Map<?, ?>) api.catalog().invoke(null);
-        Object access = ((Optional<?>) api.permissions().invoke(null, viewer)).orElse(null);
+        Object access = ((Optional<?>) api.permissions().invoke(viewer)).orElse(null);
         Set<?> permissions = access == null ? Set.of() : (Set<?>) api.allowedModelIds().invoke(access);
         if (catalog == lastCatalog && permissions.equals(lastPermissions) && language.equals(lastLanguage)) return;
         Map<String, Model> next = new LinkedHashMap<>();
@@ -242,7 +239,7 @@ public final class YsmClientModels {
         if (proxy == null || !proxy.model.equals(model)) {
             try {
                 RemotePlayer player = new CrowdPlayer(level);
-                Object attachment = ((Optional<?>) api.attachment().invoke(null, player)).orElse(null);
+                Object attachment = ((Optional<?>) api.attachment().invoke(player)).orElse(null);
                 if (attachment == null) return null;
                 api.select().invoke(attachment, model.id(), model.texture());
                 proxy = new Proxy(model, player);
@@ -284,29 +281,27 @@ public final class YsmClientModels {
         if (entity.isSprinting() != sprinting) entity.setSprinting(sprinting);
     }
 
-    static void hideNameTag(RenderNameTagEvent event) {
-        if (event.getEntity() instanceof CrowdPlayer) event.setResult(Event.Result.DENY);
-    }
+    public static boolean isCrowdPlayer(Entity entity) { return entity instanceof CrowdPlayer; }
 
     private record Bindings(Method catalog, Method metadata, Method restricted, Method permissions,
                             Method allowedModelIds, Method displayName, Method modelProperties, Method defaultTexture,
                             Method attachment, Method select) {
         static Bindings load() throws ReflectiveOperationException {
-            // YSM 2.6.5's model picker and MinecraftForge player-render layer use these same methods.
-            String primary = "oOo0OO0O0o000OO0O000oo0o";
-            String secondary = "oOoo00O0o0oO0o0oO00OO0O0";
-            var library = YsmSupport.type("oo0o0Oooo0OOO00OOo0OO000");
-            var container = YsmSupport.type("o0o0o00oo0OO0o000OOo0oo0");
-            var permissions = YsmSupport.type("OOo0o0000Ooo0o00OO0oOOoO");
-            var attachment = YsmSupport.type("OoooO0OO0000O00oo0Oo00OO");
-            Method data = container.getMethod("OoooO0OO0000O00oo0Oo00OO");
+            // This Fabric release exposes the ownership and model components through its entity interface.
+            String primary = "OoOo0OooO0OOO0Oo00000o00";
+            String secondary = "OoooO000OO0OoO0o0o0ooooO";
+            var library = YsmSupport.type("Oo0OOOo00Oo00000o0oOoOoo");
+            var container = YsmSupport.type("o0Oo00oooo0OO0oO0oooOOOo");
+            var ownerModels = YsmSupport.type("Ooo0OOoO0oooOoO0OoOo0Oo0");
+            var entityComponents = YsmSupport.type("OOOOo00O0OOOOooO0o00OooO");
+            var attachment = YsmSupport.type("ooO0OOoo0o0OoO00oOO0o0o0");
+            Method data = container.getMethod("OO0OOo0o0oOOOOoOO00O0o0O");
             Method properties = container.getMethod(primary);
             return new Bindings(library.getMethod(secondary), data, data.getReturnType().getMethod(secondary),
-                    permissions.getMethod(primary, Player.class),
-                    permissions.getMethod(primary),
+                    entityComponents.getMethod("o0OOoooO000O0O0oo0O0o00o"), ownerModels.getMethod(primary),
                     container.getMethod(primary, String.class), properties,
-                    properties.getReturnType().getMethod("ooOooOO0oO00o00o0o0oOOoO"),
-                    attachment.getMethod(secondary, Player.class),
+                    properties.getReturnType().getMethod("O00oOOOo0ooOoo0o00o00OoO"),
+                    entityComponents.getMethod("o00O00o0Oo0O0oOO00oOOOO0"),
                     attachment.getMethod(primary, String.class, String.class));
         }
     }

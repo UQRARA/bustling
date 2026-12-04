@@ -99,7 +99,7 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     @Override protected void buildWidgets() {
-        sideW = ForgeJdk.clamp(panelW / 3, 106, 180);
+        sideW = Java17.clamp(panelW / 3, 106, 180);
         sideX = px(panelW - sideW - 6);
         mapX = px(6);
         mapY = py(49);
@@ -181,7 +181,7 @@ final class MapPlannerScreen extends UiScreen {
         if (maximum <= 0) return true;
         int next = delta > 0 ? 0 : maximum;
         for (int row : sidebarRows) {
-            int offset = ForgeJdk.clamp(row - sidebarTop, 0, maximum);
+            int offset = Java17.clamp(row - sidebarTop, 0, maximum);
             if (delta > 0 && offset < sidebarScroll) next = Math.max(next, offset);
             else if (delta < 0 && offset > sidebarScroll) next = Math.min(next, offset);
         }
@@ -213,7 +213,7 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     private void changeCeiling(int value) {
-        ceiling = ForgeJdk.clamp(value, bottomY(), topY());
+        ceiling = Java17.clamp(value, bottomY(), topY());
         if (!drawing() && (draft != null && !hasExposedPoint(preview)
                 || diffuserId != null && !hasExposedPoint(row(diffuserId)))) {
             draft = null;
@@ -244,7 +244,7 @@ final class MapPlannerScreen extends UiScreen {
         if (draft == null) return;
         double max = maxRadius();
         if (max < NodeGeometry.MIN_RADIUS || !ClientCrowdStore.planningReady()) return;
-        double radius = value == 0 ? 0 : ForgeJdk.clamp(value, NodeGeometry.MIN_RADIUS, max);
+        double radius = value == 0 ? 0 : Java17.clamp(value, NodeGeometry.MIN_RADIUS, max);
         if (selectedNode >= 0) setRadiusAt(selectedNode, radius);
         else {
             List<double[]> controls = NodeGeometry.controls(preview);
@@ -780,8 +780,8 @@ final class MapPlannerScreen extends UiScreen {
         String type = tr("point." + InfoPoints.type(hovered).key());
         String text = fit(reachable ? type : tr("point.unreachable_label", type), mapW - 10);
         int w = font.width(text);
-        int x = ForgeJdk.clamp(sx(hovered.a[0]) + 9, mapX + 3, Math.max(mapX + 3, mapX + mapW - w - 7));
-        int y = ForgeJdk.clamp(sy(hovered.a[2]) - 6, mapY + 3, Math.max(mapY + 3, mapY + mapH - 16));
+        int x = Java17.clamp(sx(hovered.a[0]) + 9, mapX + 3, Math.max(mapX + 3, mapX + mapW - w - 7));
+        int y = Java17.clamp(sy(hovered.a[2]) - 6, mapY + 3, Math.max(mapY + 3, mapY + mapH - 16));
         g.fill(x - 3, y - 2, x + w + 3, y + 11, 0xf21a222b);
         g.drawString(font, text, x, y, reachable ? 0xfff9f9ff : 0xff000000 | InfoPoints.UNREACHABLE_COLOR, false);
     }
@@ -847,9 +847,9 @@ final class MapPlannerScreen extends UiScreen {
         if (scrollSidebar(x, y, vertical)) return true;
         if (!overMap(x, y) || vertical == 0) return super.mouseScrolled(x, y, vertical);
         double anchorX = worldX(x), anchorZ = worldZ(y);
-        zoom = ForgeJdk.clamp(zoom * Math.pow(1.25, vertical), MIN_ZOOM, MAX_ZOOM);
-        centerX = ForgeJdk.clamp(centerX + anchorX - worldX(x), -WORLD_LIMIT, WORLD_LIMIT);
-        centerZ = ForgeJdk.clamp(centerZ + anchorZ - worldZ(y), -WORLD_LIMIT, WORLD_LIMIT);
+        zoom = Java17.clamp(zoom * Math.pow(1.25, vertical), MIN_ZOOM, MAX_ZOOM);
+        centerX = Java17.clamp(centerX + anchorX - worldX(x), -WORLD_LIMIT, WORLD_LIMIT);
+        centerZ = Java17.clamp(centerZ + anchorZ - worldZ(y), -WORLD_LIMIT, WORLD_LIMIT);
         return true;
     }
 
@@ -1199,7 +1199,7 @@ final class MapPlannerScreen extends UiScreen {
         if (draft == null || !ClientCrowdStore.planningReady()) return;
         if (draft.branchAt == null && draft.nodes.size() >= 3) {
             double[] first = draft.nodes.get(0);
-            if (Math.hypot(first[0] - wx, first[2] - wz) < ForgeJdk.clamp(5 / zoom, .55, 2)) {
+            if (Math.hypot(first[0] - wx, first[2] - wz) < Java17.clamp(5 / zoom, .55, 2)) {
                 draft.closed = true;
                 gestureChanged = true;
                 finishAfterRelease = true;
@@ -1219,11 +1219,11 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     private double insertionSpacing() {
-        return ForgeJdk.clamp(NODE_PICK_PIXELS / zoom, PlannerLayout.INSERT_SPACING, 3);
+        return Java17.clamp(NODE_PICK_PIXELS / zoom, PlannerLayout.INSERT_SPACING, 3);
     }
 
     private boolean onLine(LayoutSegments.Hit edge) {
-        double tolerance = ForgeJdk.clamp(7 / zoom, .25, 2.5);
+        double tolerance = Java17.clamp(7 / zoom, .25, 2.5);
         return edge != null && edge.distanceSquared() <= tolerance * tolerance;
     }
 
@@ -1318,14 +1318,14 @@ final class MapPlannerScreen extends UiScreen {
 
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
         if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE && panning) {
-            centerX = ForgeJdk.clamp(centerX - dx / zoom, -WORLD_LIMIT, WORLD_LIMIT);
-            centerZ = ForgeJdk.clamp(centerZ - dy / zoom, -WORLD_LIMIT, WORLD_LIMIT);
+            centerX = Java17.clamp(centerX - dx / zoom, -WORLD_LIMIT, WORLD_LIMIT);
+            centerZ = Java17.clamp(centerZ - dy / zoom, -WORLD_LIMIT, WORLD_LIMIT);
             return true;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && selectionPress) {
             boxing |= Math.hypot(x - pressX, y - pressY) >= BOX_DRAG_PIXELS;
-            boxX = ForgeJdk.clamp(x, mapX, mapX + mapW);
-            boxY = ForgeJdk.clamp(y, mapY, mapY + mapH);
+            boxX = Java17.clamp(x, mapX, mapX + mapW);
+            boxY = Java17.clamp(y, mapY, mapY + mapH);
             return true;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && dragNode >= 0 && draft != null) {
@@ -1348,7 +1348,7 @@ final class MapPlannerScreen extends UiScreen {
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && selectionPress) {
             selectionPress = false;
-            if (boxing) selectBox(ForgeJdk.clamp(x, mapX, mapX + mapW), ForgeJdk.clamp(y, mapY, mapY + mapH));
+            if (boxing) selectBox(Java17.clamp(x, mapX, mapX + mapW), Java17.clamp(y, mapY, mapY + mapH));
             else if (overMap(x, y)) {
                 boxSelection.clear();
                 var point = !insert && nodeAction == NodeAction.NONE ? pointAt(x, y) : null;

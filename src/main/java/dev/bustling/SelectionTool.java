@@ -12,8 +12,9 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RegisterClientCommandsEvent;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
+import com.mojang.brigadier.CommandDispatcher;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 
 public final class SelectionTool {
    private static final List<double[]> AREA_POINTS = new ArrayList<>();
@@ -103,8 +104,8 @@ public final class SelectionTool {
       }
    }
 
-   public static void onTick(ClientTickEvent var0) {
-        if (var0.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+   public static void onTick() {
+
 
       if (WorldSystem.enabled) {
          Minecraft var1 = Minecraft.getInstance();
@@ -313,7 +314,7 @@ public final class SelectionTool {
    private static void feedback(Minecraft var0, String var1) {
    }
 
-   public static void onRenderGui(net.minecraftforge.client.event.RenderGuiEvent.Post var0) {
+   public static void onRenderGui(GuiGraphics var0) {
       ToolHud.onRenderGui(var0);
    }
 
@@ -465,14 +466,14 @@ public final class SelectionTool {
       }
    }
 
-   public static void onRegisterCommands(RegisterClientCommandsEvent var0) {
-      var0.getDispatcher()
+   public static void onRegisterCommands(CommandDispatcher<FabricClientCommandSource> commands) {
+      commands
          .register(
-            (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)Commands.literal(
+            (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)ClientCommandManager.literal(
                                     "bustling"
                                  )
                                  .then(
-                                    Commands.literal("reload")
+                                    ClientCommandManager.literal("reload")
                                        .executes(
                                           var0x -> {
                                              CrowdData.load();
@@ -489,7 +490,7 @@ public final class SelectionTool {
                                           }
                                        )
                                  ))
-                              .then(Commands.literal("clear").executes(var0x -> {
+                              .then(ClientCommandManager.literal("clear").executes(var0x -> {
                                  CrowdData.clear();
                                  AREA_POINTS.clear();
                                  endPath();
@@ -497,7 +498,7 @@ public final class SelectionTool {
                                  return 1;
                               })))
                            .then(
-                              Commands.literal("list")
+                              ClientCommandManager.literal("list")
                                  .executes(
                                     var0x -> {
                                        quiet(
@@ -510,18 +511,18 @@ public final class SelectionTool {
                                     }
                                  )
                            ))
-                        .then(Commands.literal("endpath").executes(var0x -> {
+                        .then(ClientCommandManager.literal("endpath").executes(var0x -> {
                            endPath();
                            quiet(() -> Component.literal(Texts.tr("debug.path_ended")), false);
                            return 1;
                         })))
-                     .then(Commands.literal("count").then(Commands.argument("n", IntegerArgumentType.integer(0, 5000)).executes(var0x -> {
+                     .then(ClientCommandManager.literal("count").then(ClientCommandManager.argument("n", IntegerArgumentType.integer(0, 5000)).executes(var0x -> {
                         ToolConfig.density = Math.max(1, Math.min(200, IntegerArgumentType.getInteger(var0x, "n")));
                         ToolConfig.save();
                         quiet(() -> Component.literal(Texts.tr("debug.density", ToolConfig.density)), false);
                         return 1;
                      }))))
-                  .then(Commands.literal("demo").executes(var0x -> {
+                  .then(ClientCommandManager.literal("demo").executes(var0x -> {
                      int var1 = CrowdDemo.spawn();
                      if (var1 <= 0) {
                         return 0;
@@ -530,7 +531,7 @@ public final class SelectionTool {
                         return 1;
                      }
                   })))
-               .then(Commands.literal("test").executes(var0x -> {
+               .then(ClientCommandManager.literal("test").executes(var0x -> {
                   Minecraft var1 = Minecraft.getInstance();
                   if (var1.player != null) {
                      double var2 = var1.player.getX();

@@ -11,7 +11,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.InputEvent.InteractionKeyMappingTriggered;
 import org.joml.Matrix4f;
 
 public final class PolygonTool {
@@ -39,28 +38,6 @@ public final class PolygonTool {
 
    public static boolean keepPrivatePath() {
       return SelectionTool.activePath != null && SelectionTool.activePath.path != null && SelectionTool.activePath.path.size() < 2;
-   }
-
-   public static boolean onUse(InteractionKeyMappingTriggered var0) {
-      Minecraft var1 = Minecraft.getInstance();
-      if (!var0.isUseItem() || var1.screen != null || var1.player == null || !ToolItems.isRegion(var1.player.getMainHandItem())) {
-         return false;
-      } else if (ToolConfig.mode != ToolConfig.Mode.AREA && ToolConfig.mode != ToolConfig.Mode.PATH) {
-         return false;
-      } else if (var0.getHand() == InteractionHand.OFF_HAND) {
-         var0.setCanceled(true);
-         var0.setSwingHand(false);
-         return true;
-      } else {
-         boolean var2 = ToolConfig.mode == ToolConfig.Mode.AREA ? !draft().isEmpty() : SelectionTool.activePath != null || Screen.hasAltDown();
-         if (var2 && closeOrOptions(var1.player)) {
-            var0.setCanceled(true);
-            var0.setSwingHand(false);
-            return true;
-         } else {
-            return false;
-         }
-      }
    }
 
    public static boolean addPoint(Vec3 var0) {

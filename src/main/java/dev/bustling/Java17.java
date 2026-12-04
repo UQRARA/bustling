@@ -4,8 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public final class ForgeJdk {
-    private ForgeJdk() {}
+public final class Java17 {
+    private Java17() {}
 
     public static int clamp(long value, int min, int max) { return (int) Math.max(min, Math.min(value, max)); }
     public static long clamp(long value, long min, long max) { return Math.max(min, Math.min(value, max)); }

@@ -4,18 +4,13 @@ import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.network.FriendlyByteBuf;
-import dev.bustling.ForgePackets.Codec;
-import dev.bustling.ForgePackets.Type;
-import dev.bustling.ForgePackets.Payload;
+import dev.bustling.FabricPackets.Codec;
+import dev.bustling.FabricPackets.Type;
+import dev.bustling.FabricPackets.Payload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.IEventBus;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.server.ServerStartedEvent;
-import net.minecraftforge.event.server.ServerStoppedEvent;
-import dev.bustling.ForgePackets;
-import dev.bustling.ForgePackets.Registrar;
+import dev.bustling.FabricPackets;
+import dev.bustling.FabricPackets.Registrar;
 
 /** Server-authoritative catalog, negotiated independently of layout synchronization. */
 public final class SkinPackNetwork {
@@ -23,18 +18,17 @@ public final class SkinPackNetwork {
 
     private SkinPackNetwork() {}
 
-    public static void init(IEventBus modBus) {
-        register(ForgePackets.registration());
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, YsmModelImports::prepare);
-        MinecraftForge.EVENT_BUS.addListener(SkinPackNetwork::load);
-        MinecraftForge.EVENT_BUS.addListener(SkinPackNetwork::clear);
+    public static void init() {
+        register(FabricPackets.registration());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> load());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> clear());
     }
 
-    private static void load(ServerStartedEvent event) {
+    private static void load() {
         serverPacks = SkinPackFiles.load();
     }
 
-    private static void clear(ServerStoppedEvent event) {
+    private static void clear() {
         serverPacks = List.of();
     }
 
@@ -44,9 +38,9 @@ public final class SkinPackNetwork {
     }
 
     static void sendTo(ServerPlayer player) {
-        if (player.connection == null || !ForgePackets.remote(player.connection.connection)) return;
+        if (!FabricPackets.canSend(player, Packet.TYPE)) return;
         for (SkinPackFiles.Pack pack : serverPacks) {
-            ForgePackets.sendToPlayer(player, new Packet(pack));
+            FabricPackets.sendToPlayer(player, new Packet(pack));
         }
     }
 

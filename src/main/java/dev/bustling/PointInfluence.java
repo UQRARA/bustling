@@ -134,14 +134,14 @@ final class PointInfluence {
         double dx = nx - x, dz = nz - z;
         double squared = dx * dx + dz * dz;
         if (squared < 1e-8) return false;
-        double at = ForgeJdk.clamp(((point.a[0] - x) * dx + (point.a[2] - z) * dz) / squared, 0, 1);
+        double at = Java17.clamp(((point.a[0] - x) * dx + (point.a[2] - z) * dz) / squared, 0, 1);
         return distance(point, x + dx * at, z + dz * at) < radius - .02;
     }
 
     static Aim avoidance(CrowdData.Emitter group, double x, double y, double z, double r, double vx, double vz) {
         double speed = Math.hypot(vx, vz);
         if (speed < .01) return null;
-        double ahead = ForgeJdk.clamp(speed * .8, 1.2, 2.8);
+        double ahead = Java17.clamp(speed * .8, 1.2, 2.8);
         CrowdData.Emitter best = null;
         double gap = Double.POSITIVE_INFINITY;
         for (var point : local(group, x, z)) {
@@ -160,7 +160,7 @@ final class PointInfluence {
         int direction = visit.side(point, ax * vz - az * vx, index);
         double ux = ax / length, uz = az / length;
         double ring = Math.max(length, avoidedRadius(point) + r) + .65;
-        double tangent = ForgeJdk.clamp(ring * .65, 1.25, 2.3);
+        double tangent = Java17.clamp(ring * .65, 1.25, 2.3);
         return new Aim(point, point.a[0] + ux * ring - uz * direction * tangent,
                 point.a[2] + uz * ring + ux * direction * tangent);
     }
@@ -223,7 +223,7 @@ final class PointInfluence {
         double across = dx * uz - dz * ux;
         double radius = InfoPoints.radius(point);
         if (along < 0 || Math.abs(across) >= radius + Math.min(1, radius * .3)) return null;
-        double lane = ForgeJdk.clamp(across, -radius * .85, radius * .85);
+        double lane = Java17.clamp(across, -radius * .85, radius * .85);
         double correction = Math.abs(across) < radius * .94 ? 0 : across - lane;
         double length = along + Math.sqrt(radius * radius - lane * lane);
         for (double extra : GUIDE_END) {

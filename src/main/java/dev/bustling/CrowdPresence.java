@@ -8,7 +8,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 /** Tracks the view of live actors for population changes caused by weather and time of day. */
 final class CrowdPresence {
@@ -32,15 +32,15 @@ final class CrowdPresence {
         level = null;
     }
 
-    static void begin(RenderLevelStageEvent event) {
+    static void begin(WorldRenderContext event) {
         CrowdRenderSpace.clear();
         ClientLevel current = Minecraft.getInstance().level;
         if (level != current) {
             clear();
             level = current;
         }
-        frustum = event.getFrustum();
-        if (current != null) CrowdNavigation.beginFrame(event.getPartialTick());
+        frustum = event.frustum();
+        if (current != null) CrowdNavigation.beginFrame(event.tickDelta());
         frame++;
         if (!WorldSystem.environmentEnabled) {
             VISIBLE.clear();

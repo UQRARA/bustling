@@ -1,64 +1,52 @@
 package dev.bustling;
 
-import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import net.minecraft.commands.CommandSourceStack;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.minecraft.commands.Commands;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.eventbus.api.IEventBus;
-import net.minecraftforge.fml.loading.FMLEnvironment;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.RegisterCommandsEvent;
-import net.minecraftforge.registries.DeferredRegister;
 
-/** Only aliases are added to vanilla registries. Tools and devices use existing vanilla entries. */
 public final class WorldItems {
     private WorldItems() {}
 
-    public static void register(IEventBus bus) {
-        if (FMLEnvironment.dist.isClient()) registerToolsTab(bus);
-        DiffuserPowerPayload.register(ForgePackets.registration());
-        LayoutPayloads.register(ForgePackets.registration());
-        MinecraftForge.EVENT_BUS.addListener(WorldItems::registerCommands);
-        MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, DeviceBlocks::drop);
-        MinecraftForge.EVENT_BUS.addListener(ServerCrowdStore::flushDevicePower);
-        MinecraftForge.EVENT_BUS.addListener(ServerCrowdStore::checkpointIdle);
-        MinecraftForge.EVENT_BUS.addListener(CrowdStructureLayouts::reload);
-        MinecraftForge.EVENT_BUS.addListener(CrowdStructureLayouts::tick);
-        MinecraftForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopping);
-        MinecraftForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopped);
-    }
-
-    private static void registerToolsTab(IEventBus bus) {
-        var tabs = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, "bustling");
-        tabs.register("tools", () -> CreativeModeTab.builder()
-                .title(Component.translatableWithFallback("itemGroup.bustling", "Bustling"))
-                .icon(ToolItems.Kind.REGION::stack)
-                .displayItems((parameters, output) -> addTools(output))
-                .build());
-        tabs.register(bus);
-    }
-
-    private static void addTools(CreativeModeTab.Output output) {
-        for (ToolItems.Kind kind : ToolItems.Kind.values()) {
-            output.accept(kind.stack(), CreativeModeTab.TabVisibility.PARENT_TAB_ONLY);
-        }
-    }
-
-    private static void registerCommands(RegisterCommandsEvent event) {
-        LiteralArgumentBuilder<CommandSourceStack> give = Commands.literal("give")
-                .requires(source -> source.hasPermission(2));
-        for (ToolItems.Kind kind : ToolItems.Kind.values()) {
-            give.then(Commands.literal(kind.id).executes(ctx -> {
-                ServerPlayer player = ctx.getSource().getPlayerOrException();
-                ItemStack stack = kind.stack();
-                if (!player.getInventory().add(stack)) player.drop(stack, false);
-                return 1;
-            }));
-        }
-        event.getDispatcher().register(Commands.literal("bustling").then(give));
+    static void register() {
+        Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, new ResourceLocation("bustling", "tools"),
+                FabricItemGroup.builder()
+                        .title(Component.translatableWithFallback("itemGroup.bustling", "Bustling"))
+                        .icon(ToolItems.Kind.REGION::stack)
+                        .displayItems((parameters, output) -> {
+                            for (var kind : ToolItems.Kind.values()) {
+                                output.accept(kind.stack(), CreativeModeTab.TabVisibility.PARENT_TAB_ONLY);
+                            }
+                        }).build());
+        DiffuserPowerPayload.register(FabricPackets.registration());
+        LayoutPayloads.register(FabricPackets.registration());
+        CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, environment) -> {
+            var give = Commands.literal("give").requires(source -> source.hasPermission(2));
+            for (var kind : ToolItems.Kind.values()) {
+                give.then(Commands.literal(kind.id).executes(context -> {
+                    var player = context.getSource().getPlayerOrException();
+                    var stack = kind.stack();
+                    if (!player.getInventory().add(stack)) player.drop(stack, false);
+                    return 1;
+                }));
+            }
+            dispatcher.register(Commands.literal("bustling").then(give));
+        });
+        PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) ->
+                DeviceBlocks.drop(world, pos, state));
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            ServerCrowdStore.flushDevicePower(server);
+            ServerCrowdStore.checkpointIdle();
+            CrowdStructureLayouts.tick(server);
+        });
+        CrowdStructureLayouts.reload(ResourceManagerHelper.get(PackType.SERVER_DATA));
     }
 }

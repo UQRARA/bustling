@@ -47,7 +47,7 @@ final class LayoutSegments {
             if (range == null) continue;
             double sx = b[0] - a[0], sz = b[2] - a[2], lengthSquared = sx * sx + sz * sz;
             if (lengthSquared < 1e-8) continue;
-            double t = ForgeJdk.clamp(((x - a[0]) * sx + (z - a[2]) * sz) / lengthSquared, range.start(), range.end());
+            double t = Java17.clamp(((x - a[0]) * sx + (z - a[2]) * sz) / lengthSquared, range.start(), range.end());
             double px = a[0] + sx * t, pz = a[2] + sz * t;
             double py = a[1] + (b[1] - a[1]) * t;
             double dx = x - px, dz = z - pz;
@@ -84,7 +84,7 @@ final class LayoutSegments {
             }
             double width = sx * sx + sy * sy + sz * sz - advance * advance;
             double t = width > 1e-8
-                    ? ForgeJdk.clamp((depth * advance - ax * sx - ay * sy - az * sz) / width, min, max)
+                    ? Java17.clamp((depth * advance - ax * sx - ay * sy - az * sz) / width, min, max)
                     : advance >= 0 ? min : max;
             double hitDepth = depth + advance * t;
             double dx = ax + sx * t - direction.x * hitDepth;

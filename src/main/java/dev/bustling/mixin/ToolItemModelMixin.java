@@ -19,8 +19,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ItemRenderer.class)
 public abstract class ToolItemModelMixin {
-    @Shadow public abstract void renderModelLists(BakedModel model, ItemStack stack, int light, int overlay,
-                                                   PoseStack pose, VertexConsumer vertices);
+    @Shadow private void renderModelLists(BakedModel model, ItemStack stack, int light, int overlay,
+                                          PoseStack pose, VertexConsumer vertices) { throw new AssertionError(); }
 
     @Inject(method = "getModel", at = @At("HEAD"), cancellable = true, require = 1)
     private void bustling$useMarkedToolModel(ItemStack stack, Level level, LivingEntity entity, int seed,
@@ -32,6 +32,11 @@ public abstract class ToolItemModelMixin {
     @Inject(method = "renderModelLists", at = @At("HEAD"), cancellable = true, require = 1)
     private void bustling$drawAnimatedPart(BakedModel model, ItemStack stack, int light, int overlay,
                                            PoseStack pose, VertexConsumer vertices, CallbackInfo callback) {
+        if (model instanceof ToolMotion.Assembly assembly) {
+            callback.cancel();
+            for (var pass : assembly.passes()) renderModelLists(pass, stack, light, overlay, pose, vertices);
+            return;
+        }
         if (!(model instanceof ToolMotion.Part part)) return;
         callback.cancel();
         if (!part.visible()) return;

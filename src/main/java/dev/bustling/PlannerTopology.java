@@ -34,7 +34,7 @@ final class PlannerTopology {
         var points = new ArrayList<>(left.points);
         var radii = new HashMap<>(left.radii);
         var junctions = new HashMap<>(left.junctions);
-        boolean sameEnd = same(ForgeJdk.last(left.points), right.points.get(0));
+        boolean sameEnd = same(Java17.last(left.points), right.points.get(0));
         int start = sameEnd ? 1 : 0;
         int offset = points.size() - start;
         points.addAll(right.points.subList(start, right.points.size()));

@@ -30,8 +30,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent.Stage;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import org.joml.Quaternionf;
 
 public final class CrowdRenderer {
@@ -103,9 +102,9 @@ public final class CrowdRenderer {
       return var3;
    }
 
-   public static void onRenderLevel(RenderLevelStageEvent var0) {
+   public static void onRenderLevel(WorldRenderContext var0) {
       if (RenderPolicy.allowRender()) {
-         if (var0.getStage() == Stage.AFTER_ENTITIES) {
+         {
             Minecraft var1 = Minecraft.getInstance();
             if (var1.level != null && var1.player != null) {
                CrowdPresence.begin(var0);
@@ -119,7 +118,7 @@ public final class CrowdRenderer {
                   CachedShadowCaster.beginFrame();
                   double var2 = (System.nanoTime() - T0_NS) / 1.0E9;
                   double var4 = var1.getDeltaFrameTime() / 20.0;
-                  float var6 = var0.getPartialTick();
+                  float var6 = var0.tickDelta();
                   double var7 = 0.0;
                   if (var1.player != null) {
                      double var9 = var1.player.getX() - var1.player.xOld;
@@ -133,8 +132,8 @@ public final class CrowdRenderer {
 
                   GROUND_CACHE.clear();
                   GROUND_ID_CACHE.clear();
-                  Vec3 var65 = var0.getCamera().getPosition();
-                  PoseStack var10 = var0.getPoseStack();
+                  Vec3 var65 = var0.camera().getPosition();
+                  PoseStack var10 = var0.matrixStack();
                   BufferSource var66 = var1.renderBuffers().bufferSource();
                   int var12 = 0;
                   int var13 = 0;
@@ -221,7 +220,7 @@ public final class CrowdRenderer {
                                  if (!(var43 > var70 * var70)) {
                                     float var45 = 0.45F * (float)(var29.size() / 1.875);
                                     if (CrowdPresence.visible(
-                                       var0.getFrustum(),
+                                       var0.frustum(),
                                        new AABB(var30 - var45, var34 - 0.2, var32 - var45, var30 + var45, var34 + var29.size() + 0.2, var32 + var45),
                                        var18,
                                        var29

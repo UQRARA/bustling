@@ -70,7 +70,7 @@ public final class WorldScreen extends UiScreen {
         secondRuleY = panelH - 31;
         footerY = panelH - 19;
         int bodyBottom = showFooter ? secondRuleY - 4 : panelH - 12;
-        int rowPitch = ForgeJdk.clamp((bodyBottom - 26) / 7, 12, 22);
+        int rowPitch = Java17.clamp((bodyBottom - 26) / 7, 12, 22);
         rowHeight = Math.min(18, rowPitch);
         firstY = Math.min(58, bodyBottom - 6 * rowPitch - rowHeight);
         secondY = firstY + rowPitch;

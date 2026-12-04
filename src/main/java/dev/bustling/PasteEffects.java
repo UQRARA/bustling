@@ -15,7 +15,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 public final class PasteEffects {
     private static final ResourceLocation FONT = new ResourceLocation("textures/font/ascii_sga.png");
@@ -61,8 +61,8 @@ public final class PasteEffects {
         return remaining * remaining;
     }
 
-    static void draw(RenderLevelStageEvent event) {
-        if (bursts.isEmpty() || event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+    static void draw(WorldRenderContext event) {
+        if (bursts.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != level) {
             clear();
@@ -92,7 +92,7 @@ public final class PasteEffects {
         if (camera.isDetached()) {
             return player.getEyePosition().add(look.scale(.38)).add(right.scale(sign * .35)).add(up.scale(-.64));
         }
-        double reach = ForgeJdk.clamp(camera.getPosition().distanceTo(destination) / 1.4, .34, 1);
+        double reach = Java17.clamp(camera.getPosition().distanceTo(destination) / 1.4, .34, 1);
         double fov = Math.tan(Math.toRadians(mc.options.fov().get() * .5)) / Math.tan(Math.toRadians(35));
         return camera.getPosition().add(look.scale(.98 * reach))
                 .add(right.scale(sign * .39 * reach * fov)).add(up.scale(-.31 * reach * fov));
@@ -103,9 +103,9 @@ public final class PasteEffects {
         if (emitter.isLine()) return closestEdge(NodeGeometry.path(emitter), hit, false);
         if (CrowdBounds.inside(emitter, hit.x, hit.z, 0)) return hit;
         if (CrowdBounds.polygon(emitter)) return closestEdge(NodeGeometry.polygon(emitter), hit, true);
-        return new Vec3(ForgeJdk.clamp(hit.x, Math.min(emitter.a[0], emitter.b[0]), Math.max(emitter.a[0], emitter.b[0])),
+        return new Vec3(Java17.clamp(hit.x, Math.min(emitter.a[0], emitter.b[0]), Math.max(emitter.a[0], emitter.b[0])),
                 Math.min(emitter.a[1], emitter.b[1]),
-                ForgeJdk.clamp(hit.z, Math.min(emitter.a[2], emitter.b[2]), Math.max(emitter.a[2], emitter.b[2])));
+                Java17.clamp(hit.z, Math.min(emitter.a[2], emitter.b[2]), Math.max(emitter.a[2], emitter.b[2])));
     }
 
     private static Vec3 closestEdge(List<double[]> points, Vec3 hit, boolean closed) {
@@ -118,7 +118,7 @@ public final class PasteEffects {
             Vec3 segment = b.subtract(a);
             double length = segment.lengthSqr();
             if (length < 1.0e-8) continue;
-            double fraction = ForgeJdk.clamp(hit.subtract(a).dot(segment) / length, 0, 1);
+            double fraction = Java17.clamp(hit.subtract(a).dot(segment) / length, 0, 1);
             Vec3 candidate = a.lerp(b, fraction);
             double distance = candidate.distanceToSqr(hit);
             if (distance < best) {
@@ -143,19 +143,19 @@ public final class PasteEffects {
             this.target = target;
             this.side = target.subtract(origin).cross(new Vec3(0, 1, 0)).normalize();
             double distance = target.distanceTo(origin);
-            this.duration = ForgeJdk.clamp(.46 + distance * .012, .48, 1.15);
-            this.height = ForgeJdk.clamp(distance * .065, .16, .9);
+            this.duration = Java17.clamp(.46 + distance * .012, .48, 1.15);
+            this.height = Java17.clamp(distance * .065, .16, .9);
         }
 
         private boolean expired(long now) {
             return firstFrame != 0 && (now - firstFrame) / 1.0e9 > duration + GLYPHS * GLYPH_DELAY;
         }
 
-        private void draw(RenderLevelStageEvent event, VertexConsumer vertices, long now) {
+        private void draw(WorldRenderContext event, VertexConsumer vertices, long now) {
             if (firstFrame == 0) firstFrame = now;
             double age = (now - firstFrame) / 1.0e9;
-            PoseStack pose = event.getPoseStack();
-            Camera camera = event.getCamera();
+            PoseStack pose = event.matrixStack();
+            Camera camera = event.camera();
             Vec3 cameraPosition = camera.getPosition();
             for (int i = 0; i < GLYPHS; i++) {
                 double travel = (age - i * GLYPH_DELAY) / duration;
@@ -169,7 +169,7 @@ public final class PasteEffects {
                 pose.translate(p.x - cameraPosition.x, p.y - cameraPosition.y, p.z - cameraPosition.z);
                 pose.mulPose(camera.rotation());
                 float size = (float) (.048 + height * .045 + arc * .016);
-                float violet = (float) ForgeJdk.clamp(travel * 1.8, 0, 1);
+                float violet = (float) Java17.clamp(travel * 1.8, 0, 1);
                 float alpha = (float) Math.min(1, (1 - travel) * 5);
                 int glyph = LETTERS.charAt(i % LETTERS.length());
                 float u = (glyph % 16) / 16f, v = (glyph / 16) / 16f;

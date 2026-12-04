@@ -2,14 +2,13 @@ package dev.bustling;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 final class OpenBoundaryRenderer {
     private OpenBoundaryRenderer() {}
 
-    static void draw(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES
-                || !ToolAim.holdingTool() || !RenderPolicy.allowToolRender()) return;
+    static void draw(WorldRenderContext event) {
+        if (!ToolAim.holdingTool() || !RenderPolicy.allowToolRender()) return;
         var mc = Minecraft.getInstance();
         if (mc.level == null) return;
         String dimension = mc.level.dimension().location().toString();
@@ -21,8 +20,8 @@ final class OpenBoundaryRenderer {
             }
         }
         if (!present) return;
-        var camera = event.getCamera().getPosition();
-        var pose = event.getPoseStack();
+        var camera = event.camera().getPosition();
+        var pose = event.matrixStack();
         var buffers = mc.renderBuffers().bufferSource();
         var layer = RenderType.debugQuads();
         var consumer = buffers.getBuffer(layer);

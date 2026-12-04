@@ -2,12 +2,12 @@ package dev.bustling;
 
 import java.util.WeakHashMap;
 import net.minecraft.network.FriendlyByteBuf;
-import dev.bustling.ForgePackets.Codec;
-import dev.bustling.ForgePackets.Type;
-import dev.bustling.ForgePackets.Payload;
+import dev.bustling.FabricPackets.Codec;
+import dev.bustling.FabricPackets.Type;
+import dev.bustling.FabricPackets.Payload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import dev.bustling.ForgePackets.Registrar;
+import dev.bustling.FabricPackets.Registrar;
 
 final class LayoutPayloads {
     private static final int MAX_ASSEMBLIES = 8;
@@ -20,7 +20,7 @@ final class LayoutPayloads {
         registrar.playToClient(Sync.TYPE, Sync.CODEC, (payload, context) ->
                 context.enqueueWork(() -> ClientCrowdStore.applyPart(payload.part())));
         registrar.playToServer(Edit.TYPE, Edit.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) receiveEdit(player, payload.part());
+            receiveEdit(context.player(), payload.part());
         }));
     }
 

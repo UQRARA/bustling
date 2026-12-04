@@ -121,8 +121,8 @@ final class SableObstacles {
     private static boolean visibleFrom(AABB body, SablePlots.Structure obstacle) {
         Vec3 eye = new Vec3(body.getCenter().x, Mth.lerp(.84, body.minY, body.maxY), body.getCenter().z);
         AABB box = obstacle.bounds();
-        Vec3 near = new Vec3(ForgeJdk.clamp(eye.x, box.minX, box.maxX), ForgeJdk.clamp(eye.y, box.minY, box.maxY),
-                ForgeJdk.clamp(eye.z, box.minZ, box.maxZ));
+        Vec3 near = new Vec3(Java17.clamp(eye.x, box.minX, box.maxX), Java17.clamp(eye.y, box.minY, box.maxY),
+                Java17.clamp(eye.z, box.minZ, box.maxZ));
         return visibleRay(eye, near.lerp(box.getCenter(), .08), obstacle.id())
                 || visibleRay(eye, box.getCenter(), obstacle.id());
     }

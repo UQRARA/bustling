@@ -6,8 +6,6 @@ import com.mojang.blaze3d.vertex.VertexFormat.Mode;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.RenderStateShard.TextureStateShard;
-import net.minecraft.client.renderer.RenderType.CompositeState;
 import net.minecraft.resources.ResourceLocation;
 
 public abstract class NpcMaterials extends RenderType {

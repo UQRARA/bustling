@@ -18,11 +18,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.fml.loading.FMLPaths;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.level.BlockEvent;
-import net.minecraftforge.event.TickEvent.ServerTickEvent;
-import net.minecraftforge.server.ServerLifecycleHooks;
+import net.fabricmc.loader.api.FabricLoader;
 
 /** Server-owned metadata. Device changes follow the placed block's lifecycle. */
 public final class ServerCrowdStore {
@@ -43,11 +39,11 @@ public final class ServerCrowdStore {
     private ServerCrowdStore() {}
 
     private static Path legacyFile() {
-        return FMLPaths.CONFIGDIR.get().resolve("bustling/server").resolve(CrowdData.worldKey()).resolve("data.json");
+        return FabricLoader.getInstance().getConfigDir().resolve("bustling/server").resolve(CrowdData.worldKey()).resolve("data.json");
     }
 
     public static Path file() {
-        var server = ServerLifecycleHooks.getCurrentServer();
+        var server = Bustling.server();
         return server == null ? legacyFile() : server.getWorldPath(LevelResource.ROOT).resolve("data/bustling.json");
     }
 
@@ -274,11 +270,11 @@ public final class ServerCrowdStore {
         PENDING_POWER.put(device.id, powered);
     }
 
-    static void flushDevicePower(ServerTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void flushDevicePower(net.minecraft.server.MinecraftServer server) {
+
 
         if (PENDING_POWER.isEmpty()) return;
-        BustlingNet.broadcastDevicePower(event.getServer(), PENDING_POWER);
+        BustlingNet.broadcastDevicePower(server, PENDING_POWER);
         PENDING_POWER.clear();
     }
 
@@ -296,7 +292,8 @@ public final class ServerCrowdStore {
             if (!level.hasChunkAt(pos) || !level.mayInteract(sender, pos)) return;
             BlockState state = level.getBlockState(pos);
             if (!state.is(Blocks.SPAWNER)) return;
-            if (MinecraftForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level, pos, state, sender))) return;
+            if (!net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.BEFORE.invoker().beforeBlockBreak(
+                    level, sender, pos, state, level.getBlockEntity(pos))) return;
             if (level.getBlockState(pos).is(Blocks.SPAWNER)
                     && level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
                 removeDiffuser(id);
@@ -386,7 +383,7 @@ public final class ServerCrowdStore {
     }
 
     private static Path legacySource(Path target) {
-        Path config = FMLPaths.CONFIGDIR.get();
+        Path config = FabricLoader.getInstance().getConfigDir();
         for (Path candidate : List.of(legacyFile(), config.resolve("bustling.json"), config.resolve("crowdflow.json"))) {
             if (!candidate.equals(target) && Files.isRegularFile(candidate) && Files.notExists(migrationMarker(candidate))) {
                 return candidate;
@@ -475,8 +472,8 @@ public final class ServerCrowdStore {
         BustlingNet.publish(delta, null, 0);
     }
 
-    static void checkpointIdle(ServerTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void checkpointIdle() {
+
 
         if (!writable || !checkpointRequired && journalBytes < 4L * 1024 * 1024) return;
         long now = System.nanoTime();

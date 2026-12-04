@@ -8,7 +8,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.client.event.RenderGuiEvent;
 
 /** Centered tool HUD above the hotbar; native actionbar and item-name layers remain free. */
 public final class ToolHud {
@@ -113,14 +112,14 @@ public final class ToolHud {
         return text.substring(0,text.offsetByCodePoints(0,low))+ellipsis;
     }
 
-    public static void onRenderGui(RenderGuiEvent.Post event) {
+    public static void onRenderGui(GuiGraphics graphics) {
         Minecraft mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || mc.screen!=null)return;
         ItemStack held=mc.player.getMainHandItem();
         if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)
                 || ToolItems.kind(held) == ToolItems.Kind.POINT))return;
         String state=status(mc,held);
-        GuiGraphics gg=event.getGuiGraphics();
+        GuiGraphics gg=graphics;
         int available=gg.guiWidth()-MARGIN*2,availableHeight=gg.guiHeight()-MARGIN*2;
         if(available<=PADDING*2||availableHeight<20)return;
         String first=fit(mc.font,state,available-PADDING*2);

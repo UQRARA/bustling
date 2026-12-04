@@ -6,7 +6,7 @@ import java.util.Map;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.fml.ModList;
+import net.fabricmc.loader.api.FabricLoader;
 
 /** Rebuilds display-only TaCZ stacks from compact model and attachment IDs. */
 final class TaczEquipment {
@@ -20,7 +20,7 @@ final class TaczEquipment {
     private static Bindings bindings() {
         if (checked) return api;
         checked = true;
-        if (!ModList.get().isLoaded("tacz")) return null;
+        if (!FabricLoader.getInstance().isModLoaded("tacz")) return null;
         try {
             api = Bindings.load();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {

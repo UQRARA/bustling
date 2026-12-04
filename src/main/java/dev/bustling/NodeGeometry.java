@@ -29,7 +29,7 @@ final class NodeGeometry {
             double direction = Math.signum(turn);
             double centerX = startX - uz * radius * direction, centerZ = startZ + ux * radius * direction;
             double offsetX = startX - centerX, offsetZ = startZ - centerZ;
-            int segments = ForgeJdk.clamp((int)Math.ceil(Math.abs(turn) * Math.max(16 / Math.PI, radius / 1.6)), 2, 64);
+            int segments = Java17.clamp((int)Math.ceil(Math.abs(turn) * Math.max(16 / Math.PI, radius / 1.6)), 2, 64);
             points.add(new double[]{startX, startY, startZ});
             for (int i = 1; i < segments; i++) {
                 double progress = i / (double) segments;
@@ -75,7 +75,7 @@ final class NodeGeometry {
         }
 
         double normalize(double progress) {
-            return ring ? (progress % total + total) % total : ForgeJdk.clamp(progress, 0, total);
+            return ring ? (progress % total + total) % total : Java17.clamp(progress, 0, total);
         }
 
         double distance(BendSpan bend, double progress) {
@@ -186,7 +186,7 @@ final class NodeGeometry {
     }
 
     static double bodyRadius(CrowdData.Emitter emitter) {
-        return ForgeJdk.clamp(.30 * emitter.size / 1.875, .18, 1.2);
+        return Java17.clamp(.30 * emitter.size / 1.875, .18, 1.2);
     }
 
     static double laneRoom(CrowdData.Emitter emitter, double radius) {
@@ -220,7 +220,7 @@ final class NodeGeometry {
         for (BendSpan bend : contour.bends) {
             if (offset * bend.turnSign <= 0 || distanceFromCenter <= bend.radius * .55) continue;
             // An inside offset greater than the radius reverses direction along the arc.
-            double taper = ForgeJdk.clamp(distanceFromCenter * 2.5, 1.5, 8);
+            double taper = Java17.clamp(distanceFromCenter * 2.5, 1.5, 8);
             double relaxed = bend.radius * .55 + (distanceFromCenter - bend.radius * .55)
                     * ease(contour.distance(bend, route) / taper);
             lane = Math.min(lane, relaxed);
@@ -231,7 +231,7 @@ final class NodeGeometry {
     static double bendSpeed(CrowdData.Emitter emitter, double progress, double speed) {
         if (!rounded(emitter) || !(path(emitter) instanceof Contour contour) || contour.bends.isEmpty()) return speed;
         double route = contour.normalize(progress);
-        double lead = ForgeJdk.clamp(speed * .65, 1, 3.5);
+        double lead = Java17.clamp(speed * .65, 1, 3.5);
         double result = speed;
         for (BendSpan bend : contour.bends) {
             double cap = Math.max(.55, bend.radius * 2.4);
@@ -243,7 +243,7 @@ final class NodeGeometry {
     }
 
     private static double ease(double distance) {
-        double t = ForgeJdk.clamp(distance, 0, 1);
+        double t = Java17.clamp(distance, 0, 1);
         return t * t * (3 - 2 * t);
     }
 
@@ -302,7 +302,7 @@ final class NodeGeometry {
 
     private static boolean ring(List<double[]> points) {
         if (points == null || points.size() < 4) return false;
-        double[] first = points.get(0), last = ForgeJdk.last(points);
+        double[] first = points.get(0), last = Java17.last(points);
         return Math.hypot(first[0] - last[0], first[2] - last[2]) < .05;
     }
 
@@ -347,7 +347,7 @@ final class NodeGeometry {
     private static double distance(double[] p, double[] a, double[] b) {
         double dx = b[0] - a[0], dz = b[2] - a[2];
         double square = dx * dx + dz * dz;
-        double progress = square == 0 ? 0 : ForgeJdk.clamp(((p[0] - a[0]) * dx + (p[2] - a[2]) * dz) / square, 0, 1);
+        double progress = square == 0 ? 0 : Java17.clamp(((p[0] - a[0]) * dx + (p[2] - a[2]) * dz) / square, 0, 1);
         return Math.hypot(p[0] - a[0] - dx * progress, p[2] - a[2] - dz * progress);
     }
 }

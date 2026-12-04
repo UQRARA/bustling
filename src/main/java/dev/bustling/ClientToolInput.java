@@ -7,76 +7,62 @@ import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 
 public final class ClientToolInput {
     private static boolean deleteHeld;
     private ClientToolInput() {}
 
-    static void tick(ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void tick() {
+
 
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.screen != null || !mc.options.keyAttack.isDown()) deleteHeld = false;
     }
 
-    static void scroll(InputEvent.MouseScrollingEvent event) {
+    static boolean scroll(double amount) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null || !Screen.hasAltDown() || event.getScrollDelta() == 0
-                || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return;
-        InfoPointTool.cycle(event.getScrollDelta() > 0 ? 1 : -1);
-        event.setCanceled(true);
+        if (mc.player == null || mc.screen != null || !Screen.hasAltDown() || amount == 0
+                || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return false;
+        InfoPointTool.cycle(amount > 0 ? 1 : -1);
+        return true;
     }
 
-    static void use(InputEvent.InteractionKeyMappingTriggered event) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || mc.screen != null) return;
-        if (NodeTool.active(mc) && (event.isAttack() || event.isUseItem())) {
-            if (event.isUseItem()) NodeTool.resetCorner(mc);
-            cancel(event);
-            return;
-        }
-        if (event.isAttack() && ToolConfig.mode == ToolConfig.Mode.DELETE && ToolItems.isRegion(mc.player.getMainHandItem())) {
-            cancel(event);
-            if (deleteHeld) return;
+    static boolean attack(Minecraft mc) {
+        var kind = ToolItems.kind(mc.player.getMainHandItem());
+        boolean deleting = kind == ToolItems.Kind.REGION && ToolConfig.mode == ToolConfig.Mode.DELETE;
+        if (!deleting && kind != ToolItems.Kind.POINT) return false;
+        if (!deleteHeld) {
             deleteHeld = true;
-            ClientOnly.place(mc.player);
-            return;
+            if (deleting) ClientOnly.place(mc.player);
+            else InfoPointTool.attack(mc);
         }
-        if (event.isAttack() && ToolItems.kind(mc.player.getMainHandItem()) == ToolItems.Kind.POINT) {
-            cancel(event);
-            if (deleteHeld) return;
-            deleteHeld = true;
-            InfoPointTool.attack(mc);
-            return;
-        }
-        if (!event.isUseItem()) return;
-        if (event.getHand() == InteractionHand.MAIN_HAND && useEditor(mc)) {
-            cancel(event);
-            return;
-        }
-        var hand = event.getHand();
+        return true;
+    }
+
+    public static boolean use(Minecraft mc) {
+        if (mc.player == null || mc.level == null || mc.screen != null || mc.player.isSpectator()
+                || mc.getOverlay() != null || mc.player.isUsingItem()) return false;
+        if (useEditor(mc)) return true;
+        var hand = mc.player.getMainHandItem().isEmpty() ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
         var stack = mc.player.getItemInHand(hand);
         var kind = ToolItems.kind(stack);
         if (kind == null) {
-            if (hand == InteractionHand.MAIN_HAND && stack.isEmpty()
+            if (mc.player.getMainHandItem().isEmpty()
                     && mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                     && mc.level.getBlockState(hit.getBlockPos()).is(Blocks.SPAWNER)
                     && ToolModels.isDevice(mc.level.dimension().location(), hit.getBlockPos())) {
-                cancel(event);
                 WorldHooks.openDiffuser.accept(DiffuserData.key(mc.level.dimension().location().toString(),
                         hit.getBlockPos().getX(), hit.getBlockPos().getY(), hit.getBlockPos().getZ()));
+                return true;
             }
-            return;
+            return false;
         }
         if (kind == ToolItems.Kind.DEVICE) {
             if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
                 ClientDevicePlacements.expect(mc.level, new BlockPlaceContext(mc.player, hand, stack, hit));
             }
-            return;
+            return false;
         }
-        cancel(event);
         switch (kind) {
             case REGION -> ClientOnly.openToolPanel(mc.player);
             case OBJECT -> ClientOnly.openEditPanel(mc.player);
@@ -86,8 +72,9 @@ public final class ClientToolInput {
             }
             case SETTINGS -> WorldHooks.openPanel.run();
             case POINT -> InfoPointTool.open(mc);
-            case DEVICE -> {}
+            case DEVICE -> throw new IllegalStateException("Handled by vanilla placement");
         }
+        return true;
     }
 
     public static boolean useEditor(Minecraft mc) {
@@ -111,8 +98,4 @@ public final class ClientToolInput {
         return true;
     }
 
-    private static void cancel(InputEvent.InteractionKeyMappingTriggered event) {
-        event.setCanceled(true);
-        event.setSwingHand(false);
-    }
 }

@@ -293,7 +293,7 @@ final class CrowdTeams {
 
     static double gap(double spacing, double radius) {
         double bodyWidth = 2 * radius;
-        return Math.max(bodyWidth + .12, ForgeJdk.clamp(spacing, .72, 1.3)) + bodyWidth;
+        return Math.max(bodyWidth + .12, Java17.clamp(spacing, .72, 1.3)) + bodyWidth;
     }
 
     static Extent extent(List<Slot> slots) {

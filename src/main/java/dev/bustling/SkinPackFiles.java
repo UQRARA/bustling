@@ -18,7 +18,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 /** Reads the same pack format on both sides. Pixel arrays use NativeImage's ABGR order. */
 final class SkinPackFiles {
@@ -55,7 +55,7 @@ final class SkinPackFiles {
     }
 
     static Path root() {
-        return FMLPaths.CONFIGDIR.get().resolve("bustling/skin-packs");
+        return FabricLoader.getInstance().getConfigDir().resolve("bustling/skin-packs");
     }
 
     static boolean isPackRow(String rowId) {

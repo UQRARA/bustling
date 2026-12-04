@@ -36,7 +36,7 @@ final class CrowdBehaviorScreen extends UiScreen {
     @Override protected int accentColor() { return 0x86b6d6; }
 
     @Override protected void buildWidgets() {
-        stride = ForgeJdk.clamp(Math.min((panelW - 29) / 13, (panelH - GRID_Y - 44) / 4), 9, 18);
+        stride = Java17.clamp(Math.min((panelW - 29) / 13, (panelH - GRID_Y - 44) / 4), 9, 18);
         seatX = 11;
         inventoryX = panelW - 11 - COLUMNS * stride;
         hotbarY = GRID_Y + 3 * stride + 5;
@@ -54,7 +54,7 @@ final class CrowdBehaviorScreen extends UiScreen {
     }
 
     private int lastPage() { return Math.max(0, (configured.size() - 1) / PAGE_SIZE); }
-    private void changePage(int offset) { page = ForgeJdk.clamp(page + offset, 0, lastPage()); }
+    private void changePage(int offset) { page = Java17.clamp(page + offset, 0, lastPage()); }
 
     private int cellAt(double x, double y, int startX, int startY, int columns, int rows) {
         int dx = (int)Math.floor(x - px(startX)), dy = (int)Math.floor(y - py(startY));

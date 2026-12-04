@@ -1,9 +1,9 @@
 package dev.bustling;
 
 import net.minecraft.network.FriendlyByteBuf;
-import dev.bustling.ForgePackets.Codec;
-import dev.bustling.ForgePackets.Payload;
-import dev.bustling.ForgePackets.Type;
+import dev.bustling.FabricPackets.Codec;
+import dev.bustling.FabricPackets.Payload;
+import dev.bustling.FabricPackets.Type;
 import net.minecraft.resources.ResourceLocation;
 
 public record EditPayload(String json) implements Payload {

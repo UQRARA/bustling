@@ -5,7 +5,7 @@ import com.google.gson.GsonBuilder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import net.minecraftforge.fml.loading.FMLPaths;
+import net.fabricmc.loader.api.FabricLoader;
 
 public final class ToolConfig {
     public static Mode mode = Mode.AREA;
@@ -29,7 +29,7 @@ public final class ToolConfig {
     }
 
     public static Path file() {
-        return FMLPaths.CONFIGDIR.get().resolve("bustling-tool.json");
+        return FabricLoader.getInstance().getConfigDir().resolve("bustling-tool.json");
     }
 
     public static void load() {

@@ -13,20 +13,19 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.common.ForgeHooks;
-import net.minecraftforge.event.level.BlockEvent;
+import net.minecraft.world.item.Item;
 
 /** Marked devices share the vanilla spawner block but have spawning disabled. */
 public final class DeviceBlocks {
     private DeviceBlocks() {}
 
-    public static InteractionResult place(UseOnContext context) {
+    public static InteractionResult place(Item item, UseOnContext context) {
         if (!(context.getLevel() instanceof ServerLevel level) || !ToolItems.isDevice(context.getItemInHand())) {
-            return ForgeHooks.onPlaceItemIntoWorld(context);
+            return item.useOn(context);
         }
         if (!ServerCrowdStore.writable()) return InteractionResult.FAIL;
         BlockPos pos = new BlockPlaceContext(context).getClickedPos();
-        InteractionResult result = ForgeHooks.onPlaceItemIntoWorld(context);
+        InteractionResult result = item.useOn(context);
         if (result.consumesAction() && level.getBlockEntity(pos) instanceof SpawnerBlockEntity spawner) {
             disableSpawner(level, pos, spawner);
             ServerCrowdStore.placeDiffuser(level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ(),
@@ -66,16 +65,15 @@ public final class DeviceBlocks {
         }));
     }
 
-    static void drop(BlockEvent.BreakEvent event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || !event.getState().is(Blocks.SPAWNER)
-                || !ServerCrowdStore.hasDevice(level, event.getPos())) return;
-        event.setExpToDrop(0);
-        BlockPos pos = event.getPos().immutable();
-        level.getServer().tell(new TickTask(level.getServer().getTickCount(), () -> {
-            if (event.isCanceled() || !level.hasChunkAt(pos) || level.getBlockState(pos).is(Blocks.SPAWNER)) return;
-            level.addFreshEntity(new ItemEntity(level, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5,
-                    ToolItems.Kind.DEVICE.stack()));
-        }));
+    static void drop(net.minecraft.world.level.Level world, BlockPos pos, BlockState state) {
+        if (!(world instanceof ServerLevel level) || !state.is(Blocks.SPAWNER)
+                || !ServerCrowdStore.hasDevice(level, pos) || level.getBlockState(pos).is(Blocks.SPAWNER)) return;
+        level.addFreshEntity(new ItemEntity(level, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5,
+                ToolItems.Kind.DEVICE.stack()));
+    }
+
+    public static boolean isDevice(ServerLevel level, BlockPos pos) {
+        return ServerCrowdStore.hasDevice(level, pos);
     }
 
     static String key(ServerLevel level, BlockPos pos) {
