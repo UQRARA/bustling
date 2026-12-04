@@ -273,7 +273,7 @@ public final class SelectionTool {
       var0.density = ToolConfig.density;
       var0.width = ToolConfig.width;
       var0.size = ToolConfig.size;
-      var0.speed = ToolConfig.speed;
+      ToolConfig.applySpeed(var0);
       var0.spacing = ToolConfig.spacing;
       var0.ground = ToolConfig.ground;
       var0.groundMin = ToolConfig.groundMin;

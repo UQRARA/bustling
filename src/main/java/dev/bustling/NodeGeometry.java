@@ -149,6 +149,7 @@ final class NodeGeometry {
     }
 
     static double maxRadius(CrowdData.Emitter emitter, List<double[]> controls, int index) {
+        if (emitter.pathJunctions != null && emitter.pathJunctions.containsKey(index)) return 0;
         Corner corner = corner(controls, index, closed(emitter));
         return corner == null ? 0 : corner.radius(MAX_RADIUS);
     }
@@ -261,7 +262,7 @@ final class NodeGeometry {
         java.util.Arrays.fill(scale, 1);
         for (int index = 0; index < count; index++) {
             double radius = radii == null ? 0 : storedRadius(radii, index);
-            if (radius == 0) continue;
+            if (radius == 0 || emitter.pathJunctions != null && emitter.pathJunctions.containsKey(index)) continue;
             Corner corner = corner(controls, index, closed);
             if (corner == null) continue;
             corners[index] = corner;

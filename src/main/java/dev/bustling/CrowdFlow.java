@@ -343,6 +343,7 @@ public final class CrowdFlow {
    }
 
    public static final class State {
+      public PathBranches.Route branchRoute;
       public double progress;
       public double lane;
       public double heading;

@@ -307,6 +307,7 @@ public final class WorldSystem {
 
     public static void invalidate() {
         allocationRevision++;
+        PathBranches.invalidate();
         allocationTick = Long.MIN_VALUE;
         allocationWorld = null;
         GROUPS.clear();

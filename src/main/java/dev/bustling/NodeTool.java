@@ -91,6 +91,21 @@ public final class NodeTool {
         resetAim();
         scanAim(mc);
         if (hover != null) {
+            if (edit != null && ClientCrowdStore.planningReady()) {
+                var first = new PlannerLayout(edit.target.layout);
+                var next = new PlannerLayout(hover.layout);
+                if (PathBranches.pair(first, edit.target.index, next, hover.index)) {
+                    var joined = PathBranches.join(first, edit.target.index, next, hover.index);
+                    if (joined == null || commitLayouts(List.of(joined.parent(), joined.child())).isEmpty()) {
+                        ToolHud.notify(Texts.tr("planner.branch_invalid"));
+                    } else {
+                        clear();
+                        ToolSounds.commit();
+                        ToolHud.notify(Texts.tr("planner.branch_joined"));
+                    }
+                    return true;
+                }
+            }
             if (edit != null && edit.target.layout == hover.layout && edit.target.index == hover.index) clear();
             else edit = new Edit(mc.level, hover);
         } else if (lineHover != null) insertOnLine(mc, lineHover);
@@ -198,22 +213,31 @@ public final class NodeTool {
     }
 
     private static CrowdData.Emitter commitLayout(PlannerLayout layout) {
-        int index = CrowdData.EMITTERS.indexOf(layout.original);
-        if (index < 0 || !layout.canApplyTo(layout.original) || !ClientCrowdStore.planningReady()) {
-            ToolHud.notify(Texts.tr("planner.conflict"));
-            return null;
+        var rows = commitLayouts(List.of(layout));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private static List<CrowdData.Emitter> commitLayouts(List<PlannerLayout> layouts) {
+        var changes = new java.util.LinkedHashMap<Integer, CrowdData.Emitter>();
+        for (var layout : layouts) {
+            int index = CrowdData.EMITTERS.indexOf(layout.original);
+            if (index < 0 || !layout.canApplyTo(layout.original) || !ClientCrowdStore.planningReady()) {
+                ToolHud.notify(Texts.tr("planner.conflict"));
+                return List.of();
+            }
+            var row = GSON.fromJson(GSON.toJsonTree(layout.original), CrowdData.Emitter.class);
+            layout.assign(row);
+            if (!layout.ready() || !PlannerLayout.validGeometry(row)) {
+                ToolHud.notify(Texts.tr("planner.invalid"));
+                return List.of();
+            }
+            row.applyDensity();
+            changes.put(index, row);
         }
-        var row = GSON.fromJson(GSON.toJsonTree(layout.original), CrowdData.Emitter.class);
-        layout.assign(row);
-        if (!layout.ready() || !PlannerLayout.validGeometry(row)) {
-            ToolHud.notify(Texts.tr("planner.invalid"));
-            return null;
-        }
-        row.applyDensity();
-        CrowdData.EMITTERS.set(index, row);
+        changes.forEach(CrowdData.EMITTERS::set);
         EditTool.rebindAfterSync();
         CrowdData.save();
-        return row;
+        return List.copyOf(changes.values());
     }
 
     static void key(InputEvent.Key event) {
@@ -221,6 +245,18 @@ public final class NodeTool {
         Minecraft mc = Minecraft.getInstance();
         if (edit == null || !active(mc) || edit.level != mc.level || !ClientCrowdStore.planningReady()) return;
         var layout = new PlannerLayout(edit.target.layout);
+        int retained = PathBranches.detach(layout, edit.target.index, CrowdData.EMITTERS);
+        if (retained >= 0) {
+            var row = commitLayout(layout);
+            if (row != null) {
+                var controls = NodeGeometry.controls(row);
+                edit = new Edit(mc.level, new Pick(row, retained, controls.get(retained), NodeGeometry.maxRadius(row, controls, retained)));
+                resetAim();
+                ToolSounds.commit();
+                ToolHud.notify(Texts.tr("planner.branch_cut"));
+            }
+            return;
+        }
         var result = layout.removeNode(edit.target.index);
         if (result != PlannerLayout.Removal.REMOVED) ToolHud.notify(layout.removalMessage(result));
         else if (commitLayout(layout) != null) {
@@ -269,9 +305,12 @@ public final class NodeTool {
         String dimension = mc.level.dimension().location().toString();
         double best = Double.POSITIVE_INFINITY;
         for (var layout : CrowdData.EMITTERS) {
-            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath) continue;
+            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath
+                    || !LayoutFilter.shows(layout) || InfoPoints.isPoint(layout)) continue;
             List<double[]> controls = NodeGeometry.controls(layout);
             for (int index = 0; index < controls.size(); index++) {
+                if (index == 0 && layout.branchAt != null && PathBranches.owner(layout) != layout
+                        || index == controls.size() - 1 && layout.branchEndAt != null) continue;
                 double[] node = controls.get(index);
                 double x = node[0] - eye.x, y = node[1] + .1 - eye.y, z = node[2] - eye.z;
                 double along = x * direction.x + y * direction.y + z * direction.z;
@@ -318,6 +357,11 @@ public final class NodeTool {
 
     static String hint() {
         if (edit == null) return "";
+        if (edit.movement == null && edit.target.layout.isLine()
+                && (NodeGeometry.closed(edit.target.layout) || edit.target.index > 0
+                    && edit.target.index + 1 < NodeGeometry.controls(edit.target.layout).size())) {
+            return Texts.tr("planner.branch_pick_end") + " · " + Texts.tr("node.drag_hint");
+        }
         return Texts.tr(edit.movement != null ? "node.move_hint" : edit.target.limit > 0 ? "node.drag_hint" : "node.point_hint");
     }
 
@@ -335,7 +379,8 @@ public final class NodeTool {
         var matrix = pose.last().pose();
         String dimension = mc.level.dimension().location().toString();
         for (var layout : CrowdData.EMITTERS) {
-            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath) continue;
+            if (layout.subLevel != null || !dimension.equals(layout.dim) || layout == SelectionTool.activePath
+                    || !LayoutFilter.shows(layout) || InfoPoints.isPoint(layout)) continue;
             List<double[]> controls = NodeGeometry.controls(layout);
             boolean editing = edit != null && edit.target.layout == layout;
             if (editing && edit.movement != null) controls = edit.movement.nodes;
@@ -346,6 +391,8 @@ public final class NodeTool {
                 if (selected) {
                     SelectionRenderer.marker(consumer, matrix, node, .98f, .92f, 1f, 1f);
                     if (editing) drawRing(consumer, matrix, eye, node);
+                } else if (layout.pathJunctions != null && layout.pathJunctions.containsKey(index)) {
+                    SelectionRenderer.marker(consumer, matrix, node, .43f, .89f, .75f, .95f);
                 } else SelectionRenderer.marker(consumer, matrix, node, .74f, .66f, .93f, .72f);
             }
         }

@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /** A detached layout edit. Node indices follow the control points, including after insertion. */
@@ -19,10 +20,16 @@ final class PlannerLayout {
     final CrowdData.Emitter original;
     final List<double[]> nodes = new ArrayList<>();
     final Map<Integer, Double> radii = new HashMap<>();
+    final Map<Integer, String> junctions = new HashMap<>();
     private final List<double[]> originalNodes;
     private final Map<Integer, Double> originalRadii;
+    private final Map<Integer, String> originalJunctions;
+    private final String originalBranchAt;
+    private final String originalBranchEndAt;
     private final boolean originalClosed;
     boolean closed;
+    String branchAt;
+    String branchEndAt;
 
     PlannerLayout(String dimension, boolean path) {
         this.original = null;
@@ -31,6 +38,9 @@ final class PlannerLayout {
         this.id = (path ? "line-" : "polygon-") + UUID.randomUUID().toString().substring(0, 8);
         originalNodes = List.of();
         originalRadii = Map.of();
+        originalJunctions = Map.of();
+        originalBranchAt = null;
+        originalBranchEndAt = null;
         originalClosed = false;
         closed = !path;
     }
@@ -47,8 +57,14 @@ final class PlannerLayout {
         closed = path ? controls.size() < emitter.path.size() : !NodeGeometry.openBoundary(emitter);
         for (double[] point : controls) nodes.add(point.clone());
         if (emitter.nodeRadii != null) radii.putAll(emitter.nodeRadii);
+        if (path && emitter.pathJunctions != null) junctions.putAll(emitter.pathJunctions);
+        branchAt = path ? emitter.branchAt : null;
+        branchEndAt = path ? emitter.branchEndAt : null;
         originalNodes = copyNodes();
         originalRadii = Map.copyOf(radii);
+        originalJunctions = Map.copyOf(junctions);
+        originalBranchAt = branchAt;
+        originalBranchEndAt = branchEndAt;
         originalClosed = closed;
     }
 
@@ -59,12 +75,16 @@ final class PlannerLayout {
         if (originalClosed != closed) return false;
         if (current.size() != originalNodes.size()) return false;
         if (!originalRadii.equals(row.nodeRadii == null ? Map.of() : row.nodeRadii)) return false;
+        if (!originalJunctions.equals(row.pathJunctions == null ? Map.of() : row.pathJunctions)
+                || !Objects.equals(originalBranchAt, row.branchAt)
+                || !Objects.equals(originalBranchEndAt, row.branchEndAt)) return false;
         for (int i = 0; i < current.size(); i++) if (!Arrays.equals(current.get(i), originalNodes.get(i))) return false;
         return true;
     }
 
     boolean dirty() {
-        return geometryChanged() || !radii.equals(originalRadii);
+        return geometryChanged() || !radii.equals(originalRadii) || !junctions.equals(originalJunctions)
+                || !Objects.equals(branchAt, originalBranchAt) || !Objects.equals(branchEndAt, originalBranchEndAt);
     }
 
     boolean geometryChanged() {
@@ -75,18 +95,21 @@ final class PlannerLayout {
     }
 
     boolean add(int index, double[] point) {
+        if (branchEndAt != null && index == nodes.size()) return false;
         if (nodes.size() >= (path ? (closed ? 1023 : 1024) : 64) || duplicate(point, -1)) return false;
         if (index < nodes.size()) {
             Map<Integer, Double> shifted = new HashMap<>();
             radii.forEach((node, radius) -> shifted.put(node >= index ? node + 1 : node, radius));
             radii.clear();
             radii.putAll(shifted);
+            shiftJunctions(index, 1);
         }
         nodes.add(index, point);
         return true;
     }
 
     boolean move(int index, double[] point) {
+        if (index == 0 && branchAt != null || index == nodes.size() - 1 && branchEndAt != null) return false;
         if (index < 0 || index >= nodes.size() || duplicate(point, index) || Arrays.equals(point, nodes.get(index))) return false;
         nodes.set(index, point);
         return true;
@@ -122,11 +145,18 @@ final class PlannerLayout {
         if (nodes.size() <= (closed ? 3 : 2)) return Removal.MINIMUM;
         var point = nodes.get(index);
         var savedRadii = Map.copyOf(radii);
+        var savedJunctions = Map.copyOf(junctions);
+        String savedBranch = branchAt;
+        String savedEnd = branchEndAt;
         remove(index);
         if (ready()) return Removal.REMOVED;
         nodes.add(index, point);
         radii.clear();
         radii.putAll(savedRadii);
+        junctions.clear();
+        junctions.putAll(savedJunctions);
+        branchAt = savedBranch;
+        branchEndAt = savedEnd;
         return Removal.INVALID;
     }
 
@@ -154,6 +184,9 @@ final class PlannerLayout {
         var points = copyNodes();
         if (path) {
             row.path = points;
+            row.branchAt = closed ? null : branchAt;
+            row.branchEndAt = row.branchAt == null ? null : branchEndAt;
+            row.pathJunctions = junctions.isEmpty() ? null : Map.copyOf(junctions);
             if (closed && points.size() >= 3) points.add(points.get(0).clone());
             if (!nodes.isEmpty()) {
                 row.a = nodes.get(0).clone();
@@ -175,19 +208,33 @@ final class PlannerLayout {
     boolean endpoint(int index) { return !closed && (index == 0 || index == nodes.size() - 1); }
 
     void remove(int index) {
+        if (index == nodes.size() - 1 || index == 0) branchEndAt = null;
         nodes.remove(index);
         radii.remove(index);
+        junctions.remove(index);
+        shiftJunctions(index + 1, -1);
+        if (index == 0) branchAt = null;
         var shifted = new HashMap<Integer, Double>();
         radii.forEach((node, radius) -> shifted.put(node > index ? node - 1 : node, radius));
         radii.clear();
         radii.putAll(shifted);
     }
 
-    void replace(List<double[]> points, Map<Integer, Double> rounded, boolean close) {
+    private void shiftJunctions(int index, int amount) {
+        if (junctions.isEmpty()) return;
+        var shifted = new HashMap<Integer, String>();
+        junctions.forEach((node, tag) -> shifted.put(node >= index ? node + amount : node, tag));
+        junctions.clear();
+        junctions.putAll(shifted);
+    }
+
+    void replace(List<double[]> points, Map<Integer, Double> rounded, Map<Integer, String> tags, boolean close) {
         nodes.clear();
         nodes.addAll(points);
         radii.clear();
         radii.putAll(rounded);
+        junctions.clear();
+        junctions.putAll(tags);
         closed = close;
     }
 

@@ -8,26 +8,58 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 
 final class PointInfluence {
-    record Steering(double x, double z, double hold) {}
-    static final Steering NONE = new Steering(0, 0, 0);
-    static final Steering STOP = new Steering(0, 0, 1);
+    record Aim(CrowdData.Emitter point, double x, double z) {}
     private static final HashMap<Long, List<CrowdData.Emitter>> SECTIONS = new HashMap<>();
+    private static final double VERTICAL_REACH = 2.5;
+    private static final double[] INTEREST_RING = {1, .60, .25, 0};
+    private static final double[] GUIDE_END = {.6, 0, -.6, -1.2, -2};
     private static ClientLevel level;
     private static long revision;
 
     static final class Visit {
-        private String stoppingAt;
-        private long leaveAt, retryAt;
+        Aim aim;
+        private long epoch = Long.MIN_VALUE, leaveAt, retryAt;
+        private String avoidance;
+        private int side;
+        private boolean drewStanding;
+
+        boolean refresh() {
+            if (epoch == revision) return false;
+            epoch = revision;
+            clear();
+            return true;
+        }
 
         void pass(long tick, int index) {
-            stoppingAt = null;
+            aim = null;
+            leaveAt = 0;
             retryAt = tick + 100 + Math.floorMod(index * 17, 81);
         }
 
-        private void stop(CrowdData.Emitter point, long tick) {
-            stoppingAt = point.id;
-            int seconds = InfoPoints.stay(point);
+        void stop(long tick) {
+            int seconds = InfoPoints.stay(aim.point);
             leaveAt = seconds == 0 ? Long.MAX_VALUE : tick + seconds * 20L;
+        }
+
+        boolean staying() { return leaveAt != 0; }
+
+        boolean activeForStanding(long tick) { return drewStanding && (aim != null || tick < retryAt); }
+
+        int side(CrowdData.Emitter point, double cross, int index) {
+            if (!point.id.equals(avoidance)) {
+                avoidance = point.id;
+                side = Math.abs(cross) < .15 ? (index & 1) == 0 ? 1 : -1 : cross > 0 ? 1 : -1;
+            }
+            return side;
+        }
+
+        void switchSide() { side = -side; }
+
+        private void clear() {
+            aim = null;
+            leaveAt = retryAt = 0;
+            avoidance = null;
+            drewStanding = false;
         }
     }
 
@@ -44,7 +76,7 @@ final class PointInfluence {
         for (var row : CrowdData.EMITTERS) {
             if (!InfoPoints.isPoint(row) || !row.enabled || !dimension.equals(row.dim)
                     || InfoPoints.weight(row) == 0 || !PointCoverage.reachable(row)) continue;
-            double radius = InfoPoints.radius(row) + (InfoPoints.type(row) == InfoPoints.Type.AVERSION ? .75 : 0);
+            double radius = InfoPoints.radius(row) + 5;
             for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
                 for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
                     SECTIONS.computeIfAbsent(ChunkPos.asLong(x, z), k -> new ArrayList<>()).add(row);
@@ -53,16 +85,18 @@ final class PointInfluence {
         }
     }
 
-    static CrowdData.Emitter aversionAt(CrowdData.Emitter group, double x, double y, double z) {
-        if (group.subLevel != null || SECTIONS.isEmpty()) return null;
+    private static List<CrowdData.Emitter> local(CrowdData.Emitter layout, double x, double z) {
+        if (layout == null || layout.subLevel != null || SECTIONS.isEmpty()) return List.of();
         var points = SECTIONS.get(ChunkPos.asLong(chunk(x), chunk(z)));
-        if (points == null) return null;
+        return points == null ? List.of() : points;
+    }
+
+    static CrowdData.Emitter aversionAt(CrowdData.Emitter group, double x, double y, double z) {
         CrowdData.Emitter deepest = null;
         double strongest = 0;
-        for (var point : points) {
+        for (var point : local(group, x, z)) {
             if (InfoPoints.type(point) != InfoPoints.Type.AVERSION) continue;
-            double depth = aversionDepth(point, x, y, z);
-            double weight = depth * InfoPoints.weight(point);
+            double weight = aversionDepth(point, x, y, z) * InfoPoints.weight(point);
             if (weight > strongest) {
                 strongest = weight;
                 deepest = point;
@@ -72,8 +106,11 @@ final class PointInfluence {
     }
 
     static double aversionDepth(CrowdData.Emitter point, double x, double y, double z) {
-        return Math.abs(point.a[1] - y) >= 2.5 ? 0
-                : Math.max(0, InfoPoints.radius(point) - Math.hypot(point.a[0] - x, point.a[2] - z));
+        return !atHeight(point, y) ? 0 : Math.max(0, avoidedRadius(point) - distance(point, x, z));
+    }
+
+    private static double avoidedRadius(CrowdData.Emitter point) {
+        return InfoPoints.radius(point) * (.30 + .70 * InfoPoints.weight(point));
     }
 
     static double outwardHeading(CrowdData.Emitter point, double x, double z, int index) {
@@ -81,73 +118,133 @@ final class PointInfluence {
         return Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : index * 2.3999632297 % (Math.PI * 2);
     }
 
-    static Steering nearby(CrowdData.Emitter group, int index, double x, double y, double z, double bodyRadius,
-                           long tick, boolean mobile, Visit visit, double[] flow) {
-        if (group.subLevel != null || SECTIONS.isEmpty()) return NONE;
-        var points = SECTIONS.get(ChunkPos.asLong(chunk(x), chunk(z)));
-        if (points == null) {
-            if (visit.stoppingAt != null) visit.pass(tick, index);
-            return NONE;
+    /** Test the route segment against the circle, allowing a walker caught inside to leave. */
+    static boolean blocks(CrowdData.Emitter group, double x, double y, double z, double nx, double nz, double bodyRadius) {
+        for (var point : local(group, x, z)) {
+            if (InfoPoints.type(point) == InfoPoints.Type.AVERSION && atHeight(point, y)
+                    && crosses(point, x, z, nx, nz, bodyRadius)) return true;
         }
-        if (visit.stoppingAt != null && (tick >= visit.leaveAt || !mobile)) visit.pass(tick, index);
-        double vx = 0, vz = 0, hold = 0;
-        CrowdData.Emitter destination = null;
-        double strength = 0, goalX = 0, goalZ = 0, remaining = 0;
-        for (var point : points) {
-            double dx = point.a[0] - x, dz = point.a[2] - z, dy = Math.abs(point.a[1] - y);
-            double distance = Math.hypot(dx, dz), radius = InfoPoints.radius(point);
+        return false;
+    }
+
+    private static boolean crosses(CrowdData.Emitter point, double x, double z, double nx, double nz, double bodyRadius) {
+        double radius = avoidedRadius(point) + bodyRadius;
+        double from = distance(point, x, z);
+        if (from < radius - .01) return distance(point, nx, nz) < from - .01;
+        double dx = nx - x, dz = nz - z;
+        double squared = dx * dx + dz * dz;
+        if (squared < 1e-8) return false;
+        double at = ForgeJdk.clamp(((point.a[0] - x) * dx + (point.a[2] - z) * dz) / squared, 0, 1);
+        return distance(point, x + dx * at, z + dz * at) < radius - .02;
+    }
+
+    static Aim avoidance(CrowdData.Emitter group, double x, double y, double z, double r, double vx, double vz) {
+        double speed = Math.hypot(vx, vz);
+        if (speed < .01) return null;
+        double ahead = ForgeJdk.clamp(speed * .8, 1.2, 2.8);
+        CrowdData.Emitter best = null;
+        double gap = Double.POSITIVE_INFINITY;
+        for (var point : local(group, x, z)) {
+            if (InfoPoints.type(point) != InfoPoints.Type.AVERSION || !atHeight(point, y)
+                    || !crosses(point, x, z, x + vx * ahead / speed, z + vz * ahead / speed, r)) continue;
+            double distance = distance(point, x, z) - avoidedRadius(point);
+            if (distance < gap) { best = point; gap = distance; }
+        }
+        return best == null ? null : new Aim(best, 0, 0);
+    }
+
+    static Aim bypass(CrowdData.Emitter point, Visit visit, int index, double x, double z,
+                      double r, double vx, double vz) {
+        double ax = x - point.a[0], az = z - point.a[2], length = Math.hypot(ax, az);
+        if (length < .01) return null;
+        int direction = visit.side(point, ax * vz - az * vx, index);
+        double ux = ax / length, uz = az / length;
+        double ring = Math.max(length, avoidedRadius(point) + r) + .65;
+        double tangent = ForgeJdk.clamp(ring * .65, 1.25, 2.3);
+        return new Aim(point, point.a[0] + ux * ring - uz * direction * tangent,
+                point.a[2] + uz * ring + ux * direction * tangent);
+    }
+
+    static Aim destination(CrowdData.Emitter group, int index, double x, double y, double z, double bodyRadius,
+                           long tick, Visit visit, boolean standing, double vx, double vz) {
+        visit.refresh();
+        if (visit.aim != null) {
+            var aim = visit.aim;
+            double reach = InfoPoints.radius(aim.point) + 3;
+            if (!atHeight(aim.point, y) || distance(aim.point, x, z) > reach || visit.staying() && tick >= visit.leaveAt) {
+                visit.pass(tick, index);
+            } else return aim;
+        }
+        if (tick < visit.retryAt) return null;
+        visit.drewStanding = false;
+        Aim best = null;
+        double strength = 0;
+        for (var point : local(group, x, z)) {
             var type = InfoPoints.type(point);
-            if (type == InfoPoints.Type.AVERSION) radius += .75;
-            if (dy >= 2.5 || distance >= radius || !point.enabled) continue;
-            double falloff = InfoPoints.weight(point) * (1 - distance / radius) * (1 - dy / 2.5);
-            if (type == InfoPoints.Type.GUIDE) {
-                if (!mobile || falloff <= 0) continue;
-                if (visit.stoppingAt != null || tick < visit.retryAt || falloff <= strength
-                        || !CrowdBounds.segment(group, x, z, point.a[0], point.a[2], bodyRadius)) continue;
-                if (group.isLine() && distance > .75
-                        && dx * flow[0] + dz * flow[1] < 0) continue;
-                destination = point;
-                strength = falloff;
-                goalX = dx;
-                goalZ = dz;
-                remaining = distance;
-                continue;
-            }
-            double magnitude;
-            if (type == InfoPoints.Type.INTEREST) {
-                if (mobile && point.id.equals(visit.stoppingAt)) return STOP;
-                if (tick < visit.retryAt || visit.stoppingAt != null) continue;
-                if (!CrowdBounds.segment(group, x, z, point.a[0], point.a[2], bodyRadius)) continue;
-                double ring = Math.min(radius * .5, 1.4 + (index & 3) * .20);
-                if (mobile && (Math.abs(distance - ring) < .43 || radius <= 2 && distance < radius * .55)
-                        && Math.floorMod(index * 37 + point.id.hashCode(), 100) < 100 * InfoPoints.weight(point)) {
-                    visit.stop(point, tick);
-                    return STOP;
-                }
-                magnitude = ForgeJdk.clamp((distance - ring) * 2.1, -1, 3.8) * falloff;
-            } else {
-                magnitude = -4 * falloff;
-            }
-            if (distance < 1e-6) {
-                dx = Math.sin(index * 2.3999632297);
-                dz = Math.cos(index * 2.3999632297);
-                distance = 1;
-            }
-            vx += dx * magnitude / distance;
-            vz += dz * magnitude / distance;
+            if (type == InfoPoints.Type.AVERSION || !atHeight(point, y)) continue;
+            double radius = InfoPoints.radius(point), distance = distance(point, x, z);
+            double weight = InfoPoints.weight(point);
+            double reach = type == InfoPoints.Type.GUIDE ? radius + Math.min(1.5, radius * .25) : radius;
+            double participation = standing ? type == InfoPoints.Type.INTEREST ? (weight - .8) * 5 : 0 : weight;
+            if (distance > reach || phase(point, index) >= participation) continue;
+            double score = weight * (1 - .65 * distance / reach);
+            if (score <= strength) continue;
+            Aim candidate = type == InfoPoints.Type.GUIDE
+                    ? guide(group, point, x, z, bodyRadius, vx, vz)
+                    : interest(group, point, index, x, z, bodyRadius);
+            if (candidate != null) { best = candidate; strength = score; }
         }
-        if (visit.stoppingAt != null) visit.pass(tick, index);
-        if (destination != null) {
-            if (remaining <= .70) visit.pass(tick, index);
-            else {
-                double pull = Math.min(4.2, remaining * 2.4) * strength / remaining;
-                vx += goalX * pull;
-                vz += goalZ * pull;
-            }
+        visit.aim = best;
+        visit.drewStanding = standing && best != null;
+        return best;
+    }
+
+    private static Aim interest(CrowdData.Emitter group, CrowdData.Emitter point, int index,
+                                double x, double z, double bodyRadius) {
+        double offset = (Math.floorMod(index * 73, 31) - 15) * .036;
+        double angle = outwardHeading(point, x, z, index) + offset;
+        double reach = Math.min(InfoPoints.radius(point) * .72, 1.65 + (index & 7) * .27);
+        for (double scale : INTEREST_RING) {
+            double gx = point.a[0] + Math.sin(angle) * reach * scale;
+            double gz = point.a[2] + Math.cos(angle) * reach * scale;
+            if (PathBranches.inside(group, gx, gz, bodyRadius)) return new Aim(point, gx, gz);
         }
-        double length = Math.hypot(vx, vz);
-        return length < 1e-5 && hold == 0 ? NONE : length <= 4 ? new Steering(vx, vz, hold)
-                : new Steering(vx * 4 / length, vz * 4 / length, hold);
+        return null;
+    }
+
+    /** Carry the incoming lane through the circle rather than targeting the marker. */
+    static Aim guide(CrowdData.Emitter group, CrowdData.Emitter point, double x, double z,
+                     double bodyRadius, double vx, double vz) {
+        double speed = Math.hypot(vx, vz);
+        if (speed < .01) return null;
+        double ux = vx / speed, uz = vz / speed;
+        double dx = point.a[0] - x, dz = point.a[2] - z;
+        double along = dx * ux + dz * uz;
+        double across = dx * uz - dz * ux;
+        double radius = InfoPoints.radius(point);
+        if (along < 0 || Math.abs(across) >= radius + Math.min(1, radius * .3)) return null;
+        double lane = ForgeJdk.clamp(across, -radius * .85, radius * .85);
+        double correction = Math.abs(across) < radius * .94 ? 0 : across - lane;
+        double length = along + Math.sqrt(radius * radius - lane * lane);
+        for (double extra : GUIDE_END) {
+            double t = length + extra;
+            if (t <= .8 || t <= along + .25) break;
+            double gx = x + ux * t + uz * correction, gz = z + uz * t - ux * correction;
+            if (PathBranches.segment(group, x, z, gx, gz, bodyRadius)) return new Aim(point, gx, gz);
+        }
+        return null;
+    }
+
+    private static double phase(CrowdData.Emitter point, int index) {
+        return Math.floorMod(index * 37L + point.id.hashCode(), 997) / 997d;
+    }
+
+    private static boolean atHeight(CrowdData.Emitter point, double y) {
+        return Math.abs(point.a[1] - y) < VERTICAL_REACH;
+    }
+
+    private static double distance(CrowdData.Emitter point, double x, double z) {
+        return Math.hypot(point.a[0] - x, point.a[2] - z);
     }
 
     private static int chunk(double position) { return Mth.floor(position) >> 4; }

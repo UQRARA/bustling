@@ -9,7 +9,7 @@ public final class ToolDefaults {
          ToolConfig.density = 10;
          ToolConfig.width = 3.0;
          ToolConfig.size = 1.875;
-         ToolConfig.speed = 1.0;
+         ToolConfig.resetSpeed();
          ToolConfig.spacing = 0.9;
          ToolConfig.ground = true;
          PathSettings.set(1.0);
@@ -23,7 +23,7 @@ public final class ToolDefaults {
             var0.density = 10;
             var0.width = 3.0;
             var0.size = 1.875;
-            var0.speed = 1.0;
+            CrowdSpeed.reset(var0);
             var0.spacing = 0.9;
             var0.ground = true;
             var0.stepHeight = 1.0;

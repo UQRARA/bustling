@@ -24,6 +24,7 @@ public final class CopyTool {
     }
 
     static boolean copySettings(CrowdData.Emitter source) {
+        source = PathBranches.owner(source);
         if (source == null) return false;
         var fields = CrowdSettings.clipboardFieldsFor(WorldSystem.copyFields, source);
         if (fields.isEmpty()) {
@@ -47,6 +48,7 @@ public final class CopyTool {
     }
 
     static boolean pasteSettings(CrowdData.Emitter target) {
+        target = PathBranches.owner(target);
         if (template == null || target == null) return false;
         var fields = captured.clone();
         fields.retainAll(CrowdSettings.clipboardFieldsFor(WorldSystem.copyFields, target));

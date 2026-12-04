@@ -134,32 +134,6 @@ public final class AppearanceModes {
    }
 
    public static void addMob(CrowdData.Emitter var0, String var1, String var2, String var3) {
-      if (var0 != null && var1 != null && !isWhite(var0)) {
-         if (!var1.equals("bustling:steve") && !var1.equals("bustling:alex")) {
-            if (var0.mobs == null) {
-               var0.mobs = new ArrayList<>();
-            } else {
-               var0.mobs.removeIf(AppearanceModes::isDefault);
-            }
-
-            String var4 = var2 == null ? "" : var2;
-
-            for (CrowdData.Emitter.MobWeight var5 : var0.mobs) {
-               if (var5.id.equals(var1) && var4.equals(var5.nbt == null ? "" : var5.nbt)) {
-                  return;
-               }
-            }
-
-            var0.mobs.add(new CrowdData.Emitter.MobWeight(var1, 1.0, var4, var3 == null ? "" : var3));
-            double var9 = 1.0 / var0.mobs.size();
-
-            for (CrowdData.Emitter.MobWeight var7 : var0.mobs) {
-               var7.weight = var9;
-            }
-
-            MobMotion.dropGroup(var0.id);
-            CrowdData.save();
-         }
-      }
+      ObjectEntries.addMob(var0, var1, var2, var3);
    }
 }

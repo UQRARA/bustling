@@ -32,7 +32,7 @@ public final class EditTool {
 
          for (CrowdData.Emitter var2 : CrowdData.EMITTERS) {
             if (var2.id.equals(var0)) {
-               selected = var2;
+               selected = PathBranches.owner(var2);
                return;
             }
          }
@@ -46,14 +46,14 @@ public final class EditTool {
    }
 
    public static void selectAt(Vec3 var0) {
-      CrowdData.Emitter var1 = ToolAim.editShapeAt(var0);
+      CrowdData.Emitter var1 = PathBranches.owner(ToolAim.editShapeAt(var0));
       Minecraft var2 = Minecraft.getInstance();
       if (var1 != null) {
          selected = var1;
          ToolUi.flash();
          ToolConfig.density = var1.density;
          ToolConfig.width = var1.width;
-         ToolConfig.speed = var1.speed;
+         ToolConfig.readSpeed(var1);
          ToolConfig.spacing = var1.spacing;
          ToolConfig.ground = var1.ground;
          ToolConfig.avoid = var1.avoid;
@@ -175,31 +175,7 @@ public final class EditTool {
    }
 
    public static void setMobWeightByKey(CrowdData.Emitter var0, String var1, double var2) {
-      if (var0 != null && var0.mobs != null && !var0.mobs.isEmpty()) {
-         var2 = Math.max(0.0, Math.min(1.0, var2));
-         double var4 = 0.0;
-         int var6 = var0.mobs.size();
-
-         for (CrowdData.Emitter.MobWeight var8 : var0.mobs) {
-            String var9 = var8.id + "|" + (var8.nbt == null ? "" : var8.nbt);
-            if (!var9.equals(var1)) {
-               var4 += var8.weight;
-            }
-         }
-
-         for (CrowdData.Emitter.MobWeight var12 : var0.mobs) {
-            String var13 = var12.id + "|" + (var12.nbt == null ? "" : var12.nbt);
-            if (var13.equals(var1)) {
-               var12.weight = var2;
-            } else if (var4 <= 1.0E-6) {
-               var12.weight = var6 > 1 ? (1.0 - var2) / (var6 - 1) : 0.0;
-            } else {
-               var12.weight = var12.weight / var4 * (1.0 - var2);
-            }
-         }
-
-         CrowdData.save();
-      }
+      ObjectEntries.setMobWeightByKey(var0, var1, var2);
    }
 
    public static void addMob(CrowdData.Emitter var0, String var1) {
@@ -211,18 +187,7 @@ public final class EditTool {
    }
 
    public static void removeMob(CrowdData.Emitter var0, String var1) {
-      if (var0 != null && var0.mobs != null) {
-         var0.mobs.removeIf(var1x -> var1x.id.equals(var1));
-         int var2 = var0.mobs.size();
-         if (var2 > 0) {
-            for (CrowdData.Emitter.MobWeight var4 : var0.mobs) {
-               var4.weight = 1.0 / var2;
-            }
-         }
-
-         CrowdTeams.removeObjectType(var0, var1);
-         CrowdData.save();
-      }
+      ObjectEntries.removeMob(var0, var1);
    }
 
    public static double shareOf(CrowdData.Emitter var0, String var1) {
@@ -294,7 +259,7 @@ public final class EditTool {
       var0.density = ToolConfig.density;
       var0.width = ToolConfig.width;
       var0.applyDensity();
-      var0.speed = ToolConfig.speed;
+      ToolConfig.applySpeed(var0);
       var0.spacing = ToolConfig.spacing;
       var0.ground = ToolConfig.ground;
       var0.groundMin = ToolConfig.groundMin;
@@ -394,6 +359,6 @@ public final class EditTool {
    }
 
    public static void selectDiffuser(CrowdData.Emitter var0) {
-      selected = var0;
+      selected = PathBranches.owner(var0);
    }
 }
