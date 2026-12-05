@@ -199,6 +199,23 @@ final class PointInfluence {
         return best;
     }
 
+    static CrowdData.Emitter interestFocus(CrowdData.Emitter group, int index, double x, double y, double z) {
+        CrowdData.Emitter best = null;
+        double strength = 0;
+        for (var point : local(group, x, z)) {
+            if (InfoPoints.type(point) != InfoPoints.Type.INTEREST || !atHeight(point, y)
+                    || phase(point, index) >= InfoPoints.weight(point)) continue;
+            double distance = distance(point, x, z), radius = InfoPoints.radius(point);
+            if (distance > radius) continue;
+            double score = InfoPoints.weight(point) * (1 - .65 * distance / radius);
+            if (score > strength) {
+                best = point;
+                strength = score;
+            }
+        }
+        return best;
+    }
+
     private static Aim interest(CrowdData.Emitter group, CrowdData.Emitter point, int index,
                                 double x, double z, double bodyRadius) {
         double offset = (Math.floorMod(index * 73, 31) - 15) * .036;

@@ -80,7 +80,9 @@ public final class ToolHud {
         if (ToolItems.isCopy(item)) return tr("hud.separator", tr("common.copy"), CopyTool.stateText());
         if (ToolItems.isSettings(item)) {
             String count = WorldSystem.useEmitterCounts ? tr("world.layout_counts") : tr("world.local_cap", WorldSystem.maxTotal);
-            String active = WorldSystem.activeEnabled ? tr("common.active_radius", WorldSystem.activeRadius) : tr("world.passive");
+            String active = WorldSystem.activeEnabled
+                    ? tr(WorldSystem.viewPrioritizedActivity() ? "world.view_active_radius" : "common.active_radius",
+                            WorldSystem.activeRadius) : tr("world.passive");
             return tr("hud.separator", tr("common.settings"), count + " · " + active);
         }
         return null;

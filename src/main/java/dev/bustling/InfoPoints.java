@@ -70,16 +70,20 @@ final class InfoPoints {
     }
 
     static boolean coveredBy(CrowdData.Emitter point, CrowdData.Emitter layout) {
-        if (layout == null || !point.dim.equals(layout.dim) || layout.subLevel != null || CrowdRoster.requested(layout) <= 0
+        if (layout == null || !point.dim.equals(layout.dim) || layout.subLevel != null
+                || PathBranches.owner(layout) != layout || CrowdRoster.requested(layout) <= 0
                 || InfoPoints.isPoint(layout) || NodeGeometry.openBoundary(layout)) return false;
         boolean diffuser = DiffuserData.isDiffuser(layout);
         if ((!layout.enabled && !(diffuser && Boolean.TRUE.equals(layout.redstoneControlled)))
                 || layout.isLine() && (layout.path == null || layout.path.size() < 2)) return false;
         var a = point.a;
         if (layout.isLine()) {
-            var edge = LayoutSegments.nearest(layout, a[0], a[2], a[1] - 1.75, a[1] + 1.75);
             double width = Math.max(.5, layout.width) * .5;
-            return edge != null && edge.distanceSquared() <= width * width;
+            for (var road : PathBranches.roads(layout)) {
+                var edge = LayoutSegments.nearest(road, a[0], a[2], a[1] - 1.75, a[1] + 1.75);
+                if (edge != null && edge.distanceSquared() <= width * width) return true;
+            }
+            return false;
         }
         if (!CrowdBounds.inside(layout, a[0], a[2], 0)) return false;
         if (diffuser) return Math.abs(a[1] - layout.a[1]) <= 2.5;
