@@ -94,7 +94,7 @@
   "bustling.world.active_radius_short": "活跃",
   "bustling.world.visible_radius_short": "可视",
   "bustling.world.visible_radius_tip": "人流可视半径（64–512 格）",
-  "bustling.world.radius_tip": "活跃距离（1–96 格）。超过 64 格时按镜头前向距离计算，并排除镜头外人流。",
+  "bustling.world.radius_tip": "活跃距离 1–96 格。超过 64 格按镜头深度计算。",
   "bustling.world.view_active_radius": "视野深度 %s 格",
   "bustling.world.camera_exclusion_notice": "已启用镜头外排除",
   "bustling.world.original": "原设定",

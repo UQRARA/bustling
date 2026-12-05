@@ -94,7 +94,7 @@
   "bustling.world.active_radius_short": "Active",
   "bustling.world.visible_radius_short": "View",
   "bustling.world.visible_radius_tip": "Crowd view radius (64–512 blocks)",
-  "bustling.world.radius_tip": "Active distance (1–96 blocks). Above 64, it measures forward from the camera and excludes off-screen crowds.",
+  "bustling.world.radius_tip": "1–96 blocks. Above 64, use camera depth.",
   "bustling.world.view_active_radius": "View depth %s blocks",
   "bustling.world.camera_exclusion_notice": "Off-screen exclusion enabled",
   "bustling.world.original": "Layout settings",
