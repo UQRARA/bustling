@@ -25,7 +25,6 @@ public final class SelectionRenderer {
    private static final double AREA_HEIGHT = 1.9;
    private static final double LINE_HALF = 0.045;
    private static final float FILL_ALPHA = 0.35F;
-   private static final double MAX_DRAW_DIST = 128.0;
    private static final boolean LANE_LOG = System.getProperty("bustling.perf") != null;
    private static final boolean SHOW_ALWAYS = System.getProperty("bustling.showsel") != null;
 
@@ -93,7 +92,7 @@ public final class SelectionRenderer {
                         } else {
                            double[] var25 = var19.a;
                            double[] var26 = var19.b;
-                           if (!farFrom(var13, new double[]{(var25[0] + var26[0]) * 0.5, (var25[1] + var26[1]) * 0.5, (var25[2] + var26[2]) * 0.5})) {
+                           if (!LayoutSurface.previewFar(var13, var19)) {
                               areaShape(var16, var17, var13, var25, var26, var21, var22, var23, var24, var20);
                            }
                         }
@@ -181,12 +180,6 @@ public final class SelectionRenderer {
       }
    }
 
-   private static boolean farFrom(Vec3 var0, double[] var1) {
-      double var2 = var1[0] - var0.x;
-      double var4 = var1[1] - var0.y;
-      double var6 = var1[2] - var0.z;
-      return var2 * var2 + var4 * var4 + var6 * var6 > 16384.0;
-   }
 
    private static double[] lookPoint(Minecraft var0) {
       Vec3 var1 = ToolAim.previewRay(var0.player, 70.0);

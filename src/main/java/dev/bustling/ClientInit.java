@@ -44,7 +44,7 @@ public final class ClientInit implements ClientModInitializer {
          DebugGive.onTick();
          SelectionTool.onTick();
       });
-      WorldRenderEvents.AFTER_ENTITIES.register(CrowdRenderer::onRenderLevel);
+      WorldRenderEvents.AFTER_ENTITIES.register(CrowdRenderRange::draw);
       WorldRenderEvents.AFTER_ENTITIES.register(SelectionRenderer::onRenderLevel);
       HudRenderCallback.EVENT.register((graphics, tickDelta) -> ToolHud.onRenderGui(graphics));
       ItemTooltipCallback.EVENT.register((stack, context, lines) -> ToolNames.addInstructions(stack, lines));

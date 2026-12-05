@@ -100,8 +100,13 @@ final class CrowdSpacing {
     }
 
     static double pressure(Body actor, List<Body> neighbors, double x, double z, double[] out) {
+        return pressure(actor, neighbors, x, z, out, false);
+    }
+
+    static double pressure(Body actor, List<Body> neighbors, double x, double z, double[] out, boolean fixedWalker) {
         double sx = 0, sz = 0, overlap = 0;
         for (Body other : neighbors) {
+            if (fixedWalker && other.formation != null) continue;
             double dx = x - other.x, dz = z - other.z;
             double hardGap = clearance(actor, other), gap = hardGap + COMFORT_PADDING;
             double distanceSquared = dx * dx + dz * dz;
@@ -150,8 +155,12 @@ final class CrowdSpacing {
     }
 
     static boolean blocksStep(Body actor, Body other, double x, double z, double dx, double dz) {
+        return blocksStep(actor, other, x, z, dx, dz, 1);
+    }
+
+    static boolean blocksStep(Body actor, Body other, double x, double z, double dx, double dz, double clearanceScale) {
         double rx = x - other.x, rz = z - other.z, tx = x - other.targetX, tz = z - other.targetZ;
-        double gap = clearance(actor, other), limit = gap * gap;
+        double gap = clearance(actor, other) * clearanceScale, limit = gap * gap;
         return entersClearance(rx, rz, dx, dz, limit) || entersClearance(tx, tz, dx, dz, limit)
                 || entersClearance(rx, rz, dx + tx - rx, dz + tz - rz, limit)
                 || Math.max(0, limit - ((rx + dx) * (rx + dx) + (rz + dz) * (rz + dz)))
@@ -159,10 +168,10 @@ final class CrowdSpacing {
     }
 
     static boolean clearsAlongside(Body mover, Body walker, double x, double z, double nx, double nz,
-                                   double walkerX, double walkerZ) {
+                                   double walkerX, double walkerZ, double scale) {
         double rx = walker.x - x, rz = walker.z - z;
         double tx = walkerX - nx, tz = walkerZ - nz;
-        double safe = .83 * (mover.radius + walker.radius), squared = safe * safe;
+        double safe = scale * (mover.radius + walker.radius), squared = safe * safe;
         double before = rx * rx + rz * rz, after = tx * tx + tz * tz;
         if (before < squared) return after > before + .015;
         return after >= squared && !entersClearance(rx, rz, tx - rx, tz - rz, squared);
