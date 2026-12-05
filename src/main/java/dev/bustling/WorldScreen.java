@@ -6,6 +6,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
 
 /** Client-only crowd controls, using the handoff's native 12px pixel UI. */
 public final class WorldScreen extends UiScreen {
@@ -13,13 +15,15 @@ public final class WorldScreen extends UiScreen {
     private UiButton systemButton, shadowButton, activityButton, originalButton, avoidButton, pushButton, environmentButton;
     private UiValue radiusValue, totalValue, standingValue, pushRadiusValue;
     private static final int W = FRAME_W, H = FRAME_H;
+    private static final SystemToast.SystemToastIds VIEW_ACTIVITY_NOTICE = SystemToast.SystemToastIds.PERIODIC_NOTIFICATION;
     private int columnWidth, rightColumn, fieldWidth;
     private int firstY, secondY, thirdY, fourthY, secondRuleY, footerY, behaviorY, rowHeight;
     private int radiusWidth, standingWidth;
     private int displayedEnvironmentPercent;
     private boolean showFooter;
     private UiButton footstepsButton, equipmentButton;
-    private UiValue budgetValue;
+    private UiValue budgetValue, visibleRadiusValue;
+    private int radiusGroupWidth;
     private int soundY, plannerX;
 
     public WorldScreen() { this(null); }
@@ -88,10 +92,17 @@ public final class WorldScreen extends UiScreen {
         activityButton = row(8, secondY, columnWidth, narrow ? tr("world.active_short") : tr("world.active"), UiIcons.WORLD_ACTIVE,
                 () -> { WorldSystem.activeEnabled = !WorldSystem.activeEnabled; WorldSystem.save(); syncLocks(); },
                 tr("world.active_tip"));
-        radiusValue = value(rightColumn + columnWidth - radiusWidth, secondY, radiusWidth, 1, 64, 1,
-                () -> WorldSystem.activeRadius,
-                v -> { WorldSystem.activeRadius = (int)Math.round(v); WorldSystem.save(); },
+        radiusGroupWidth = (columnWidth - 4) / 2;
+        int compactWidth = Math.min(47, radiusGroupWidth - 13);
+        int nextRadius = rightColumn + radiusGroupWidth + 4;
+        radiusValue = radiusField(rightColumn + radiusGroupWidth - compactWidth, compactWidth,
+                1, WorldSystem.MAX_ACTIVE_RADIUS, () -> WorldSystem.activeRadius,
+                this::setActiveRadius,
                 tr("world.radius_tip"));
+        visibleRadiusValue = radiusField(nextRadius + radiusGroupWidth - compactWidth, compactWidth,
+                WorldSystem.MIN_VISIBLE_RADIUS, WorldSystem.MAX_VISIBLE_RADIUS, () -> WorldSystem.visibleRadius,
+                v -> { WorldSystem.visibleRadius = (int)Math.round(v); WorldSystem.save(); },
+                tr("world.visible_radius_tip"));
         originalButton = row(8, thirdY, columnWidth, tr("world.original"), UiIcons.PARAM_DENSITY,
                 () -> { WorldSystem.useEmitterCounts = !WorldSystem.useEmitterCounts; WorldSystem.save(); syncLocks(); },
                 tr("world.original_tip"));
@@ -159,6 +170,7 @@ public final class WorldScreen extends UiScreen {
         footstepsButton.lock(locked, presetReason);
         String activeReason = locked ? presetReason : tr("world.active_locked");
         radiusValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
+        visibleRadiusValue.lock(locked, presetReason);
         budgetValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
         String countReason = locked ? presetReason : tr("world.original_locked");
         totalValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
@@ -174,6 +186,28 @@ public final class WorldScreen extends UiScreen {
         UiValue value = new UiValue(px(x), py(y), w, rowHeight, min, max, step, getter, setter, 0).tip(tip);
         addRenderableWidget(value); return value;
     }
+    private void setActiveRadius(double value) {
+        boolean usedView = WorldSystem.viewPrioritizedActivity();
+        WorldSystem.activeRadius = (int)Math.round(value);
+        WorldSystem.save();
+        if (!usedView && WorldSystem.viewPrioritizedActivity()) {
+            SystemToast.addOrUpdate(minecraft.getToasts(), VIEW_ACTIVITY_NOTICE,
+                    Component.translatable("bustling.world.active"), Component.translatable("bustling.world.camera_exclusion_notice"));
+        }
+    }
+
+    private UiValue radiusField(int x, int width, int min, int max,
+                                java.util.function.DoubleSupplier getter, java.util.function.DoubleConsumer setter, String tip) {
+        return addRenderableWidget(new UiValue(px(x), py(secondY), width, rowHeight,
+                min, max, 1, getter, setter, 0, true).tip(tip));
+    }
+
+    private void radiusLabel(GuiGraphics graphics, String text, int icon, int x, UiValue field, int y) {
+        int available = field.getX() - px(x) - 2;
+        if (minecraft.font.width(text) <= available) UiKit.text(graphics, text, px(x), py(y), UiTheme.muted);
+        else UiKit.icon(graphics, icon, px(x), py(y - 2), UiTheme.muted);
+    }
+
     @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
         systemButton.setSelected(WorldSystem.enabled);
         shadowButton.setSelected(WorldSystem.shadows);
@@ -191,7 +225,9 @@ public final class WorldScreen extends UiScreen {
         }
         syncLocks();
         int labelInset = (rowHeight - 8) / 2;
-        label(gg, tr("common.radius"), UiIcons.WORLD_ACTIVE, rightColumn, secondY + labelInset, radiusWidth);
+        radiusLabel(gg, tr("world.active_radius_short"), UiIcons.WORLD_ACTIVE, rightColumn, radiusValue, secondY + labelInset);
+        radiusLabel(gg, tr("world.visible_radius_short"), UiIcons.WORLD_SHADOW,
+                rightColumn + radiusGroupWidth + 4, visibleRadiusValue, secondY + labelInset);
         label(gg, tr("common.people"), UiIcons.STAT_PEOPLE, rightColumn, thirdY + labelInset, fieldWidth);
         label(gg, panelW < 280 ? tr("common.stand_short") : tr("common.stand_ratio"), UiIcons.WORLD_STAND, 8, fourthY + labelInset, standingWidth);
         label(gg, panelW < 260 ? tr("common.radius") : tr("world.push_radius"), UiIcons.BEHAVIOR_PUSH, rightColumn, behaviorY + labelInset, radiusWidth);
@@ -199,7 +235,8 @@ public final class WorldScreen extends UiScreen {
         if (showFooter) {
             UiKit.rule(gg, px(8), py(secondRuleY), plannerX - 14);
             String state = !WorldSystem.enabled ? tr("world.disabled") : WorldSystem.activeEnabled
-                    ? tr("common.active_radius", WorldSystem.activeRadius) : tr("world.static");
+                    ? tr(WorldSystem.viewPrioritizedActivity() ? "world.view_active_radius" : "common.active_radius",
+                            WorldSystem.activeRadius) : tr("world.static");
             String budget = tr("common.planned", WorldSystem.totalPlanned());
             int budgetWidth = Minecraft.getInstance().font.width(budget);
             state = UiKit.ellipsis(Minecraft.getInstance().font, state, Math.max(0, panelW - 26 - budgetWidth));

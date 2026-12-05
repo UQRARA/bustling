@@ -16,7 +16,6 @@ import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.MultiBufferSource.BufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -186,7 +185,7 @@ public final class CrowdRenderer {
                               }
                            }
 
-                           double var70 = var18.maxDist > 0.0 ? Math.min(160.0, var18.maxDist) : 64.0;
+                           double var70 = WorldSystem.visibleRadius;
 
                            for (int var28 = 0; var28 < var19; var28++) {
                               CrowdSampler.Ghost var29 = SAMPLE.get(var28);
@@ -271,7 +270,7 @@ public final class CrowdRenderer {
                                        float var53 = (float)(-Math.toDegrees(var52));
                                        float var54 = (float)Math.toRadians(180.0F - var53);
                                        float var55 = (float)(var29.size() / 2.0);
-                                       int var56 = LevelRenderer.getLightColor(var1.level, BlockPos.containing(var30, var34 + var29.size() * 0.5, var32));
+                                       int var56 = CrowdRenderRange.light(var1.level, BlockPos.containing(var30, var34 + var29.size() * 0.5, var32));
                                        CrowdData.Emitter.MobWeight var57 = pickMobEntry(var18, var29.idx());
                                        String var58 = var57 == null ? null : ClientSkinPacks.entityId(var57.id);
                                        if (var58 != null) {

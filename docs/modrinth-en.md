@@ -5,7 +5,7 @@ Bustling adds decorative crowds to Minecraft. Use paths, polygonal areas, or red
 - **Crowd layouts.** Draw open paths and closed loops, scatter crowds inside polygonal areas, or place a Diffusion Device with a configurable radius, population limit, and drop-off in density toward the edge.
 - **Crowd appearance.** Choose plain white models or configure a weighted mix of entities and skins in the Object Editor. The included skin packs are **Medieval Townsfolk** and **Modern City Residents**. You can also add your own.
 - **Reusable settings.** Use the Copy Tool to transfer shared settings between paths, areas, and Diffusion Devices. These include crowd density, step height, ground filters, and model selections with their weights.
-- **Local crowd controls.** Set a population cap, standing share, active simulation radius, and CPU budget. Optional footsteps use the sound of the block underfoot. Time of day and weather can gradually change the target population. Population changes from weather and time happen out of view. Layout edits update the preview immediately.
+- **Local crowd controls.** Set a population cap, standing share, active simulation distance, a separate crowd view radius, and CPU budget. Optional footsteps use the sound of the block underfoot. Time of day and weather can gradually change the target population. Population changes from weather and time happen out of view. Layout edits update the preview immediately.
 
 ## Getting started
 
