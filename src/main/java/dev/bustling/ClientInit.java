@@ -39,7 +39,7 @@ public final class ClientInit {
       CrowdData.load();
       ToolConfig.load();
       IEventBus var1 = MinecraftForge.EVENT_BUS;
-      var1.addListener(CrowdRenderer::onRenderLevel);
+      var1.addListener(CrowdRenderRange::draw);
       var1.addListener(SelectionRenderer::onRenderLevel);
       var1.addListener(AutoTest::onTick);
       var1.addListener(CrowdDemo::onTick);

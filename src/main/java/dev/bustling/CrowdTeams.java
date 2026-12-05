@@ -275,6 +275,34 @@ final class CrowdTeams {
                 Math.abs(slot.across + other.across) < 1e-8 && Math.abs(slot.ahead + other.ahead) < 1e-8));
     }
 
+    /** Pick region origins with the greatest clearance from the formations already placed. */
+    static List<double[]> spreadArea(CrowdData.Emitter row, int teams, double radius) {
+        if (teams == 0) return List.of();
+        int samples = ForgeJdk.clamp(teams * 8, 24, 2048);
+        var options = new ArrayList<double[]>(samples);
+        for (int i = 0; i < samples; i++) {
+            double[] point = PathBranches.spawn(row, i, radius);
+            if (point != null) options.add(point);
+        }
+        var selected = new ArrayList<double[]>(teams);
+        double[] nearest = new double[options.size()];
+        java.util.Arrays.fill(nearest, Double.POSITIVE_INFINITY);
+        while (selected.size() < teams && selected.size() < options.size()) {
+            int best = 0;
+            for (int i = 1; i < options.size(); i++) if (nearest[i] > nearest[best]) best = i;
+            var tile = options.get(best);
+            selected.add(tile);
+            nearest[best] = -1;
+            for (int i = 0; i < options.size(); i++) {
+                var other = options.get(i);
+                double dx = other[0] - tile[0], dz = other[2] - tile[2];
+                nearest[i] = Math.min(nearest[i], dx * dx + dz * dz);
+            }
+        }
+        while (selected.size() < teams) selected.add(row.a);
+        return selected;
+    }
+
     static double spreadProgress(double length, int order, int groups, int attempt, long seed) {
         double phase = (order + .32 + .36 * unit(seed)) / Math.max(1, groups);
         phase += attempt * .3819660112501051;

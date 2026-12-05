@@ -515,6 +515,44 @@ final class PathBranches {
         return network == null ? CrowdFlow.signature(row) : network.signature;
     }
 
+    static double formationLength(CrowdData.Emitter row) {
+        var network = network(row);
+        if (network == null) return NodeGeometry.pathLength(row);
+        double length = network.main.length;
+        for (int i = 1; i < network.roads.size(); i++) length += network.roads.get(i).length * .5;
+        return length;
+    }
+
+    static CrowdData.Emitter positionFormation(CrowdData.Emitter row, CrowdFlow.State flow, double sample) {
+        if (flow.branchRoute == null) {
+            flow.progress = sample;
+            return row;
+        }
+        for (var road : flow.branchRoute.network.roads) {
+            double share = road.row == row ? 1 : .5;
+            if (sample <= road.length * share) {
+                flow.branchRoute.road = road;
+                flow.progress = sample / share;
+                return road.row;
+            }
+            sample -= road.length * share;
+        }
+        var roads = flow.branchRoute.network.roads;
+        var last = roads.get(roads.size() - 1);
+        flow.branchRoute.road = last;
+        flow.progress = last.length;
+        return last.row;
+    }
+
+    static void reverse(CrowdFlow.State flow) {
+        flow.direction = -flow.direction;
+        var route = flow.branchRoute;
+        if (route != null) {
+            route.pending = null;
+            route.chosen = null;
+        }
+    }
+
     static double[] spawn(CrowdData.Emitter row, int index, double radius) {
         var network = network(row);
         return CrowdFlow.spawn(network == null ? row : network.spawnRoad(index).row, index, radius);
@@ -670,6 +708,52 @@ final class PathBranches {
         for (int i = 1; i <= steps; i++) {
             double t = (double)i / steps;
             if (!network.inside(x + (nextX - x) * t, z + (nextZ - z) * t, radius)) return false;
+        }
+        return true;
+    }
+
+    static double shoulderWidth(CrowdData.Emitter row) {
+        return row.isLine() ? Math.max(.5, row.width) / 5 : 0;
+    }
+
+    static boolean insideTravelArea(CrowdData.Emitter row, double x, double z, double radius) {
+        if (inside(row, x, z, radius)) return true;
+        if (!row.isLine()) return false;
+        var network = network(row);
+        double reach = Math.max(.5, row.width) * .5 + shoulderWidth(row) - radius - (radius > 0 ? .015 : 0);
+        if (reach <= 0) return false;
+        if (network == null) return besideRoad(NodeGeometry.path(row), NodeGeometry.closed(row), x, z, reach);
+        for (var road : network.roads) {
+            if (road.near(x, z, reach) && besideRoad(road.points, road.closed, x, z, reach)) return true;
+        }
+        return false;
+    }
+
+    private static boolean besideRoad(List<double[]> points, boolean closed, double x, double z, double reach) {
+        if (points == null) return false;
+        double limit = reach * reach;
+        for (int i = 1; i < points.size(); i++) {
+            var a = points.get(i - 1);
+            var b = points.get(i);
+            double dx = b[0] - a[0], dz = b[2] - a[2], squared = dx * dx + dz * dz;
+            if (squared < 1e-9) continue;
+            double progress = ((x - a[0]) * dx + (z - a[2]) * dz) / squared;
+            if (!closed && (i == 1 && progress < 0 || i == points.size() - 1 && progress > 1)) continue;
+            double t = ForgeJdk.clamp(progress, 0, 1);
+            double px = x - a[0] - t * dx, pz = z - a[2] - t * dz;
+            if (px * px + pz * pz <= limit + 1e-9) return true;
+        }
+        return false;
+    }
+
+    static boolean travelSegment(CrowdData.Emitter row, double x, double z, double nextX, double nextZ,
+                                 double radius, boolean avoiding) {
+        if (segment(row, x, z, nextX, nextZ, radius)) return true;
+        if (!row.isLine() || !avoiding && inside(row, x, z, radius) || !insideTravelArea(row, x, z, radius)) return false;
+        int steps = Math.max(1, (int)Math.ceil(Math.hypot(nextX - x, nextZ - z) / .24));
+        for (int i = 1; i <= steps; i++) {
+            double t = (double)i / steps;
+            if (!insideTravelArea(row, x + (nextX - x) * t, z + (nextZ - z) * t, radius)) return false;
         }
         return true;
     }

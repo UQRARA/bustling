@@ -6,6 +6,7 @@
   "refmap": "bustling.refmap.json",
   "plugin": "dev.bustling.BustlingMixinPlugin",
   "client": [
+    "CrowdCameraRangeMixin",
     "IrisShadowRendererMixin",
     "CustomNpcOverlayMixin",
     "ToolItemModelMixin",

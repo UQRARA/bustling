@@ -35,13 +35,17 @@ public final class WorldSystem {
     public static int playerRadius = DEFAULT_PLAYER_RADIUS;
     public static int maxTotal = 512;
     public static int activeRadius = 12;
+    public static int visibleRadius = 160;
     public static int navigationBudget = 1;
     public static boolean footsteps = false;
     public static boolean showEquipment = true;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
     public static final double DEFAULT_STANDING_FRACTION = .35;
-    public static final int MAX_ACTIVE_RADIUS = 64;
+    public static final int MAX_ACTIVE_RADIUS = 96;
+    private static final int CIRCULAR_ACTIVE_RADIUS = 64;
+    public static final int MIN_VISIBLE_RADIUS = 64;
+    public static final int MAX_VISIBLE_RADIUS = 512;
     public static final int MAX_NAVIGATION_BUDGET = 4;
     public static final int MAX_PLAYER_RADIUS = 30;
     public static final int MAX_TOTAL = 1_000_000;
@@ -66,11 +70,11 @@ public final class WorldSystem {
 
     private record Preferences(boolean enabled, boolean useEmitterCounts, boolean shadows, boolean activeEnabled,
                                boolean environmentEnabled, boolean avoidBlocks, boolean avoidPlayers, boolean footsteps,
-                               int maxTotal, int activeRadius, int navigationBudget, double standingFraction) {
+                               int maxTotal, int activeRadius, int visibleRadius, int navigationBudget, double standingFraction) {
         static Preferences capture() {
             return new Preferences(WorldSystem.enabled, WorldSystem.useEmitterCounts, WorldSystem.shadows,
                     WorldSystem.activeEnabled, WorldSystem.environmentEnabled, WorldSystem.avoidBlocks, WorldSystem.avoidPlayers,
-                    WorldSystem.footsteps, WorldSystem.maxTotal, WorldSystem.activeRadius,
+                    WorldSystem.footsteps, WorldSystem.maxTotal, WorldSystem.activeRadius, WorldSystem.visibleRadius,
                     WorldSystem.navigationBudget, WorldSystem.standingFraction);
         }
 
@@ -85,6 +89,7 @@ public final class WorldSystem {
             WorldSystem.footsteps = footsteps;
             WorldSystem.maxTotal = maxTotal;
             WorldSystem.activeRadius = activeRadius;
+            WorldSystem.visibleRadius = visibleRadius;
             WorldSystem.navigationBudget = navigationBudget;
             WorldSystem.standingFraction = standingFraction;
         }
@@ -99,6 +104,7 @@ public final class WorldSystem {
     public static void normalize() {
         playerRadius = ForgeJdk.clamp(playerRadius, -MAX_PLAYER_RADIUS, MAX_PLAYER_RADIUS);
         activeRadius = Math.max(1, Math.min(MAX_ACTIVE_RADIUS, activeRadius));
+        visibleRadius = ForgeJdk.clamp(visibleRadius, MIN_VISIBLE_RADIUS, MAX_VISIBLE_RADIUS);
         navigationBudget = ForgeJdk.clamp(navigationBudget, 1, MAX_NAVIGATION_BUDGET);
         maxTotal = Math.max(0, Math.min(MAX_TOTAL, maxTotal));
         standingFraction = Double.isFinite(standingFraction)
@@ -128,7 +134,7 @@ public final class WorldSystem {
         }
         preset = next;
         new Preferences(true, false, next.shadows, true, true, true, true, next.footsteps,
-                next.count, next.radius, next.budget, next.standing).apply();
+                next.count, next.radius, next.visibleRadius, next.budget, next.standing).apply();
     }
 
     private static boolean bool(Properties p, String name, boolean fallback) {
@@ -170,6 +176,7 @@ public final class WorldSystem {
                 playerRadius = integer(p, "playerRadius", playerRadius);
                 maxTotal = integer(p, "maxTotal", maxTotal);
                 activeRadius = integer(p, "activeRadius", activeRadius);
+                visibleRadius = integer(p, "visibleRadius", visibleRadius);
                 navigationBudget = integer(p, "navigationBudget", 1);
                 footsteps = bool(p, "footsteps", false);
                 showEquipment = bool(p, "showEquipment", true);
@@ -236,6 +243,7 @@ public final class WorldSystem {
         playerRadius = DEFAULT_PLAYER_RADIUS;
         maxTotal = 512;
         activeRadius = 12;
+        visibleRadius = 160;
         navigationBudget = 1;
         footsteps = false;
         showEquipment = true;
@@ -262,9 +270,11 @@ public final class WorldSystem {
                 + "worldSystem.useEmitterCounts=" + stored.useEmitterCounts + "\n"
                 + "# maxTotal applies only when useEmitterCounts=false; 0 hides all crowds.\n"
                 + "worldSystem.maxTotal=" + stored.maxTotal + "\n"
-                + "# Active simulation radius: 1..64 blocks, measured from the local player.\n"
+                + "# Active simulation: 1..64 blocks around the player, 65..96 blocks forward from the camera.\n"
                 + "worldSystem.activeEnabled=" + stored.activeEnabled + "\n"
                 + "worldSystem.activeRadius=" + stored.activeRadius + "\n"
+                + "# Crowd view radius: 64..512 blocks.\n"
+                + "worldSystem.visibleRadius=" + stored.visibleRadius + "\n"
                 + "# Local collision budget multiplier: 1..4. Higher settings use more CPU.\n"
                 + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
                 + "worldSystem.footsteps=" + stored.footsteps + "\n"
@@ -322,6 +332,10 @@ public final class WorldSystem {
 
     public static void resetEnvironment() {
         environmentWorld = null;
+    }
+
+    static boolean viewPrioritizedActivity() {
+        return activeRadius > CIRCULAR_ACTIVE_RADIUS;
     }
 
     public static boolean active(double x, double y, double z) {
