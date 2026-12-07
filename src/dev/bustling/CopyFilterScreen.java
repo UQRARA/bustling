@@ -36,7 +36,7 @@ final class CopyFilterScreen extends UiScreen {
     }
 
     @Override protected void buildWidgets() {
-        optionStride = Math.clamp((panelH - OPTIONS_TOP - 28) / 8, 10, 17);
+        optionStride = Math.clamp((panelH - OPTIONS_TOP - 28) / 9, 10, 17);
         columnWidth = (panelW - 24) / 2;
         int right = 15 + columnWidth;
         addOptions(CrowdSettings.Scope.SHARED, 9, 1);

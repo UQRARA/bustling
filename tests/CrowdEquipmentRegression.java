@@ -77,7 +77,83 @@ public final class CrowdEquipmentRegression {
         var target = CrowdSettings.snapshot(source);
         check(target.equipment.equals(source.equipment) && target.teams.getFirst().equipment().equals(profile),
                 "object clipboard preserves both profiles");
-        System.out.println("PASS equipment distributions, deterministic sampling, group settings, JSON and object clipboard");
+
+        var horse = new CrowdTeams.Mount("minecraft:horse", null, null, 0.15);
+        check(horse.valid(), "valid horse mount passes");
+        var gearedHorse = horse.withSaddle(true).withArmor("minecraft:diamond_horse_armor", null);
+        var gearedLlama = new CrowdTeams.Mount("minecraft:llama").withArmor("minecraft:red_carpet", null).withChest(true);
+        var dyedHorse = new CrowdTeams.Mount("minecraft:horse").withArmor("minecraft:leather_horse_armor", 0x3366cc);
+        check(gearedHorse.valid() && gearedLlama.valid() && dyedHorse.valid(), "geared mounts validate cleanly");
+        check(!new CrowdTeams.Mount("minecraft:horse").withArmor("bad item!", null).valid(), "invalid armor id rejected");
+        check(!new CrowdTeams.Mount("minecraft:horse").withArmor("minecraft:leather_horse_armor", -1).valid(), "invalid armor color rejected");
+        check(gearedHorse.equals(new Gson().fromJson(new Gson().toJson(gearedHorse), CrowdTeams.Mount.class)),
+                "mount gear survives Gson JSON round-trip");
+        check(gearedLlama.equals(new Gson().fromJson(new Gson().toJson(gearedLlama), CrowdTeams.Mount.class)),
+                "llama carpet and chest survive Gson JSON round-trip");
+        check(!new CrowdTeams.Mount("", null, null, null).valid(), "blank mount id rejected");
+        check(!new CrowdTeams.Mount("minecraft:horse", null, null, 12.0).valid(), "out-of-bounds offset rejected");
+        var mountedGroup = group.withMount(horse);
+        source.teams = List.of(mountedGroup);
+        check(horse.equals(CrowdRoster.mount(source, 0)), "actor uses its group mount");
+        check(CrowdRoster.mount(source, 100) == null, "unassigned actor has no mount");
+        check(horse.equals(mountedGroup.withPopulation(2, 4).withMode(CrowdTeams.Mode.WANDER).withId("cavalry").mount()),
+                "group edits preserve mount");
+        var createdMounted = CrowdTeams.create(List.of(), java.util.Set.of(new CrowdTeams.ObjectKey("minecraft:zombie", "")), horse);
+        check(CrowdTeams.valid(createdMounted) && horse.equals(createdMounted.getFirst().mount()),
+                "create with mount attaches mount cleanly");
+        check(horse.equals(new Gson().fromJson(new Gson().toJson(mountedGroup), CrowdTeams.Team.class).mount()),
+                "mount survives Gson JSON round-trip");
+        var copiedMount = CrowdSettings.snapshot(source);
+        check(horse.equals(copiedMount.teams.getFirst().mount()), "object clipboard preserves group mount");
+        var spacedGroup = mountedGroup.withSpacing(1.85);
+        check(spacedGroup.spacing() != null && Math.abs(spacedGroup.spacing() - 1.85) < 1e-6,
+                "group spacing stores normalized spacing");
+        check(CrowdTeams.valid(List.of(spacedGroup)), "validates group spacing within range");
+        check(Math.abs(CrowdTeams.gapFor(0.9, null, 0.3) - CrowdTeams.gap(0.9, 0.3)) < 1e-6,
+                "null group spacing falls back to layout default gap");
+        check(CrowdTeams.gapFor(0.9, 2.2, 0.3) > CrowdTeams.gap(0.9, 0.3),
+                "custom group spacing expands formation gap");
+        check(!CrowdTeams.valid(List.of(new CrowdTeams.Team(CrowdTeams.Mode.COLUMN, 0,
+                List.of(new CrowdTeams.ObjectKey("minecraft:zombie", "")), 1, null, null, null, null, null, null, 9.9))),
+                "rejects out-of-range group spacing");
+        check(Math.abs(new Gson().fromJson(new Gson().toJson(spacedGroup), CrowdTeams.Team.class).spacing() - 1.85) < 1e-6,
+                "group spacing survives Gson JSON round-trip");
+
+        // Verify unlocked wedge size and CrowdTeams.addObjects drag-to-group.
+        var customWedge = spacedGroup.withMode(CrowdTeams.Mode.WEDGE).withPopulation(1, 9);
+        check(customWedge.sizePerCopy() == 9 && CrowdTeams.valid(List.of(customWedge)),
+                "wedge formation supports unlocked custom member count");
+        var extraObj = new CrowdTeams.ObjectKey("minecraft:husk", "");
+        var addedGroups = CrowdTeams.addObjects(List.of(customWedge), customWedge, java.util.Set.of(extraObj));
+        check(addedGroups.size() == 1 && addedGroups.getFirst().objects().size() == 2
+                && addedGroups.getFirst().objects().contains(extraObj),
+                "addObjects merges outside entities into existing group cleanly");
+
+        // Verify CrowdSizes L/M/S presets and proportional scale.
+        var mobRow = new CrowdData.Emitter.MobWeight("minecraft:villager", 1.0, "", "Villager");
+        mobRow.entryId = java.util.UUID.randomUUID().toString();
+        source.appearance = "entity";
+        source.teams = null;
+        source.mobs = new java.util.ArrayList<>(List.of(mobRow));
+        WorldSystem.invalidate();
+        var ghost = new CrowdSampler.Ghost(0, 64, 0, 0, .35f, 1.875f, 0xffffff, 0, 0, 0);
+        check(CrowdSizes.get(source, mobRow) == CrowdSizes.Tier.MEDIUM
+                && Math.abs(CrowdSizes.renderedSize(ghost, source) - 1.875f) < 1e-4,
+                "entities default to Medium standard Steve size");
+        CrowdSizes.set(source, mobRow, CrowdSizes.Tier.LARGE);
+        check(Math.abs(CrowdSizes.renderedSize(ghost, source) - 2.5f) < 1e-4 && CrowdEdits.valid(source)
+                && CrowdSizes.isLarge(source, 0) && CrowdSizes.paceMultiplier(source, 0) < 0.8
+                && CrowdSizes.gaitMultiplier(source, 0) < 0.8,
+                "Large entity size scales proportionally to ~2.5 blocks and uses heavy slow pace");
+        CrowdSizes.set(source, mobRow, CrowdSizes.Tier.SMALL);
+        check(Math.abs(CrowdSizes.renderedSize(ghost, source) - 1.5f) < 1e-4 && CrowdSizes.isSmall(source, 0)
+                && CrowdSizes.paceMultiplier(source, 0) == 1.0 && CrowdSizes.gaitMultiplier(source, 0) > 1.1,
+                "Small entity size scales proportionally to ~1.5 blocks with lively gait");
+        source.mobs.clear();
+        CrowdSizes.prune(source);
+        check(source.objectSizes == null, "pruning removed entity clears stale size tag");
+
+        System.out.println("PASS equipment distributions, deterministic sampling, group settings, mounts, spacing, unlocked wedge, addObjects and L/M/S sizes");
     }
 
     private static int emptyChance(List<CrowdLoadouts.Choice> row) {

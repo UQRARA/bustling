@@ -111,15 +111,17 @@ public final class CrowdRoutesRegression {
         strip.count = 0;
         check(CrowdRoster.requested(strip) == 12 && CrowdRoster.regularCount(strip) == 0, "zero standard density keeps both configured groups");
         var roaming = new CrowdTeams.Team(CrowdTeams.Mode.WANDER, List.of(CrowdTeams.ObjectKey.of(pig))).withPopulation(1, 7);
-        var fixedWedge = new CrowdTeams.Team(CrowdTeams.Mode.WEDGE, List.of(CrowdTeams.ObjectKey.of(villager))).withPopulation(1, 8);
-        check(fixedWedge.sizePerCopy() == 5 && fixedWedge.withMode(CrowdTeams.Mode.WANDER).sizePerCopy() == 8,
-                "wedge forces five without changing the saved group size for other modes");
-        strip.teams = List.of(roaming, fixedWedge, new CrowdTeams.Team(CrowdTeams.Mode.COLUMN, 3));
+        var defaultWedge = new CrowdTeams.Team(CrowdTeams.Mode.WEDGE, List.of(CrowdTeams.ObjectKey.of(villager)));
+        var customWedge = defaultWedge.withPopulation(1, 8);
+        check(defaultWedge.sizePerCopy() == 5 && customWedge.sizePerCopy() == 8
+                && customWedge.withMode(CrowdTeams.Mode.WANDER).sizePerCopy() == 8,
+                "wedge defaults to five when unset and supports custom member counts");
+        strip.teams = List.of(roaming, customWedge, new CrowdTeams.Team(CrowdTeams.Mode.COLUMN, 3));
         strip.count = 10;
         WorldSystem.invalidate();
-        check(CrowdRoster.requested(strip) == 22 && CrowdRoster.formationCount(strip) == 8,
+        check(CrowdRoster.requested(strip) == 25 && CrowdRoster.formationCount(strip) == 11,
                 "environment reserves formed groups, including legacy columns, and budgets ordinary walkers separately");
-        check(CrowdRoster.pick(strip, 1) == villager && CrowdRoster.pick(strip, 6) == cow && CrowdRoster.pick(strip, 9) == pig,
+        check(CrowdRoster.pick(strip, 1) == villager && CrowdRoster.pick(strip, 9) == cow && CrowdRoster.pick(strip, 12) == pig,
                 "formation prefix keeps each roster's own weighted models");
         check(EnvironmentPopulation.daylight(0, .25, .9, .65, .22) == .25
                 && EnvironmentPopulation.daylight(14_000, .25, .9, .65, .22) == .65

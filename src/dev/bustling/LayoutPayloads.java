@@ -1,6 +1,7 @@
 package dev.bustling;
 
 import java.util.WeakHashMap;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -20,6 +21,9 @@ final class LayoutPayloads {
                 context.enqueueWork(() -> ClientCrowdStore.applyPart(payload.part())));
         registrar.playToServer(Edit.TYPE, Edit.CODEC, (payload, context) -> context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) receiveEdit(player, payload.part());
+        }));
+        registrar.playToServer(DoorToggle.TYPE, DoorToggle.CODEC, (payload, context) -> context.enqueueWork(() -> {
+            if (context.player() instanceof ServerPlayer player) CrowdDoors.applyServer(player, payload.pos(), payload.open());
         }));
     }
 
@@ -61,5 +65,13 @@ final class LayoutPayloads {
         static final StreamCodec<FriendlyByteBuf, Edit> CODEC = StreamCodec.of(
                 (buf, value) -> encode(buf, value.part), buf -> new Edit(decode(buf)));
         @Override public Type<Edit> type() { return TYPE; }
+    }
+
+    record DoorToggle(BlockPos pos, boolean open) implements CustomPacketPayload {
+        static final Type<DoorToggle> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "door_toggle"));
+        static final StreamCodec<FriendlyByteBuf, DoorToggle> CODEC = StreamCodec.of(
+                (buf, value) -> { buf.writeBlockPos(value.pos); buf.writeBoolean(value.open); },
+                buf -> new DoorToggle(buf.readBlockPos(), buf.readBoolean()));
+        @Override public Type<DoorToggle> type() { return TYPE; }
     }
 }

@@ -6,6 +6,8 @@
   "plugin": "dev.bustling.BustlingMixinPlugin",
   "client": [
     "IrisShadowRendererMixin",
+    "CrowdCameraRangeMixin",
+    "VoxyOpaqueDepthMixin",
     "CustomNpcOverlayMixin",
     "ToolItemModelMixin",
     "DeviceModelMixin",

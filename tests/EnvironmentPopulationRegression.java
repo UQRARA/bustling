@@ -20,9 +20,21 @@ public final class EnvironmentPopulationRegression {
             require(WorldSystem.navigationBudget == 4 && WorldSystem.footsteps && !WorldSystem.showEquipment, "render preferences survive restart");
             return;
         }
+        activityLimit();
         curves();
         allocation();
         System.out.println("PASS daylight and weather curves, easing, local caps and settings");
+    }
+
+    private static void activityLimit() {
+        WorldSystem.activeRadius = 64;
+        require(!WorldSystem.viewPrioritizedActivity(), "64 uses circular activity");
+        WorldSystem.activeRadius = 65;
+        require(WorldSystem.viewPrioritizedActivity(), "65 switches to camera activity");
+        WorldSystem.activeRadius = 110;
+        WorldSystem.normalize();
+        require(WorldSystem.activeRadius == 96, "96 is the maximum active distance");
+        WorldSystem.activeRadius = 12;
     }
 
     private static void presets(boolean reloaded) {
@@ -30,11 +42,11 @@ public final class EnvironmentPopulationRegression {
         if (reloaded) {
             require(WorldSystem.performancePreset() == PerformancePreset.QUALITY && WorldSystem.shadows,
                     "selected quality preset survived restart");
-            require(WorldSystem.activeRadius == 48 && WorldSystem.maxTotal == 1024 && WorldSystem.navigationBudget == 4,
+            require(WorldSystem.activeRadius == 64 && WorldSystem.visibleRadius == 384 && WorldSystem.maxTotal == 1024 && WorldSystem.navigationBudget == 4,
                     "quality settings applied after load");
             WorldSystem.togglePreset(PerformancePreset.QUALITY);
             require(WorldSystem.performancePreset() == null && !WorldSystem.avoidPlayers && !WorldSystem.enabled
-                    && WorldSystem.activeRadius == 19 && WorldSystem.maxTotal == 813 && WorldSystem.navigationBudget == 3
+                    && WorldSystem.activeRadius == 19 && WorldSystem.visibleRadius == 310 && WorldSystem.maxTotal == 813 && WorldSystem.navigationBudget == 3
                     && WorldSystem.playerRadius == -14, "custom settings restore after restart and retain live interaction radius");
             near(WorldSystem.standingFraction, .27);
             System.out.println("PASS performance presets round trip and retain custom settings");
@@ -43,18 +55,19 @@ public final class EnvironmentPopulationRegression {
         WorldSystem.enabled = false;
         WorldSystem.avoidPlayers = false;
         WorldSystem.activeRadius = 19;
+        WorldSystem.visibleRadius = 310;
         WorldSystem.maxTotal = 813;
         WorldSystem.navigationBudget = 3;
         WorldSystem.standingFraction = .27;
         WorldSystem.save();
         WorldSystem.togglePreset(PerformancePreset.PERFORMANCE);
         require(WorldSystem.enabled && WorldSystem.avoidPlayers && !WorldSystem.shadows && !WorldSystem.footsteps
-                && WorldSystem.activeRadius == 12 && WorldSystem.maxTotal == 192 && WorldSystem.navigationBudget == 1,
+                && WorldSystem.activeRadius == 12 && WorldSystem.visibleRadius == 96 && WorldSystem.maxTotal == 192 && WorldSystem.navigationBudget == 1,
                 "performance applies the lowest limits");
         WorldSystem.playerRadius = -14;
         WorldSystem.save();
         WorldSystem.togglePreset(PerformancePreset.BALANCED);
-        require(WorldSystem.activeRadius == 24 && WorldSystem.maxTotal == 512 && WorldSystem.navigationBudget == 2
+        require(WorldSystem.activeRadius == 24 && WorldSystem.visibleRadius == 192 && WorldSystem.maxTotal == 512 && WorldSystem.navigationBudget == 2
                 && WorldSystem.footsteps && WorldSystem.playerRadius == -14, "balanced applies without changing interaction radius");
         WorldSystem.togglePreset(PerformancePreset.QUALITY);
         WorldSystem.setStandingFraction(.9);

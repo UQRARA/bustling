@@ -10,7 +10,7 @@ import java.util.WeakHashMap;
 /** Formation population and appearance selection share the same fixed actor index ranges. */
 final class CrowdRoster {
     record TeamRange(CrowdTeams.Team team, int first, int end, Choices models) {}
-    private record Plan(long revision, List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
+    private record Plan(long revision, List<CrowdTeams.Team> sourceTeams, List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
     private static final Map<CrowdData.Emitter, Plan> cache = new WeakHashMap<>();
 
     static final class Choices {
@@ -44,7 +44,7 @@ final class CrowdRoster {
         if (PathBranches.owner(row) != row || row.teams == null || row.teams.isEmpty() || InfoPoints.isPoint(row)) return null;
         long revision = WorldSystem.allocationRevision();
         var previous = cache.get(row);
-        if (previous != null && previous.revision == revision) return previous;
+        if (previous != null && previous.revision == revision && previous.sourceTeams == row.teams) return previous;
         var teams = new ArrayList<TeamRange>();
         var regular = new Choices();
         var wandering = new ArrayList<TeamRange>();
@@ -90,7 +90,7 @@ final class CrowdRoster {
             teams.add(new TeamRange(range.team, end, end + range.end, range.models));
             end += range.end;
         }
-        var result = new Plan(revision, List.copyOf(teams), groupCount, formationCount, regular);
+        var result = new Plan(revision, row.teams, List.copyOf(teams), groupCount, formationCount, regular);
         cache.put(row, result);
         return result;
     }
@@ -101,6 +101,7 @@ final class CrowdRoster {
     }
 
     static int requested(CrowdData.Emitter row) {
+        if (NodeGeometry.inverted(row)) return 0;
         var plan = plan(row);
         if (plan == null || plan.groupCount == 0) return PathBranches.population(row);
         return Math.min(20_000, plan.groupCount + (plan.regular.models.isEmpty() ? 0 : PathBranches.population(row)));
@@ -123,7 +124,16 @@ final class CrowdRoster {
         return null;
     }
 
+    static CrowdTeams.Mount mount(CrowdData.Emitter row, int index) {
+        for (var range : teams(row)) {
+            if (index >= range.first && index < range.end) return range.team.mount();
+        }
+        return null;
+    }
+
     static CrowdData.Emitter.MobWeight pick(CrowdData.Emitter row, int index) {
+        var override = SpawnPoints.overrideModel(row, index);
+        if (override != null) return override;
         var plan = plan(row);
         if (plan == null || plan.groupCount == 0) return AppearanceModes.pickMob(row, index);
         long seed = row.id.hashCode() * 31L + index - 7046029254386353131L;

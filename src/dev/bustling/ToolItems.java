@@ -33,11 +33,12 @@ public final class ToolItems {
 
         Item carrier() {
             return switch (this) {
-                case REGION, OBJECT -> Items.STICK;
-                case COPY -> Items.BOOK;
-                case SETTINGS -> Items.PAPER;
+                case REGION -> Items.POPPED_CHORUS_FRUIT;
+                case POINT -> Items.NAUTILUS_SHELL;
+                case OBJECT -> Items.PHANTOM_MEMBRANE;
+                case COPY -> Items.SHULKER_SHELL;
+                case SETTINGS -> Items.HEART_OF_THE_SEA;
                 case DEVICE -> Items.SPAWNER;
-                case POINT -> Items.COMPASS;
             };
         }
 
@@ -59,15 +60,11 @@ public final class ToolItems {
         if (stack.isEmpty()) return null;
         CustomData data = stack.get(DataComponents.CUSTOM_DATA);
         if (data == null || !data.contains(MARK)) return null;
-        return switch (data.getUnsafe().getString(MARK)) {
-            case "region_editor" -> stack.is(Items.STICK) ? Kind.REGION : null;
-            case "object_editor" -> stack.is(Items.STICK) ? Kind.OBJECT : null;
-            case "copy_tool" -> stack.is(Items.BOOK) ? Kind.COPY : null;
-            case "client_settings" -> stack.is(Items.PAPER) ? Kind.SETTINGS : null;
-            case "diffusion_device" -> stack.is(Items.SPAWNER) ? Kind.DEVICE : null;
-            case "point_tool" -> stack.is(Items.COMPASS) ? Kind.POINT : null;
-            default -> null;
-        };
+        String id = data.getUnsafe().getString(MARK);
+        for (Kind kind : Kind.values()) {
+            if (kind.id.equals(id)) return stack.is(kind.carrier()) ? kind : null;
+        }
+        return null;
     }
 
     public static boolean isRegion(ItemStack stack) { return kind(stack) == Kind.REGION; }

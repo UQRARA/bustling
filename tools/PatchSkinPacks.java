@@ -3,6 +3,7 @@ import java.nio.file.Path;
 import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.*;
 
@@ -111,6 +112,11 @@ public final class PatchSkinPacks implements Opcodes {
                 render.instructions.insertBefore(call, new InsnNode(POP));
                 render.instructions.set(call, new InsnNode(ICONST_0));
                 displayOffsets++;
+            } else if (insn instanceof MethodInsnNode call && call.owner.equals(MOD + "CrowdSampler$Ghost")
+                    && call.name.equals("size") && call.desc.equals("()F") && groupSlot >= 0) {
+                render.instructions.insertBefore(call, new VarInsnNode(ALOAD, groupSlot));
+                render.instructions.set(call, new MethodInsnNode(INVOKESTATIC, MOD + "CrowdSizes", "renderedSize",
+                        "(" + GHOST + EMITTER + ")F", false));
             } else if (insn instanceof MethodInsnNode call && call.owner.equals(PLAYER_MODEL)
                     && call.name.equals("renderToBuffer") && rowSlot >= 0 && ghostSlot >= 0 && groupSlot >= 0 && bufferSlot >= 0) {
                 InsnList overlay = new InsnList();
@@ -129,6 +135,7 @@ public final class PatchSkinPacks implements Opcodes {
         }
         presence(render);
         sableRenderSpace(render);
+        crowdRange(render);
         // Navigation validates the actual support under the body, including steps and slabs.
         for (var insn : render.instructions.toArray()) {
             if (insn instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
@@ -139,6 +146,62 @@ public final class PatchSkinPacks implements Opcodes {
             }
         }
         throw new IllegalStateException("Missing legacy render-only ground filter");
+    }
+
+    private static void crowdRange(MethodNode render) {
+        String range = MOD + "CrowdRenderRange";
+        int limits = 0, caps = 0, light = 0;
+        for (var insn : render.instructions.toArray()) {
+            if (insn instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
+                    && field.owner.equals(MOD + "CrowdData$Emitter") && field.name.equals("maxDist")) {
+                render.instructions.set(field, new MethodInsnNode(INVOKESTATIC, range,
+                        "distance", "(" + EMITTER + ")D", false));
+                limits++;
+            } else if (insn instanceof LdcInsnNode constant && Double.valueOf(160).equals(constant.cst)) {
+                constant.cst = 512d;
+                caps++;
+            } else if (insn instanceof MethodInsnNode call && call.owner.equals("net/minecraft/client/renderer/LevelRenderer")
+                    && call.name.equals("getLightColor")) {
+                call.owner = range;
+                call.name = "light";
+                light++;
+            }
+        }
+        if (limits != 2 || caps != 1 || light != 1) throw new IllegalStateException("Unexpected crowd range or light hooks");
+    }
+
+    private static void registerCrowdRange(ClassNode owner) {
+        int replaced = 0;
+        for (var method : owner.methods) for (var insn : method.instructions.toArray()) {
+            if (!(insn instanceof InvokeDynamicInsnNode listener)) continue;
+            for (int i = 0; i < listener.bsmArgs.length; i++) {
+                if (listener.bsmArgs[i] instanceof Handle h && h.getOwner().equals(MOD + "CrowdRenderer")
+                        && h.getName().equals("onRenderLevel")) {
+                    listener.bsmArgs[i] = new Handle(h.getTag(), MOD + "CrowdRenderRange", "draw", h.getDesc(), false);
+                    replaced++;
+                }
+            }
+        }
+        if (replaced != 1) throw new IllegalStateException("Missing crowd render listener");
+    }
+
+    private static void areaPreviewRange(ClassNode owner) {
+        var render = method(owner, "onRenderLevel");
+        int layout = -1, replaced = 0;
+        for (var insn : render.instructions.toArray()) {
+            if (insn instanceof TypeInsnNode cast && cast.getOpcode() == CHECKCAST
+                    && ("L" + cast.desc + ";").equals(EMITTER) && cast.getNext() instanceof VarInsnNode store) {
+                layout = store.var;
+            } else if (insn instanceof MethodInsnNode call && call.owner.equals(owner.name) && call.name.equals("farFrom")) {
+                if (layout < 0) throw new IllegalStateException("Missing area layout for preview distance");
+                render.instructions.insertBefore(call, new InsnNode(POP));
+                render.instructions.insertBefore(call, new VarInsnNode(ALOAD, layout));
+                render.instructions.set(call, new MethodInsnNode(INVOKESTATIC, MOD + "LayoutSurface",
+                        "previewFar", "(Lnet/minecraft/world/phys/Vec3;" + EMITTER + ")Z", false));
+                replaced++;
+            }
+        }
+        if (replaced != 1) throw new IllegalStateException("Missing area preview distance hook");
     }
 
     private static void mobAnimation(ClassNode owner) {
@@ -560,15 +623,29 @@ public final class PatchSkinPacks implements Opcodes {
                         node.fields.add(new FieldNode(ACC_PUBLIC, "pointWeight", "Ljava/lang/Double;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "pointRadius", "Ljava/lang/Double;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "pointStay", "Ljava/lang/Integer;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "pointYaw", "Ljava/lang/Double;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "spawnTarget", "Ljava/lang/String;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "spawnCount", "Ljava/lang/Integer;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "spawnMode", "Ljava/lang/String;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "waypointChain", "Ljava/lang/String;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "waypointOrder", "Ljava/lang/Integer;", null, null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "waypointClosed", "Ljava/lang/Boolean;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "equipment", "Ldev/bustling/CrowdLoadouts$Profile;", null, null));
                         node.fields.add(new FieldNode(ACC_PUBLIC, "teams", LIST,
                                 "Ljava/util/List<Ldev/bustling/CrowdTeams$Team;>;", null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "objectSizes", "Ljava/util/Map;",
+                                "Ljava/util/Map<Ljava/lang/String;Ljava/lang/String;>;", null));
+                        node.fields.add(new FieldNode(ACC_PUBLIC, "inverted", "Ljava/lang/Boolean;", null, null));
                     }
                     case "CrowdFlow" -> nodeFlow(node);
                     case "CrowdFlow$State" -> node.fields.add(new FieldNode(ACC_PUBLIC, "branchRoute",
                             "Ldev/bustling/PathBranches$Route;", null, null));
                     case "CrowdBounds" -> plannerBounds(node);
-                    case "DeleteTool", "SelectionRenderer" -> nodeGeometry(node);
+                    case "DeleteTool" -> nodeGeometry(node);
+                    case "SelectionRenderer" -> {
+                        nodeGeometry(node);
+                        areaPreviewRange(node);
+                    }
                     case "PolygonTool" -> {
                         toolModifier(node);
                         polygonSurface(node);
@@ -607,6 +684,7 @@ public final class PatchSkinPacks implements Opcodes {
                     case "ClientInit" -> {
                         toolModifier(node);
                         nodeModeTooltip(node);
+                        registerCrowdRange(node);
                     }
                     default -> throw new IllegalStateException(simpleName);
                 }

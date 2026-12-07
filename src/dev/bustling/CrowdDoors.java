@@ -1,0 +1,158 @@
+package dev.bustling;
+
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Predicate;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/** Lets walking and formation actors push open doors and fence gates, then closes them behind the crowd. */
+final class CrowdDoors {
+    private static final double MAX_INTERACT_DISTANCE_SQR = 128 * 128;
+    private static final Long2LongOpenHashMap COOLDOWN = new Long2LongOpenHashMap();
+    private static final Map<BlockPos, Long> AUTO_OPENED = new HashMap<>();
+
+    static { COOLDOWN.defaultReturnValue(Long.MIN_VALUE); }
+
+    private CrowdDoors() {}
+
+    static void clear() {
+        COOLDOWN.clear();
+        AUTO_OPENED.clear();
+    }
+
+    static boolean isHandOpenable(BlockState state) {
+        if (state.getBlock() instanceof DoorBlock door) return door.type().canOpenByHand();
+        return state.getBlock() instanceof FenceGateBlock;
+    }
+
+    static BlockPos normalize(BlockState state, BlockPos pos) {
+        if (state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+            return pos.below();
+        }
+        return pos;
+    }
+
+    static BlockPos openableClosedInPath(ClientLevel level, double x, double y, double z, double radius, double height,
+                                          double tx, double tz) {
+        if (level == null) return null;
+        double pad = radius + .20;
+        int minX = Mth.floor(Math.min(x, tx) - pad), maxX = Mth.floor(Math.max(x, tx) + pad);
+        int minZ = Mth.floor(Math.min(z, tz) - pad), maxZ = Mth.floor(Math.max(z, tz) + pad);
+        int minY = Mth.floor(y), maxY = Mth.floor(y + Math.max(.8, height - .05));
+        var probe = new BlockPos.MutableBlockPos();
+        for (int bx = minX; bx <= maxX; bx++) {
+            for (int bz = minZ; bz <= maxZ; bz++) {
+                for (int by = minY; by <= maxY; by++) {
+                    probe.set(bx, by, bz);
+                    if (!level.hasChunkAt(probe)) continue;
+                    BlockState state = level.getBlockState(probe);
+                    if (!isHandOpenable(state)) continue;
+                    boolean open = state.getBlock() instanceof DoorBlock
+                            ? state.getValue(DoorBlock.OPEN)
+                            : state.getValue(FenceGateBlock.OPEN);
+                    if (!open) return normalize(state, probe).immutable();
+                }
+            }
+        }
+        return null;
+    }
+
+    static boolean tryOpen(ClientLevel level, long tick, BlockPos pos) {
+        if (level == null || pos == null || !level.hasChunkAt(pos)) return false;
+        BlockState state = level.getBlockState(pos);
+        if (!isHandOpenable(state)) return false;
+        BlockPos base = normalize(state, pos).immutable();
+        AUTO_OPENED.put(base, tick + 60);
+        long key = base.asLong();
+        if (tick < COOLDOWN.get(key)) return true;
+        COOLDOWN.put(key, tick + 4);
+        toggleClientAndNotify(level, base, true);
+        return true;
+    }
+
+    static void keepOpenNearby(ClientLevel level, long tick, double x, double y, double z, double radius) {
+        if (AUTO_OPENED.isEmpty()) return;
+        int cx = Mth.floor(x), cz = Mth.floor(z), cy = Mth.floor(y);
+        for (var entry : AUTO_OPENED.entrySet()) {
+            BlockPos pos = entry.getKey();
+            if (Math.abs(pos.getY() - cy) <= 2 && Math.abs(pos.getX() - cx) <= 1 && Math.abs(pos.getZ() - cz) <= 1) {
+                double dx = pos.getX() + .5 - x, dz = pos.getZ() + .5 - z;
+                if (dx * dx + dz * dz <= (radius + 1.15) * (radius + 1.15)) {
+                    entry.setValue(Math.max(entry.getValue(), tick + 40));
+                }
+            }
+        }
+    }
+
+    static void autoClose(ClientLevel level, long tick, Predicate<BlockPos> occupied) {
+        if (level == null || AUTO_OPENED.isEmpty()) return;
+        var it = AUTO_OPENED.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            BlockPos pos = entry.getKey();
+            if (!level.hasChunkAt(pos) || !isHandOpenable(level.getBlockState(pos))) {
+                it.remove();
+                continue;
+            }
+            if (tick < entry.getValue()) continue;
+            if (occupied.test(pos)) {
+                entry.setValue(tick + 25);
+                continue;
+            }
+            toggleClientAndNotify(level, pos, false);
+            it.remove();
+        }
+    }
+
+    private static void toggleClientAndNotify(ClientLevel level, BlockPos pos, boolean open) {
+        setState(level, pos, open, false);
+        CrowdBarrier.invalidate(pos);
+        var mc = Minecraft.getInstance();
+        var connection = mc.getConnection();
+        if (connection != null && connection.hasChannel(LayoutPayloads.DoorToggle.TYPE)) {
+            PacketDistributor.sendToServer(new LayoutPayloads.DoorToggle(pos, open));
+        }
+    }
+
+    static void applyServer(ServerPlayer player, BlockPos pos, boolean open) {
+        ServerLevel level = player.serverLevel();
+        if (pos == null || !level.hasChunkAt(pos)) return;
+        double dist = player.position().distanceToSqr(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
+        if (dist > MAX_INTERACT_DISTANCE_SQR) return;
+        setState(level, pos, open, true);
+    }
+
+    private static void setState(Level level, BlockPos pos, boolean open, boolean sound) {
+        if (!level.hasChunkAt(pos)) return;
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()) {
+            if (state.getValue(DoorBlock.OPEN) != open) {
+                door.setOpen(null, level, state, pos, open);
+            }
+        } else if (state.getBlock() instanceof FenceGateBlock) {
+            if (state.getValue(FenceGateBlock.OPEN) != open) {
+                level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, open), 10);
+                if (sound) {
+                    level.playSound(null, pos, open ? SoundEvents.FENCE_GATE_OPEN : SoundEvents.FENCE_GATE_CLOSE,
+                            SoundSource.BLOCKS, 1f, level.random.nextFloat() * .1f + .9f);
+                }
+                level.gameEvent(null, open ? GameEvent.BLOCK_OPEN : GameEvent.BLOCK_CLOSE, pos);
+            }
+        }
+    }
+}

@@ -97,6 +97,10 @@ public final class YsmClientModels {
 
     private YsmClientModels() {}
 
+    static boolean isCrowdPlayer(Entity entity) {
+        return entity instanceof CrowdPlayer;
+    }
+
     static String rowId(String id) {
         return PREFIX + id;
     }
@@ -255,10 +259,11 @@ public final class YsmClientModels {
     }
 
     public static void animate(Entity entity, CrowdData.Emitter emitter, CrowdSampler.Ghost ghost) {
-        boolean sitting = ghost.move() == CrowdSeat.SITTING;
+        boolean mounted = emitter != null && CrowdRoster.mount(emitter, ghost.idx()) != null;
+        boolean sitting = mounted || ghost.move() == CrowdSeat.SITTING;
         boolean inWater = CrowdWater.floating(ghost.move());
         float swim = CrowdWater.swimBlend(ghost.move());
-        boolean swimming = swim > .1f;
+        boolean swimming = !mounted && swim > .1f;
         if (entity instanceof CrowdPlayer player) {
             player.floating = inWater;
             player.sitting = sitting;

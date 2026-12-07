@@ -26,6 +26,10 @@ public final class CopyTool {
     static boolean copySettings(CrowdData.Emitter source) {
         source = PathBranches.owner(source);
         if (source == null) return false;
+        if (NodeGeometry.inverted(source)) {
+            ToolHud.notify(Texts.tr("edit.inverted_locked"));
+            return false;
+        }
         var fields = CrowdSettings.clipboardFieldsFor(WorldSystem.copyFields, source);
         if (fields.isEmpty()) {
             ToolHud.notify(Texts.tr("copy.no_fields"));
@@ -50,6 +54,10 @@ public final class CopyTool {
     static boolean pasteSettings(CrowdData.Emitter target) {
         target = PathBranches.owner(target);
         if (template == null || target == null) return false;
+        if (NodeGeometry.inverted(target)) {
+            ToolHud.notify(Texts.tr("edit.inverted_locked"));
+            return false;
+        }
         var fields = captured.clone();
         fields.retainAll(CrowdSettings.clipboardFieldsFor(WorldSystem.copyFields, target));
         if (!ClientCrowdStore.supportsDevicePower()) fields.remove(CrowdSettings.Field.REDSTONE);

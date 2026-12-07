@@ -1,0 +1,80 @@
+{
+  "name": "中世纪小孩 · Medieval Children",
+  "description": "十套中世纪村镇童装，配六种自然发色底皮，含宽臂与窄臂。 Ten village outfits with six youthful base skins.",
+  "steve": {
+    "a": [
+      {
+        "texture": "black.png",
+        "weight": 1
+      },
+      {
+        "texture": "gray.png",
+        "weight": 1
+      },
+      {
+        "texture": "chestnut.png",
+        "weight": 1
+      }
+    ],
+    "b": [
+      {
+        "texture": "hearth_apprentice.png",
+        "weight": 1
+      },
+      {
+        "texture": "quay_child.png",
+        "weight": 1
+      },
+      {
+        "texture": "orchard_child.png",
+        "weight": 1
+      },
+      {
+        "texture": "page_in_training.png",
+        "weight": 1
+      },
+      {
+        "texture": "mill_child.png",
+        "weight": 1
+      }
+    ]
+  },
+  "alex": {
+    "a": [
+      {
+        "texture": "flax.png",
+        "weight": 1
+      },
+      {
+        "texture": "red_flax.png",
+        "weight": 1
+      },
+      {
+        "texture": "pale_gold.png",
+        "weight": 1
+      }
+    ],
+    "b": [
+      {
+        "texture": "herb_garden_child.png",
+        "weight": 1
+      },
+      {
+        "texture": "loom_child.png",
+        "weight": 1
+      },
+      {
+        "texture": "market_child.png",
+        "weight": 1
+      },
+      {
+        "texture": "village_courier.png",
+        "weight": 1
+      },
+      {
+        "texture": "festival_child.png",
+        "weight": 1
+      }
+    ]
+  }
+}

@@ -53,6 +53,7 @@ final class CrowdEdits {
         if (!PathBranches.valid(emitter)) return false;
         if (InfoPoints.isPoint(emitter)) return emitter.equipment == null && InfoPoints.valid(emitter);
         if (NodeGeometry.openBoundary(emitter) && !"region".equals(emitter.type)) return false;
+        if (NodeGeometry.inverted(emitter) && (!"region".equals(emitter.type) || NodeGeometry.openBoundary(emitter) || emitter.count != 0)) return false;
         if (DiffuserData.isDiffuser(emitter)) {
             if (!DiffuserData.valid(emitter)) return false;
         } else {
@@ -75,6 +76,7 @@ final class CrowdEdits {
                     && emitter.groundBlocks.stream().allMatch(id -> id != null && id.length() <= 160))
                 && (emitter.skins == null || emitter.skins.size() <= 512
                     && emitter.skins.stream().allMatch(skin -> skin != null && skin.id != null && Double.isFinite(skin.weight)))
+                && CrowdSizes.valid(emitter.objectSizes)
                 && ObjectEntries.valid(emitter.mobs);
     }
 

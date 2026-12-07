@@ -8,6 +8,7 @@ public final class PathBranchRegression {
     private static final Gson JSON = new Gson();
 
     public static void main(String[] args) {
+        verifyShoulder();
         var main = path("main", point(-12, 0), point(0, 0), point(12, 0));
         var spur = path("spur", point(0, 14), point(0, 2));
         require(PathBranches.detach(new PlannerLayout(main), 1, List.of(main, spur)) == -1,
@@ -31,6 +32,16 @@ public final class PathBranchRegression {
         require(PathBranches.inside(main, 0, 6, .3) && !PathBranches.inside(main, 6, 6, .3),
                 "network includes branch but not the land between paths");
         require(PathBranches.segment(main, -1, 0, 0, 1, .3), "connected turn fits the network");
+        require(PathBranches.insideTravelArea(main, 1.9, 9, .3) && !PathBranches.inside(main, 1.9, 9, .3),
+                "branches use the parent's movement shoulder");
+        var branchPoint = InfoPoints.create(main.dim, new net.minecraft.world.phys.Vec3(0, 64, 6));
+        var aboveBranch = InfoPoints.create(main.dim, new net.minecraft.world.phys.Vec3(0, 68, 6));
+        require(PointCoverage.reachable(branchPoint) && !PointCoverage.reachable(aboveBranch),
+                "connected branch is covered by the emitting parent at the correct elevation");
+        var branchFormation = PathBranches.create(main, 0);
+        require(PathBranches.positionFormation(main, branchFormation, PathBranches.formationLength(main) - 2) == spur
+                && PathBranches.at(main, branchFormation, branchFormation.progress)[2] > 5,
+                "formation sampling extends to linked routes");
 
         boolean entered = false, followedMain = false;
         for (int index = 0; index < 36; index++) {
@@ -105,6 +116,23 @@ public final class PathBranchRegression {
                 && PlannerTopology.same(loopSpur.path.getFirst(), loop.path.get(2)),
                 "crossover keeps its other connection after first junction is disconnected");
         System.out.println("Path branch topology, inheritance, graph movement and persistence passed");
+    }
+
+    private static void verifyShoulder() {
+        var row = path("shoulder", point(0, 0), point(40, 0));
+        row.width = 5;
+        require(PathBranches.shoulderWidth(row) == 1, "five blocks reserve one on each flank");
+        require(!PathBranches.travelSegment(row, 20, 2, 20, 3.1, .3, false)
+                && PathBranches.travelSegment(row, 20, 2, 20, 3.1, .3, true), "only avoidance can enter the shoulder");
+        require(PathBranches.travelSegment(row, 20, -3.1, 20, -2, .3, false), "ordinary movement can return from the shoulder");
+        require(!PathBranches.insideTravelArea(row, -3.1, 0, .3), "shoulders extend the sides of an open road");
+        row.width = 10;
+        require(PathBranches.shoulderWidth(row) == 2 && PathBranches.insideTravelArea(row, 20, -6.65, .3)
+                && !PathBranches.insideTravelArea(row, 20, 6.8, .3), "ten blocks reserve exactly two per flank");
+        for (int i = 0; i < 64; i++) {
+            var seed = PathBranches.spawn(row, i, .3);
+            require(PathBranches.inside(row, seed[0], seed[2], .3), "spawn remains in the displayed route");
+        }
     }
 
     private static double[] walk(CrowdData.Emitter row, int index, double x, double z, int direction, int steps) {

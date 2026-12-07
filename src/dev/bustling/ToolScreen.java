@@ -27,9 +27,10 @@ public final class ToolScreen extends UiScreen {
     @Override protected int accentColor() { return ToolModeUi.accent(); }
     @Override protected int titleIcon() { return ToolModeUi.icon(ToolConfig.mode); }
     @Override protected String backgroundMode() { return ToolModeUi.backdrop(); }
-    @Override protected boolean canReset() { return ToolConfig.settingsMode() != ToolConfig.Mode.DELETE; }
+    private static boolean invertedSelected() { return NodeGeometry.inverted(selection()); }
+    @Override protected boolean canReset() { return ToolConfig.settingsMode() != ToolConfig.Mode.DELETE && !invertedSelected(); }
     @Override protected String resetTip() { return tr("tool.reset"); }
-    @Override protected String resetLockReason() { return ToolModeUi.lockReason(); }
+    @Override protected String resetLockReason() { return invertedSelected() ? tr("edit.inverted_locked") : ToolModeUi.lockReason(); }
 
     private static CrowdData.Emitter selection() {
         var row = EditTool.selected();
@@ -111,7 +112,7 @@ public final class ToolScreen extends UiScreen {
     }
 
     private static void apply(Consumer<CrowdData.Emitter> update) {
-        if (ToolConfig.settingsMode() == ToolConfig.Mode.DELETE) return;
+        if (ToolConfig.settingsMode() == ToolConfig.Mode.DELETE || invertedSelected()) return;
         ToolConfig.save();
         var row = selection();
         if (row != null) {
@@ -131,8 +132,9 @@ public final class ToolScreen extends UiScreen {
 
     private void syncLocks() {
         boolean locked = !canReset();
-        for (var value : fields) value.lock(locked, ToolModeUi.lockReason());
-        ground.lock(locked, ToolModeUi.lockReason());
+        String reason = resetLockReason();
+        for (var value : fields) value.lock(locked, reason);
+        ground.lock(locked, reason);
     }
 
     @Override protected void drawContent(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {

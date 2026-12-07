@@ -31,7 +31,7 @@ final class MapPlannerScreen extends UiScreen {
     private enum NodeAction { NONE, JOIN, MERGE }
     private static final Gson GSON = new Gson();
     private static final int PATH = 0xffc5ad84, AREA = 0xff86aebd, DEVICE = 0xffa599bc, SELECTED = 0xffe3e6e6;
-    private static final double MIN_ZOOM = .0625, MAX_ZOOM = 8;
+    private static final double MIN_ZOOM = .015625, MAX_ZOOM = 8;
     private static final double WORLD_LIMIT = 29_999_984;
     private static final double NODE_PICK_PIXELS = 5;
     private static final int POINT_PICK_PIXELS = 6;
@@ -40,7 +40,7 @@ final class MapPlannerScreen extends UiScreen {
     private final ClientLevel world;
     private final String dimension;
     private final PlannerTerrain terrain;
-    private double centerX, centerZ, zoom = 1.5;
+    private double centerX, centerZ, zoom = 1.0;
     private int ceiling, mapX, mapY, mapW, mapH, sideX, sideW;
     private int sidebarTop, sidebarBottom, sidebarContentEnd, sidebarScroll, radiusY, nodeActionsY;
     private final List<Integer> sidebarRows = new ArrayList<>();
@@ -85,8 +85,8 @@ final class MapPlannerScreen extends UiScreen {
         }
     }
 
-    @Override protected int nominalWidth() { return 942; }
-    @Override protected int nominalHeight() { return 590; }
+    @Override protected int nominalWidth() { return 1440; }
+    @Override protected int nominalHeight() { return 900; }
     @Override protected int accentColor() { return 0x9bc2d4; }
     @Override protected int titleIcon() { return UiIcons.WORLD_PANEL; }
     @Override protected boolean showReset() { return false; }
@@ -684,13 +684,21 @@ final class MapPlannerScreen extends UiScreen {
             fill = new Fill(contour, PolygonTool.triangulate(contour));
             fills.put(row, fill);
         }
-        int color = selected ? 0x80446b80 : 0x6a385c70;
+        int color = NodeGeometry.inverted(row) ? (selected ? 0x32446b80 : 0x26385c70)
+                : (selected ? 0x80446b80 : 0x6a385c70);
         var matrix = g.pose().last().pose();
         var vertices = g.bufferSource().getBuffer(RenderType.gui());
         for (int[] triangle : fill.triangles) {
             for (int i = 0; i < 4; i++) {
                 double[] point = fill.contour.get(triangle[Math.min(i, 2)]);
                 vertices.addVertex(matrix, sx(point[0]), sy(point[2]), 0).setColor(color);
+            }
+        }
+        if (NodeGeometry.inverted(row)) {
+            int stripeColor = selected ? 0xd87ce2ff : 0xb04dd9ff;
+            double spacing = Math.max(0.8, 7.0 / zoom);
+            for (double[] stripe : InvertedZones.diagonalStripesXZ(contour, spacing)) {
+                line(g, sx(stripe[0]), sy(stripe[1]), sx(stripe[2]), sy(stripe[3]), 1.25f, stripeColor);
             }
         }
     }
@@ -1246,6 +1254,7 @@ final class MapPlannerScreen extends UiScreen {
     private CrowdData.Emitter groupAt(double x, double z) {
         CrowdData.Emitter chosen = null, container = null;
         double best = Double.POSITIVE_INFINITY, highest = Double.NEGATIVE_INFINITY, containerHeight = Double.NEGATIVE_INFINITY;
+        double containerArea = Double.POSITIVE_INFINITY;
         double margin = Math.min(24, 8 / zoom);
         for (var row : CrowdData.EMITTERS) {
             if (!visible(row) || InfoPoints.isPoint(row)) continue;
@@ -1261,14 +1270,23 @@ final class MapPlannerScreen extends UiScreen {
                 distance = Math.sqrt(edge.distanceSquared());
                 height = edge.y();
                 if (row.isLine()) limit += Math.max(.5, row.width) / 2;
-                else if (height > containerHeight && distance > limit
+                else if (distance > limit
                         && !NodeGeometry.openBoundary(row) && fullyExposed(LayoutSegments.contour(row)) && CrowdBounds.inside(row, x, z, 0)) {
-                    container = row;
-                    containerHeight = height;
+                    double area = ToolAim.footprintArea(row);
+                    if (height > containerHeight + 0.35
+                            || Math.abs(height - containerHeight) <= 0.35 && area <= containerArea) {
+                        container = row;
+                        containerHeight = height;
+                        containerArea = area;
+                    }
                 }
             }
-            // Overlapping strips can both contain the stroke. Use the closest centerline as the tie-breaker.
-            if (distance > limit || distance > best || distance == best && height <= highest) continue;
+            // Overlapping strips/areas: prefer smaller inner footprint at matching height, else closest centerline.
+            if (distance > limit || distance > best) continue;
+            if (distance == best && chosen != null) {
+                if (height < highest - 0.35) continue;
+                if (Math.abs(height - highest) <= 0.35 && ToolAim.footprintArea(row) > ToolAim.footprintArea(chosen)) continue;
+            }
             best = distance;
             highest = height;
             chosen = row;

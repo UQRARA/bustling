@@ -306,9 +306,11 @@ final class NodeGeometry {
         return Math.hypot(first[0] - last[0], first[2] - last[2]) < .05;
     }
 
-    static boolean activeLayout(CrowdData.Emitter emitter) { return emitter.enabled && !openBoundary(emitter); }
+    static boolean activeLayout(CrowdData.Emitter emitter) { return emitter.enabled && !openBoundary(emitter) && !inverted(emitter); }
 
     static boolean openBoundary(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.openBoundary); }
+
+    static boolean inverted(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.inverted); }
 
     static boolean closed(CrowdData.Emitter emitter) {
         return emitter.isLine() ? ring(emitter.path) : !openBoundary(emitter);

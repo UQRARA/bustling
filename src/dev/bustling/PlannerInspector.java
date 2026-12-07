@@ -108,8 +108,9 @@ final class PlannerInspector {
 
     void sync(boolean node) {
         var row = screen.selectedGroup();
-        boolean layoutSelected = row != null && !node && !DiffuserData.isDiffuser(row);
-        boolean groupSelected = row != null && !node;
+        boolean inverted = row != null && !node && NodeGeometry.inverted(row);
+        boolean layoutSelected = row != null && !node && !DiffuserData.isDiffuser(row) && !inverted;
+        boolean groupSelected = row != null && !node && !inverted;
         boolean objectControls = groupSelected && objectPage;
         boolean ready = ClientCrowdStore.planningReady();
         geometry.visible = objects.visible = groupSelected;
@@ -138,6 +139,11 @@ final class PlannerInspector {
     }
 
     void draw(GuiGraphics g) {
+        var row = screen.selectedGroup();
+        if (row != null && NodeGeometry.inverted(row) && !geometry.visible) {
+            UiKit.text(g, screen.fit(tr("edit.inverted_locked"), width), x, y + 6, UiTheme.muted);
+            return;
+        }
         if (previous.visible || weight.visible) {
             var model = model();
             if (model != null) {

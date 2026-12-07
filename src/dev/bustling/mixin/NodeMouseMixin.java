@@ -1,5 +1,6 @@
 package dev.bustling.mixin;
 
+import dev.bustling.InfoPointTool;
 import dev.bustling.NodeTool;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -21,6 +22,7 @@ abstract class NodeMouseMixin {
     @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true, require = 1)
     private void bustling$adjustNode(double time, CallbackInfo callback) {
         bustling$mouseMoved = accumulatedDX != 0 || accumulatedDY != 0;
+        InfoPointTool.drag(minecraft);
         if (NodeTool.drag(minecraft, accumulatedDX)) {
             bustling$mouseMoved = false;
             callback.cancel();
@@ -29,6 +31,9 @@ abstract class NodeMouseMixin {
 
     @Inject(method = "turnPlayer", at = @At("RETURN"), require = 1)
     private void bustling$moveNode(double time, CallbackInfo callback) {
-        if (bustling$mouseMoved) NodeTool.afterTurn(minecraft);
+        if (bustling$mouseMoved) {
+            NodeTool.afterTurn(minecraft);
+            InfoPointTool.afterTurn(minecraft);
+        }
     }
 }

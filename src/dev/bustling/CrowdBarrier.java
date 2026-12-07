@@ -22,6 +22,10 @@ final class CrowdBarrier {
 
     static void clear() { HEIGHTS.clear(); }
 
+    static void invalidate(BlockPos pos) {
+        HEIGHTS.remove(pos.asLong());
+    }
+
     static List<VoxelShape> envelopes(ClientLevel level, AABB bounds) {
         List<VoxelShape> shapes = null;
         var pos = new BlockPos.MutableBlockPos();
