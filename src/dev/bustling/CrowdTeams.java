@@ -18,11 +18,49 @@ final class CrowdTeams {
     static final int DEFAULT_TEAM_SIZE = 6;
     static final int WEDGE_SIZE = 5;
     static final int MAX_ID_LENGTH = 32;
+    static final double MIN_SPACING = 0.2;
+    static final double MAX_SPACING = 3.0;
     private static final int MAX_OBJECTS = 512;
     static final ObjectKey STEVE = new ObjectKey("bustling:steve", "");
     static final ObjectKey ALEX = new ObjectKey("bustling:alex", "");
 
     enum Mode { WANDER, COLUMN, DOUBLE_COLUMN, WEDGE, DIAMOND }
+    record Mount(String id, String nbt, String name, Double offset,
+                 Boolean saddle, String armor, Integer armorColor, Boolean chest) {
+        Mount(String id) { this(id, null, null, null, null, null, null, null); }
+        Mount(String id, String nbt, String name) { this(id, nbt, name, null, null, null, null, null); }
+        Mount(String id, String nbt, String name, Double offset) { this(id, nbt, name, offset, null, null, null, null); }
+        boolean valid() {
+            return id != null && !id.isBlank() && id.length() <= 160 && CrowdLoadouts.validItemId(id)
+                    && (nbt == null || nbt.length() <= 32768)
+                    && (name == null || name.length() <= 160)
+                    && (offset == null || Double.isFinite(offset) && Math.abs(offset) <= 4.0)
+                    && (armor == null || CrowdLoadouts.validItemId(armor))
+                    && (armorColor == null || (armorColor >= 0 && armorColor <= 0xffffff));
+        }
+        Mount withOffset(Double value) {
+            Double normalized = value == null || Math.abs(value) < 1e-4 ? null : Math.round(value * 100.0) / 100.0;
+            return new Mount(id, nbt, name, normalized, saddle, armor, armorColor, chest);
+        }
+        Mount withSaddle(Boolean value) {
+            return new Mount(id, nbt, name, offset, value, armor, armorColor, chest);
+        }
+        Mount withArmor(String item, Integer color) {
+            return new Mount(id, nbt, name, offset, saddle, item, item == null ? null : color, chest);
+        }
+        Mount withChest(Boolean value) {
+            Boolean normalized = Boolean.TRUE.equals(value) ? Boolean.TRUE : null;
+            return new Mount(id, nbt, name, offset, saddle, armor, armorColor, normalized);
+        }
+        Mount withGearFrom(Mount source) {
+            if (source == null) return this;
+            return new Mount(id, nbt, name, offset != null ? offset : source.offset,
+                    source.saddle, source.armor, source.armorColor, source.chest);
+        }
+        boolean hasCustomGear() {
+            return saddle != null || armor != null || Boolean.TRUE.equals(chest);
+        }
+    }
     record ObjectKey(String id, String variant, String entryId) {
         ObjectKey(String id, String variant) { this(id, variant, null); }
         static ObjectKey of(CrowdData.Emitter.MobWeight object) {
@@ -41,27 +79,49 @@ final class CrowdTeams {
         }
     }
     record Team(Mode mode, int members, List<ObjectKey> objects, int number, String id,
-                Integer copies, Integer size, List<Double> shares, CrowdLoadouts.Profile equipment) {
+                Integer copies, Integer size, List<Double> shares, CrowdLoadouts.Profile equipment,
+                Mount mount, Double spacing) {
         Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
-             List<Double> shares) { this(mode, members, objects, number, id, copies, size, shares, null); }
-        Team(Mode mode, int members) { this(mode, members, null, 0, null, null, null, null); }
-        Team(Mode mode, List<ObjectKey> objects) { this(mode, 0, List.copyOf(objects), 0, null, null, null, null); }
+             List<Double> shares, CrowdLoadouts.Profile equipment, Mount mount) {
+            this(mode, members, objects, number, id, copies, size, shares, equipment, mount, null);
+        }
+        Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
+             List<Double> shares, CrowdLoadouts.Profile equipment) {
+            this(mode, members, objects, number, id, copies, size, shares, equipment, null, null);
+        }
+        Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
+             List<Double> shares) { this(mode, members, objects, number, id, copies, size, shares, null, null, null); }
+        Team(Mode mode, int members) { this(mode, members, null, 0, null, null, null, null, null, null, null); }
+        Team(Mode mode, List<ObjectKey> objects) { this(mode, 0, List.copyOf(objects), 0, null, null, null, null, null, null, null); }
         boolean byObject() { return objects != null; }
         int copiesCount() { return copies == null ? 1 : copies; }
-        int sizePerCopy() { return mode == Mode.WEDGE ? WEDGE_SIZE : size == null ? DEFAULT_TEAM_SIZE : size; }
+        int sizePerCopy() { return size == null ? (mode == Mode.WEDGE ? WEDGE_SIZE : DEFAULT_TEAM_SIZE) : size; }
+        double effectiveSpacing(double fallback) { return spacing == null ? fallback : Math.clamp(spacing, MIN_SPACING, MAX_SPACING); }
         double share(int index, double legacy) { return shares == null ? legacy : shares.get(index); }
-        Team withMode(Mode next) { return new Team(next, members, objects, number, id, copies, size, shares, equipment); }
-        Team withId(String next) { return new Team(mode, members, objects, number, next, copies, size, shares, equipment); }
+        Team withMode(Mode next) { return new Team(next, members, objects, number, id, copies, size, shares, equipment, mount, spacing); }
+        Team withId(String next) { return new Team(mode, members, objects, number, next, copies, size, shares, equipment, mount, spacing); }
         Team withObjects(List<ObjectKey> next) {
             return new Team(mode, members, List.copyOf(next), number, id, copies, size,
-                    shares == null ? null : next.stream().map(key -> shares.get(objects.indexOf(key))).toList(), equipment);
+                    shares == null ? null : next.stream().map(key -> shares.get(objects.indexOf(key))).toList(),
+                    equipment, mount, spacing);
         }
-        Team withPopulation(int groups, Integer people) { return new Team(mode, members, objects, number, id, groups, people, shares, equipment); }
-        Team withShares(List<Double> next) { return new Team(mode, members, objects, number, id, copies, size, List.copyOf(next), equipment); }
+        Team withPopulation(int groups, Integer people) {
+            return new Team(mode, members, objects, number, id, groups, people, shares, equipment, mount, spacing);
+        }
+        Team withShares(List<Double> next) {
+            return new Team(mode, members, objects, number, id, copies, size, List.copyOf(next), equipment, mount, spacing);
+        }
         Team withEquipment(CrowdLoadouts.Profile next) {
-            return new Team(mode, members, objects, number, id, copies, size, shares, next);
+            return new Team(mode, members, objects, number, id, copies, size, shares, next, mount, spacing);
         }
-        Team movement() { return byObject() ? new Team(mode, 0, objects, 0, null, copies, size, null) : this; }
+        Team withMount(Mount next) {
+            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, next, spacing);
+        }
+        Team withSpacing(Double next) {
+            Double normalized = next == null ? null : Math.round(Math.clamp(next, MIN_SPACING, MAX_SPACING) * 100.0) / 100.0;
+            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, mount, normalized);
+        }
+        Team movement() { return byObject() ? new Team(mode, 0, objects, 0, null, copies, size, null, null, null, spacing) : this; }
     }
     record Slot(double across, double ahead) {}
     record Extent(double across, double ahead, double rotation) {}
@@ -80,10 +140,12 @@ final class CrowdTeams {
         Set<Integer> numbers = new HashSet<>();
         Set<String> ids = new HashSet<>();
         for (var team : teams) {
-            if (team == null || team.mode == null || !CrowdLoadouts.valid(team.equipment)) return false;
+            if (team == null || team.mode == null || !CrowdLoadouts.valid(team.equipment)
+                    || team.mount != null && !team.mount.valid()) return false;
             if (!team.byObject()) {
                 if (team.members < 1 || team.members > MAX_MEMBERS || team.number != 0 || team.id != null
-                        || team.copies != null || team.size != null || team.shares != null || team.equipment != null) return false;
+                        || team.copies != null || team.size != null || team.shares != null
+                        || team.equipment != null || team.mount != null || team.spacing != null) return false;
                 continue;
             }
             if (team.number < 0 || team.number > 9999 || team.number > 0 && !numbers.add(team.number)) return false;
@@ -91,6 +153,7 @@ final class CrowdTeams {
                     || team.id.chars().anyMatch(Character::isISOControl) || !ids.add(team.id.toLowerCase(Locale.ROOT)))) return false;
             if (team.members != 0 || team.objects.isEmpty() || team.objects.size() > MAX_OBJECTS) return false;
             if (team.copiesCount() < 1 || team.copiesCount() > MAX_COPIES || team.size != null && (team.size < 1 || team.size > MAX_MEMBERS)
+                    || team.spacing != null && (!Double.isFinite(team.spacing) || team.spacing < MIN_SPACING || team.spacing > MAX_SPACING)
                     || team.shares != null && (team.shares.size() != team.objects.size() || team.shares.stream().anyMatch(
                         weight -> weight == null || !Double.isFinite(weight) || weight < 0 || weight > 1))) return false;
             for (var object : team.objects) {
@@ -138,12 +201,64 @@ final class CrowdTeams {
     }
 
     static List<Team> create(List<Team> teams, Set<ObjectKey> selection) {
-        if (selection.isEmpty() || selection.size() > MAX_OBJECTS || selection.stream().anyMatch(key -> !key.valid())) return teams;
+        return create(teams, selection, null);
+    }
+
+    static List<Team> create(List<Team> teams, Set<ObjectKey> selection, Mount mount) {
+        if (selection.isEmpty() || selection.size() > MAX_OBJECTS || selection.stream().anyMatch(key -> !key.valid())
+                || mount != null && !mount.valid()) return teams;
         var next = new ArrayList<Team>(detach(teams, selection));
         if (next.size() >= MAX_GROUPS) return teams;
         int number = 1;
         while (usesNumber(next, number)) number++;
-        next.add(new Team(Mode.WANDER, 0, List.copyOf(selection), number, null, null, null, null));
+        next.add(new Team(Mode.WANDER, 0, List.copyOf(selection), number, null, null, null, null, null, mount));
+        return valid(next) ? List.copyOf(next) : teams;
+    }
+
+    static List<Team> addObjects(List<Team> teams, Team target, Set<ObjectKey> additions) {
+        if (target == null || !target.byObject() || additions.isEmpty()
+                || additions.stream().anyMatch(key -> key == null || !key.valid())) return teams;
+        var base = detach(teams, additions);
+        int targetIndex = -1;
+        for (int i = 0; i < base.size(); i++) {
+            var candidate = base.get(i);
+            if (!candidate.byObject()) continue;
+            if (target.number > 0 ? candidate.number == target.number : candidate.objects.equals(target.objects)) {
+                targetIndex = i;
+                break;
+            }
+        }
+        if (targetIndex < 0) {
+            for (int i = 0; i < base.size(); i++) {
+                var candidate = base.get(i);
+                if (candidate.byObject() && candidate.objects.stream().anyMatch(target.objects::contains)) {
+                    targetIndex = i;
+                    break;
+                }
+            }
+        }
+        if (targetIndex < 0) return teams;
+        var found = base.get(targetIndex);
+        var merged = new ArrayList<>(found.objects);
+        var added = new ArrayList<ObjectKey>();
+        for (var key : additions) {
+            if (!merged.contains(key)) {
+                merged.add(key);
+                added.add(key);
+            }
+        }
+        if (added.isEmpty() || merged.size() > MAX_OBJECTS) return teams;
+        List<Double> nextShares = null;
+        if (found.shares != null) {
+            nextShares = new ArrayList<>(found.shares);
+            double fill = 1.0 / merged.size();
+            for (int i = 0; i < added.size(); i++) nextShares.add(fill);
+        }
+        var updated = new Team(found.mode, 0, List.copyOf(merged), found.number, found.id,
+                found.copies, found.size, nextShares == null ? null : List.copyOf(nextShares),
+                found.equipment, found.mount, found.spacing);
+        var next = new ArrayList<>(base);
+        next.set(targetIndex, updated);
         return valid(next) ? List.copyOf(next) : teams;
     }
 
@@ -275,6 +390,34 @@ final class CrowdTeams {
                 Math.abs(slot.across + other.across) < 1e-8 && Math.abs(slot.ahead + other.ahead) < 1e-8));
     }
 
+    /** Pick region origins with the greatest clearance from the formations already placed. */
+    static List<double[]> spreadArea(CrowdData.Emitter row, int teams, double radius) {
+        if (teams == 0) return List.of();
+        int samples = Math.clamp(teams * 8, 24, 2048);
+        var options = new ArrayList<double[]>(samples);
+        for (int i = 0; i < samples; i++) {
+            double[] point = PathBranches.spawn(row, i, radius);
+            if (point != null) options.add(point);
+        }
+        var selected = new ArrayList<double[]>(teams);
+        double[] nearest = new double[options.size()];
+        java.util.Arrays.fill(nearest, Double.POSITIVE_INFINITY);
+        while (selected.size() < teams && selected.size() < options.size()) {
+            int best = 0;
+            for (int i = 1; i < options.size(); i++) if (nearest[i] > nearest[best]) best = i;
+            var tile = options.get(best);
+            selected.add(tile);
+            nearest[best] = -1;
+            for (int i = 0; i < options.size(); i++) {
+                var other = options.get(i);
+                double dx = other[0] - tile[0], dz = other[2] - tile[2];
+                nearest[i] = Math.min(nearest[i], dx * dx + dz * dz);
+            }
+        }
+        while (selected.size() < teams) selected.add(row.a);
+        return selected;
+    }
+
     static double spreadProgress(double length, int order, int groups, int attempt, long seed) {
         double phase = (order + .32 + .36 * unit(seed)) / Math.max(1, groups);
         phase += attempt * .3819660112501051;
@@ -294,6 +437,12 @@ final class CrowdTeams {
     static double gap(double spacing, double radius) {
         double bodyWidth = 2 * radius;
         return Math.max(bodyWidth + .12, Math.clamp(spacing, .72, 1.3)) + bodyWidth;
+    }
+
+    static double gapFor(double layoutSpacing, Double teamSpacing, double radius) {
+        if (teamSpacing == null) return gap(layoutSpacing, radius);
+        double bodyWidth = 2 * radius;
+        return Math.max(bodyWidth + .12, Math.clamp(teamSpacing, MIN_SPACING, MAX_SPACING) + bodyWidth);
     }
 
     static Extent extent(List<Slot> slots) {

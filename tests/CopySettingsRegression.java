@@ -18,9 +18,13 @@ public final class CopySettingsRegression {
         strip.groundMode = 1;
         strip.groundBlocks = new ArrayList<>(List.of("minecraft:stone"));
         strip.appearance = "entity";
-        strip.mobs.add(new CrowdData.Emitter.MobWeight("minecraft:villager", .65, "{Age:0}", "Resident"));
+        var villagerMob = new CrowdData.Emitter.MobWeight("minecraft:villager", .65, "{Age:0}", "Resident");
+        strip.mobs.add(villagerMob);
+        CrowdSizes.set(strip, villagerMob, CrowdSizes.Tier.SMALL);
+        strip.equipment = CrowdLoadouts.withRow(null, CrowdLoadouts.Slot.HEAD,
+                CrowdLoadouts.setItem(List.of(), 0, "minecraft:iron_helmet"));
         strip.teams = List.of(new CrowdTeams.Team(CrowdTeams.Mode.COLUMN,
-                List.of(CrowdTeams.ObjectKey.of(strip.mobs.getFirst()))));
+                List.of(CrowdTeams.ObjectKey.of(strip.mobs.getFirst()))).withSpacing(1.6));
         strip.speed = 2;
         strip.size = 2.25;
         strip.spacing = 1.2;
@@ -102,26 +106,45 @@ public final class CopySettingsRegression {
                 "incompatible fields never paste");
 
         var options = CrowdSettings.copyOptions();
-        check(options.size() == 12 && !options.contains(CrowdSettings.Field.SIZE)
+        check(options.size() == 11 && !options.contains(CrowdSettings.Field.SIZE)
                 && !options.contains(CrowdSettings.Field.OPACITY) && !options.contains(CrowdSettings.Field.AVOIDANCE)
-                && !options.contains(CrowdSettings.Field.PLAYER) && !options.contains(CrowdSettings.Field.ENABLED),
+                && !options.contains(CrowdSettings.Field.PLAYER) && !options.contains(CrowdSettings.Field.ENABLED)
+                && !options.contains(CrowdSettings.Field.APPEARANCE)
+                && options.contains(CrowdSettings.Field.GROUPS) && options.contains(CrowdSettings.Field.EQUIPMENT)
+                && options.contains(CrowdSettings.Field.DEVICE),
                 "clipboard only offers settings from the current editors");
         var all = EnumSet.allOf(CrowdSettings.Field.class);
         var stripOptions = CrowdSettings.clipboardFieldsFor(all, strip);
         var areaOptions = CrowdSettings.clipboardFieldsFor(all, area);
         var diffuserOptions = CrowdSettings.clipboardFieldsFor(all, device);
-        check(stripOptions.size() == 8 && stripOptions.contains(CrowdSettings.Field.WIDTH)
+        check(stripOptions.size() == 9 && stripOptions.contains(CrowdSettings.Field.WIDTH)
+                && stripOptions.contains(CrowdSettings.Field.GROUPS) && stripOptions.contains(CrowdSettings.Field.EQUIPMENT)
                 && !stripOptions.contains(CrowdSettings.Field.REDSTONE), "path fields include width only for paths");
-        check(areaOptions.size() == 7 && !areaOptions.contains(CrowdSettings.Field.WIDTH),
+        check(areaOptions.size() == 8 && !areaOptions.contains(CrowdSettings.Field.WIDTH),
                 "area fields do not include path width");
-        check(diffuserOptions.size() == 11 && diffuserOptions.contains(CrowdSettings.Field.REDSTONE)
+        check(diffuserOptions.size() == 10 && diffuserOptions.contains(CrowdSettings.Field.DEVICE)
+                && diffuserOptions.contains(CrowdSettings.Field.REDSTONE)
                 && !diffuserOptions.contains(CrowdSettings.Field.WIDTH), "only diffusers carry device settings");
         double sizeBefore = receiving.size;
         var clipboard = CrowdSettings.snapshot(strip, stripOptions);
-        stripOptions.retainAll(diffuserOptions);
-        check(CrowdSettings.paste(receiving, clipboard, stripOptions) && receiving.size == sizeBefore
-                && receiving.density == strip.density && receiving.speed == strip.speed,
-                "clipboard leaves hidden settings unchanged");
+        var partialCopy = EnumSet.copyOf(stripOptions);
+        partialCopy.retainAll(diffuserOptions);
+        check(CrowdSettings.paste(receiving, clipboard, partialCopy) && receiving.size == sizeBefore
+                && receiving.density == strip.density && receiving.speed == strip.speed
+                && strip.teams.equals(receiving.teams) && strip.equipment.equals(receiving.equipment),
+                "clipboard copies groups, spacing, and equipment cleanly without hidden settings");
+
+        // Selective MODELS copy does not clobber destination teams or equipment.
+        var modelOnlyTarget = new CrowdData.Emitter("model-only", "region");
+        modelOnlyTarget.teams = List.of(new CrowdTeams.Team(CrowdTeams.Mode.DIAMOND, 4));
+        var customEquip = CrowdLoadouts.withRow(null, CrowdLoadouts.Slot.MAINHAND,
+                CrowdLoadouts.setItem(List.of(), 0, "minecraft:iron_sword"));
+        modelOnlyTarget.equipment = customEquip;
+        check(CrowdSettings.paste(modelOnlyTarget, clipboard, EnumSet.of(CrowdSettings.Field.MODELS))
+                && "entity".equals(modelOnlyTarget.appearance) && !modelOnlyTarget.mobs.isEmpty()
+                && modelOnlyTarget.teams.size() == 1 && modelOnlyTarget.teams.getFirst().mode() == CrowdTeams.Mode.DIAMOND
+                && customEquip.equals(modelOnlyTarget.equipment),
+                "models copy leaves destination groups and equipment intact unless selected");
 
         System.out.println("PASS clipboard options, compatible settings, separate geometry, filtered snapshots, detached models and server sync");
     }

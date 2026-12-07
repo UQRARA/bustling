@@ -1,0 +1,80 @@
+{
+  "name": "中世纪军队 · Medieval Army",
+  "description": "十套中世纪军装，包含步兵、弓手、侦察兵和守备军等。 Ten medieval uniforms including infantry, archers and scouts.",
+  "steve": {
+    "a": [
+      {
+        "texture": "black.png",
+        "weight": 1
+      },
+      {
+        "texture": "gray.png",
+        "weight": 1
+      },
+      {
+        "texture": "chestnut.png",
+        "weight": 1
+      }
+    ],
+    "b": [
+      {
+        "texture": "gate_infantry.png",
+        "weight": 1
+      },
+      {
+        "texture": "billman.png",
+        "weight": 1
+      },
+      {
+        "texture": "watch_sergeant.png",
+        "weight": 1
+      },
+      {
+        "texture": "armored_retainer.png",
+        "weight": 1
+      },
+      {
+        "texture": "standard_guard.png",
+        "weight": 1
+      }
+    ]
+  },
+  "alex": {
+    "a": [
+      {
+        "texture": "flax.png",
+        "weight": 1
+      },
+      {
+        "texture": "red_flax.png",
+        "weight": 1
+      },
+      {
+        "texture": "pale_gold.png",
+        "weight": 1
+      }
+    ],
+    "b": [
+      {
+        "texture": "company_archer.png",
+        "weight": 1
+      },
+      {
+        "texture": "crossbow_scout.png",
+        "weight": 1
+      },
+      {
+        "texture": "mounted_dispatch.png",
+        "weight": 1
+      },
+      {
+        "texture": "field_medic.png",
+        "weight": 1
+      },
+      {
+        "texture": "quartermaster.png",
+        "weight": 1
+      }
+    ]
+  }
+}

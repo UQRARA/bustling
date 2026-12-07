@@ -32,7 +32,8 @@ final class SkinPackFiles {
     static final int MAX_WEIGHT = 10_000;
     static final String ROW_PREFIX = "bustling:skin_pack/";
     static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9_-]{0,47}");
-    private static final List<String> EXAMPLE_IDS = List.of("medieval_townsfolk", "modern_city_residents");
+    private static final List<String> EXAMPLE_IDS = List.of(
+            "medieval_townsfolk", "modern_city_residents", "medieval_army", "medieval_children");
     private static final String EXAMPLE_ROOT = "/assets/bustling/skin_packs/";
     private static final Pattern PNG_FILE = Pattern.compile("[a-z0-9][a-z0-9_.-]{0,59}\\.png");
     private static final byte[] PNG_HEADER = {(byte) 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82};

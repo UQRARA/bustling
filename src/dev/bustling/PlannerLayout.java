@@ -173,7 +173,10 @@ final class PlannerLayout {
 
     CrowdData.Emitter preview() {
         var row = new CrowdData.Emitter(id, path ? "line" : "region");
-        if (original != null) row.width = original.width;
+        if (original != null) {
+            row.width = original.width;
+            row.inverted = original.inverted;
+        }
         assign(row);
         return row;
     }

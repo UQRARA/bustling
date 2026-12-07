@@ -32,6 +32,8 @@ public final class WorldClient {
         NeoForge.EVENT_BUS.addListener(NodeTool::draw);
         NeoForge.EVENT_BUS.addListener(OpenBoundaryRenderer::draw);
         NeoForge.EVENT_BUS.addListener(InfoPointTool::draw);
+        NeoForge.EVENT_BUS.addListener(InfoPointTool::key);
+        NeoForge.EVENT_BUS.addListener(AreaPlacement::key);
         NeoForge.EVENT_BUS.addListener(PathContinuation::key);
         NeoForge.EVENT_BUS.addListener(NodeTool::tick);
         NeoForge.EVENT_BUS.addListener(NodeTool::key);
@@ -54,7 +56,9 @@ public final class WorldClient {
         ClientSkinPacks.reload();
     }
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        CrowdNavigation.savePersistentState();
         NodeTool.clear();
+        InfoPointTool.clear();
         PathContinuation.clear();
         PointCoverage.clear();
         PasteEffects.clear();
@@ -77,6 +81,7 @@ public final class WorldClient {
         CrowdNavigation.clear();
         CrowdEquipmentRender.clear();
         PointInfluence.clear();
+        InvertedZones.clear();
         CrowdFootsteps.clear();
         MobMotion.clear();
         YsmClientModels.clearProxies();

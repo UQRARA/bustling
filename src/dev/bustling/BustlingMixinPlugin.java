@@ -13,13 +13,15 @@ public final class BustlingMixinPlugin implements IMixinConfigPlugin {
     public String getRefMapperConfig(){return null;}
     public boolean shouldApplyMixin(String target,String mixin){
         if (mixin.endsWith("DynamicTextureUploadMixin") || mixin.endsWith("NodeMouseMixin") || mixin.endsWith("NodeAttackMixin")
-                || mixin.endsWith("EditorMouseMixin") || mixin.endsWith("EditorKeyboardMixin")) return true;
+                || mixin.endsWith("EditorMouseMixin") || mixin.endsWith("EditorKeyboardMixin")
+                || mixin.endsWith("CrowdCameraRangeMixin")) return true;
         if (target.startsWith("net.minecraft.world.level.") && mixin.contains(".Structure")) return true;
         if (mixin.endsWith("DevicePlacementMixin") || mixin.endsWith("DeviceLifecycleMixin") || mixin.endsWith("DeviceSpawnerMixin")
                 || mixin.endsWith("DeviceRedstoneMixin")
                 || mixin.endsWith("ToolItemModelMixin") || mixin.endsWith("DeviceModelMixin")
                 || mixin.endsWith("ClientDevicePlacementMixin")) return true;
         if(!target.equals("net.irisshaders.iris.shadows.ShadowRenderer")
+                && !target.equals("me.cortex.voxy.client.core.AbstractRenderPipeline")
                 && !target.equals("noppes.npcs.client.layer.LayerGlow"))return false;
         try{return MixinService.getService().getBytecodeProvider().getClassNode(target,true)!=null;}
         catch(Exception|LinkageError absent){return false;}

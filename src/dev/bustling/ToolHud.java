@@ -19,6 +19,7 @@ public final class ToolHud {
     private static final int EDIT=0x96CFA4, WORLD=0x91AFDA, COPY=0xC7A57F;
     private static String notice="";
     private static Object noticeWorld;
+    private static ToolItems.Kind lastHeldKind;
     private static long noticeUntilTick,noticeUntilNanos;
 
     private ToolHud() {}
@@ -48,6 +49,7 @@ public final class ToolHud {
 
     private static String group(CrowdData.Emitter emitter) {
         if (emitter == null || emitter.id == null || emitter.id.isBlank()) return tr("common.not_selected");
+        if (NodeGeometry.inverted(emitter)) return tr("common.area_inverted_id", emitter.id);
         return InfoPoints.isPoint(emitter) ? tr("point." + InfoPoints.type(emitter).key())
                 : DiffuserData.isDiffuser(emitter) ? tr("common.device") : emitter.id;
     }
@@ -55,7 +57,7 @@ public final class ToolHud {
     private static String status(Minecraft mc, ItemStack item) {
         if (ToolItems.isRegion(item)) {
             String mode = tr(switch (ToolConfig.mode) {
-                case AREA -> "common.area";
+                case AREA -> ToolConfig.invertedArea ? "common.area_inverted" : "common.area";
                 case PATH -> "common.path";
                 case DELETE -> "common.delete";
                 case NODES -> "node.title";
@@ -77,11 +79,13 @@ public final class ToolHud {
             if (EditTool.selectMode) return tr("hud.separator", tr("hud.pick"), group(EditTool.selected()));
             return tr("hud.separator", tr("common.editor"), group(ToolAim.current(mc).target()));
         }
-        if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr("common.point"), tr(InfoPointTool.modeKey()));
+        if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr(InfoPointTool.modeKey()), InfoPointTool.hudDetail(mc));
         if (ToolItems.isCopy(item)) return tr("hud.separator", tr("common.copy"), CopyTool.stateText());
         if (ToolItems.isSettings(item)) {
             String count = WorldSystem.useEmitterCounts ? tr("world.layout_counts") : tr("world.local_cap", WorldSystem.maxTotal);
-            String active = WorldSystem.activeEnabled ? tr("common.active_radius", WorldSystem.activeRadius) : tr("world.passive");
+            String active = WorldSystem.activeEnabled
+                    ? tr(WorldSystem.viewPrioritizedActivity() ? "world.view_active_radius" : "common.active_radius",
+                            WorldSystem.activeRadius) : tr("world.passive");
             return tr("hud.separator", tr("common.settings"), count + " · " + active);
         }
         return null;
@@ -117,8 +121,15 @@ public final class ToolHud {
         Minecraft mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || mc.screen!=null)return;
         ItemStack held=mc.player.getMainHandItem();
+        ToolItems.Kind heldKind = ToolItems.kind(held);
+        if (heldKind != lastHeldKind) {
+            lastHeldKind = heldKind;
+            notice = "";
+            noticeUntilTick = 0;
+            noticeUntilNanos = 0;
+        }
         if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)
-                || ToolItems.kind(held) == ToolItems.Kind.POINT))return;
+                || heldKind == ToolItems.Kind.POINT))return;
         String state=status(mc,held);
         GuiGraphics gg=event.getGuiGraphics();
         int available=gg.guiWidth()-MARGIN*2,availableHeight=gg.guiHeight()-MARGIN*2;

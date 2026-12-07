@@ -73,6 +73,17 @@ final class LayoutSurface {
         return Math.hypot(horizontal, vertical);
     }
 
+    static boolean previewFar(Vec3 camera, CrowdData.Emitter row) {
+        double dx = axisGap(camera.x, row.a[0], row.b[0]);
+        double dy = axisGap(camera.y, row.a[1], row.b[1]);
+        double dz = axisGap(camera.z, row.a[2], row.b[2]);
+        return dx * dx + dy * dy + dz * dz > 128 * 128;
+    }
+
+    private static double axisGap(double value, double a, double b) {
+        return Math.max(0, Math.max(Math.min(a, b) - value, value - Math.max(a, b)));
+    }
+
     static float renderHeight(double[] point) { return (float)(point[1] + .04); }
 
     private static double cross(double ax, double az, double bx, double bz) { return ax * bz - az * bx; }

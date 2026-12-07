@@ -39,9 +39,10 @@ public final class ToolNames {
         if (kind == null) return;
 
         var lines = event.getToolTip();
-        if (kind == ToolItems.Kind.DEVICE) {
+        String hintPrefix = kind == ToolItems.Kind.DEVICE ? "block.minecraft.spawner.desc" : null;
+        if (hintPrefix != null) {
             for (int i = lines.size() - 1; i > 0; i--) {
-                if (!spawnerHint(lines.get(i))) continue;
+                if (!carrierHint(lines.get(i), hintPrefix)) continue;
                 lines.remove(i);
                 if (i > 1 && lines.get(i - 1).getString().isBlank()) lines.remove(--i);
             }
@@ -71,7 +72,7 @@ public final class ToolNames {
             case COPY -> new String[]{"left", "right", "undo"};
             case SETTINGS -> new String[]{"right"};
             case DEVICE -> new String[]{"place", "right"};
-            case POINT -> new String[]{"left", "right"};
+            case POINT -> new String[]{"switch", "left", "right", "point_move", "point_yaw"};
         };
         for (String action : actions) {
             lines.add(index++, Component.translatable("tooltip.bustling.action." + action).withStyle(ChatFormatting.GRAY));
@@ -94,10 +95,10 @@ public final class ToolNames {
         return description;
     }
 
-    private static boolean spawnerHint(Component component) {
+    private static boolean carrierHint(Component component, String keyPrefix) {
         return component.getContents() instanceof TranslatableContents translation
-                && translation.getKey().startsWith("block.minecraft.spawner.desc")
-                || component.getSiblings().stream().anyMatch(ToolNames::spawnerHint);
+                && translation.getKey().startsWith(keyPrefix)
+                || component.getSiblings().stream().anyMatch(sibling -> carrierHint(sibling, keyPrefix));
     }
 
     private static int titleColor(ToolItems.Kind kind) {

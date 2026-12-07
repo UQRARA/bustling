@@ -1,0 +1,400 @@
+package dev.bustling;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/** Manages spawn-point quota allocation and lettered waypoint chains (A-Z) per layout. */
+final class SpawnPoints {
+    record TargetOption(String key, String label, int slotsPerUnit, boolean team) {}
+
+    record Assignment(CrowdData.Emitter point, double x, double y, double z, double yaw,
+                      InfoPoints.SpawnMode mode, List<double[]> waypoints, boolean routeLoop,
+                      CrowdData.Emitter.MobWeight modelOverride) {}
+
+    private static final class Plan {
+        final long revision;
+        final long signature;
+        final Map<Integer, Assignment> byIndex = new HashMap<>();
+
+        Plan(long revision, long signature) {
+            this.revision = revision;
+            this.signature = signature;
+        }
+    }
+
+    private static final Map<CrowdData.Emitter, Plan> PLANS = new IdentityHashMap<>();
+
+    private SpawnPoints() {}
+
+    static CrowdData.Emitter chainOwner(CrowdData.Emitter point) {
+        if (point == null) return null;
+        var active = PointCoverage.owner(point);
+        if (active != null) return active;
+        for (var layout : CrowdData.EMITTERS) {
+            if (InfoPoints.containsGeometry(point, layout)) return layout;
+        }
+        return null;
+    }
+
+    static CrowdData.Emitter chainOwnerAt(String dimension, double x, double y, double z) {
+        if (dimension == null) return null;
+        var probe = InfoPoints.create(dimension, new net.minecraft.world.phys.Vec3(x, y, z));
+        return chainOwner(probe);
+    }
+
+    static List<String> chains(CrowdData.Emitter layout, String dimension) {
+        return chains(layout, dimension, false);
+    }
+
+    static List<String> availableChains(CrowdData.Emitter layout, String dimension) {
+        return chains(layout, dimension, false);
+    }
+
+    private static List<String> chains(CrowdData.Emitter layout, String dimension, boolean includeWorld) {
+        Set<String> letters = new HashSet<>();
+        for (var row : CrowdData.EMITTERS) {
+            if (!InfoPoints.isWaypoint(row) || !Objects.equals(dimension, row.dim)) continue;
+            if (!includeWorld && chainOwner(row) != layout) continue;
+            String chain = InfoPoints.waypointChain(row);
+            if (chain != null) letters.add(chain);
+        }
+        var result = new ArrayList<>(letters);
+        result.sort(String::compareTo);
+        return List.copyOf(result);
+    }
+
+    static String nextFreeChain(CrowdData.Emitter layout, String dimension) {
+        Set<String> used = new HashSet<>(chains(layout, dimension));
+        for (char c = 'A'; c <= 'Z'; c++) {
+            String letter = String.valueOf(c);
+            if (!used.contains(letter)) return letter;
+        }
+        return null;
+    }
+
+    static List<CrowdData.Emitter> waypoints(CrowdData.Emitter layout, String dimension, String chain) {
+        if (!InfoPoints.validChain(chain)) return List.of();
+        var owned = new ArrayList<CrowdData.Emitter>();
+        for (var row : CrowdData.EMITTERS) {
+            if (!InfoPoints.isWaypoint(row) || !Objects.equals(dimension, row.dim)) continue;
+            if (!chain.equals(InfoPoints.waypointChain(row))) continue;
+            if (chainOwner(row) == layout) owned.add(row);
+        }
+        owned.sort(Comparator.comparingInt(InfoPoints::waypointOrder).thenComparing(row -> row.id));
+        return List.copyOf(owned);
+    }
+
+    static int nextOrder(CrowdData.Emitter layout, String dimension, String chain) {
+        var existing = waypoints(layout, dimension, chain);
+        int max = 0;
+        for (var row : existing) max = Math.max(max, InfoPoints.waypointOrder(row));
+        return max + 1;
+    }
+
+    static void reindexChain(CrowdData.Emitter layout, String dimension, String chain) {
+        var list = waypoints(layout, dimension, chain);
+        boolean keepClosed = list.size() >= 3 && list.stream().anyMatch(InfoPoints::waypointClosed);
+        for (int i = 0; i < list.size(); i++) {
+            var row = list.get(i);
+            row.waypointOrder = i + 1;
+            row.waypointClosed = keepClosed ? Boolean.TRUE : null;
+        }
+    }
+
+    static boolean isClosedChain(CrowdData.Emitter layout, String dimension, String chain) {
+        var list = waypoints(layout, dimension, chain);
+        return list.size() >= 3 && list.stream().anyMatch(InfoPoints::waypointClosed);
+    }
+
+    static void setChainClosed(CrowdData.Emitter layout, String dimension, String chain, boolean closed) {
+        var list = waypoints(layout, dimension, chain);
+        boolean validClose = closed && list.size() >= 3;
+        for (var row : list) row.waypointClosed = validClose ? Boolean.TRUE : null;
+    }
+
+    /** Returns +1 if tail endpoint, -1 if head endpoint (when >=2 points), 0 otherwise or if already closed. */
+    static int endpointKind(CrowdData.Emitter point) {
+        if (!InfoPoints.isWaypoint(point)) return 0;
+        String chain = InfoPoints.waypointChain(point);
+        if (chain == null) return 0;
+        var owner = chainOwner(point);
+        var list = waypoints(owner, point.dim, chain);
+        if (list.isEmpty() || list.size() >= 3 && list.stream().anyMatch(InfoPoints::waypointClosed)) return 0;
+        if (list.getLast() == point) return 1;
+        if (list.size() >= 2 && list.getFirst() == point) return -1;
+        return 0;
+    }
+
+    static void insertAtFront(CrowdData.Emitter layout, String dimension, String chain, CrowdData.Emitter added) {
+        var list = waypoints(layout, dimension, chain);
+        for (var existing : list) existing.waypointOrder = InfoPoints.waypointOrder(existing) + 1;
+        added.waypointChain = chain;
+        added.waypointOrder = 1;
+    }
+
+    static String waypointLabel(CrowdData.Emitter point) {
+        String chain = InfoPoints.waypointChain(point);
+        int order = InfoPoints.waypointOrder(point);
+        return (chain == null ? "?" : chain) + (order > 0 ? order : "?");
+    }
+
+    static Assignment assignment(CrowdData.Emitter layout, int index) {
+        var plan = plan(layout);
+        return plan == null ? null : plan.byIndex.get(index);
+    }
+
+    static CrowdData.Emitter.MobWeight overrideModel(CrowdData.Emitter layout, int index) {
+        var assigned = assignment(layout, index);
+        return assigned == null ? null : assigned.modelOverride;
+    }
+
+    static long signature(CrowdData.Emitter layout) {
+        var plan = plan(layout);
+        return plan == null ? 0L : plan.signature;
+    }
+
+    static List<TargetOption> targetOptions(CrowdData.Emitter layout) {
+        if (layout == null) return List.of();
+        var options = new ArrayList<TargetOption>();
+        var allTeams = CrowdTeams.of(layout);
+        var ranges = CrowdRoster.teams(layout);
+        if (!allTeams.isEmpty()) {
+            for (var range : ranges) {
+                var team = range.team();
+                int units = team.byObject() ? team.sizePerCopy() : (range.end() - range.first());
+                if (units <= 0) continue;
+                String name;
+                String key;
+                if (team.byObject()) {
+                    int number = CrowdTeams.numberOf(allTeams, team);
+                    key = "team:" + number;
+                    name = team.id() != null ? team.id() : Texts.tr("edit.group_default", number);
+                } else {
+                    int idx = allTeams.indexOf(team);
+                    key = "team_idx:" + idx;
+                    name = Texts.tr("edit.group_default", idx + 1);
+                }
+                options.add(new TargetOption(key, Texts.tr("point.spawn_group_option", name, units), units, true));
+            }
+        }
+        int regular = CrowdRoster.regularCount(layout);
+        if (regular > 0) {
+            options.add(new TargetOption("regular", Texts.tr("point.spawn_regular_option"), 1, false));
+            if (!AppearanceModes.isWhite(layout)) {
+                var grouped = groupedKeys(allTeams);
+                for (var mob : AppearanceModes.rows(layout)) {
+                    var objKey = CrowdTeams.ObjectKey.of(mob);
+                    if (grouped.contains(objKey)) continue;
+                    String token = mobToken(objKey);
+                    options.add(new TargetOption("mob:" + token,
+                            Texts.tr("point.spawn_solo_option", EditScreen.mobName(mob)), 1, false));
+                }
+            }
+        }
+        return List.copyOf(options);
+    }
+
+    static String resolveTargetKey(CrowdData.Emitter layout, String raw) {
+        var options = targetOptions(layout);
+        if (options.isEmpty()) return null;
+        if (raw != null && !raw.isEmpty() && !"auto".equals(raw)) {
+            for (var option : options) {
+                if (option.key().equals(raw)) return raw;
+            }
+        }
+        for (var option : options) {
+            if (!option.team()) return option.key();
+        }
+        return options.getFirst().key();
+    }
+
+    private static Set<CrowdTeams.ObjectKey> groupedKeys(List<CrowdTeams.Team> teams) {
+        var grouped = new HashSet<CrowdTeams.ObjectKey>();
+        for (var team : teams) {
+            if (team.byObject()) grouped.addAll(team.objects());
+        }
+        return grouped;
+    }
+
+    private static String mobToken(CrowdTeams.ObjectKey key) {
+        String id = key.id() == null ? "" : key.id();
+        String variant = key.variant() == null ? "" : key.variant();
+        String entry = key.entryId() == null ? "" : key.entryId();
+        return id + "|" + variant + "|" + entry;
+    }
+
+    private static CrowdData.Emitter.MobWeight findMobByToken(CrowdData.Emitter layout, String token) {
+        if (AppearanceModes.isWhite(layout)) return null;
+        var grouped = groupedKeys(CrowdTeams.of(layout));
+        for (var mob : AppearanceModes.rows(layout)) {
+            var key = CrowdTeams.ObjectKey.of(mob);
+            if (!grouped.contains(key) && mobToken(key).equals(token)) return mob;
+        }
+        return null;
+    }
+
+    private static Plan plan(CrowdData.Emitter layout) {
+        if (layout == null || InfoPoints.isPoint(layout) || PathBranches.owner(layout) != layout) return null;
+        long revision = WorldSystem.allocationRevision();
+        var cached = PLANS.get(layout);
+        if (cached != null && cached.revision == revision) return cached;
+
+        var spawns = new ArrayList<CrowdData.Emitter>();
+        long sig = 17L;
+        for (var row : CrowdData.EMITTERS) {
+            if (!InfoPoints.isPoint(row) || !Objects.equals(layout.dim, row.dim)) continue;
+            if (PointCoverage.owner(row) != layout) continue;
+            if (InfoPoints.isSpawn(row) && row.enabled) {
+                spawns.add(row);
+                sig = mixSpawn(sig, row);
+            } else if (InfoPoints.isWaypoint(row)) {
+                sig = mixWaypoint(sig, row);
+            }
+        }
+        if (spawns.isEmpty()) {
+            var empty = new Plan(revision, 0L);
+            PLANS.put(layout, empty);
+            return empty;
+        }
+        spawns.sort(Comparator.comparing(row -> row.id));
+
+        var plan = new Plan(revision, sig);
+        var allTeams = CrowdTeams.of(layout);
+        var teamRanges = CrowdRoster.teams(layout);
+        int groupTotal = teamRanges.isEmpty() ? 0 : teamRanges.getLast().end();
+        int totalRequested = CrowdRoster.requested(layout);
+        int nextRegular = groupTotal;
+        Map<CrowdRoster.TeamRange, Integer> teamCursor = new IdentityHashMap<>();
+        Map<String, List<double[]>> routeCache = new HashMap<>();
+
+        for (var spawn : spawns) {
+            int count = InfoPoints.spawnCount(spawn);
+            var mode = InfoPoints.spawnMode(spawn);
+            String routeChain = InfoPoints.waypointChain(spawn);
+            List<double[]> route = mode == InfoPoints.SpawnMode.ROUTE
+                    ? routePoints(layout, spawn.dim, routeChain, routeCache)
+                    : List.of();
+            boolean routeLoop = mode == InfoPoints.SpawnMode.ROUTE && route.size() >= 3
+                    && isClosedChain(layout, spawn.dim, routeChain);
+            double yaw = InfoPoints.yawRadians(spawn);
+            String target = spawn.spawnTarget;
+            if (target == null || target.isEmpty() || "auto".equals(target)) {
+                target = nextRegular < totalRequested ? "regular"
+                        : !teamRanges.isEmpty() ? teamKey(allTeams, teamRanges.getFirst().team()) : "regular";
+            }
+
+            if (target.startsWith("team:") || target.startsWith("team_idx:")) {
+                CrowdRoster.TeamRange matched = matchTeamRange(allTeams, teamRanges, target);
+                if (matched == null) continue;
+                int unitSize = matched.team().byObject() ? matched.team().sizePerCopy() : (matched.end() - matched.first());
+                if (unitSize <= 0) continue;
+                int cursor = teamCursor.getOrDefault(matched, matched.first());
+                for (int copy = 0; copy < count && cursor + unitSize <= matched.end(); copy++) {
+                    for (int offset = 0; offset < unitSize; offset++) {
+                        int idx = cursor + offset;
+                        plan.byIndex.put(idx, new Assignment(spawn, spawn.a[0], spawn.a[1], spawn.a[2],
+                                yaw, mode, route, routeLoop, null));
+                    }
+                    cursor += unitSize;
+                }
+                teamCursor.put(matched, cursor);
+            } else {
+                CrowdData.Emitter.MobWeight model = target.startsWith("mob:")
+                        ? findMobByToken(layout, target.substring(4)) : null;
+                int claimed = Math.max(0, Math.min(count, totalRequested - nextRegular));
+                double[][] offsets = soloOffsets(claimed, yaw);
+                for (int i = 0; i < claimed; i++) {
+                    int idx = nextRegular++;
+                    plan.byIndex.put(idx, new Assignment(spawn, spawn.a[0] + offsets[i][0], spawn.a[1],
+                            spawn.a[2] + offsets[i][1], yaw, mode, route, routeLoop, model));
+                }
+            }
+        }
+        PLANS.put(layout, plan);
+        return plan;
+    }
+
+    private static String teamKey(List<CrowdTeams.Team> allTeams, CrowdTeams.Team team) {
+        return team.byObject() ? "team:" + CrowdTeams.numberOf(allTeams, team)
+                : "team_idx:" + allTeams.indexOf(team);
+    }
+
+    private static CrowdRoster.TeamRange matchTeamRange(List<CrowdTeams.Team> allTeams,
+                                                        List<CrowdRoster.TeamRange> ranges, String target) {
+        for (var range : ranges) {
+            if (teamKey(allTeams, range.team()).equals(target)) return range;
+        }
+        return null;
+    }
+
+    private static List<double[]> routePoints(CrowdData.Emitter layout, String dimension, String chain,
+                                            Map<String, List<double[]>> cache) {
+        if (!InfoPoints.validChain(chain)) return List.of();
+        return cache.computeIfAbsent(chain, key -> {
+            var rows = waypoints(layout, dimension, key);
+            var points = new ArrayList<double[]>(rows.size());
+            for (var row : rows) {
+                if (row.enabled) points.add(new double[]{row.a[0], row.a[1], row.a[2]});
+            }
+            return List.copyOf(points);
+        });
+    }
+
+    private static long mixSpawn(long h, CrowdData.Emitter s) {
+        h = h * 31 + s.id.hashCode();
+        h = h * 31 + Double.doubleToLongBits(s.a[0]);
+        h = h * 31 + Double.doubleToLongBits(s.a[1]);
+        h = h * 31 + Double.doubleToLongBits(s.a[2]);
+        h = h * 31 + Double.doubleToLongBits(InfoPoints.yawDegrees(s));
+        h = h * 31 + Objects.hashCode(s.spawnTarget);
+        h = h * 31 + InfoPoints.spawnCount(s);
+        h = h * 31 + InfoPoints.spawnMode(s).ordinal();
+        h = h * 31 + Objects.hashCode(s.waypointChain);
+        return h;
+    }
+
+    private static double[][] soloOffsets(int count, double yaw) {
+        var result = new double[count][2];
+        if (count <= 1) return result;
+        double spacing = .78;
+        int cols = count <= 3 ? count : Math.min(6, (int)Math.ceil(Math.sqrt(count)));
+        int rows = (count + cols - 1) / cols;
+        double[] across = new double[count], ahead = new double[count];
+        double sumAcross = 0, sumAhead = 0;
+        for (int i = 0; i < count; i++) {
+            int row = i / cols, col = i % cols;
+            int inRow = row == rows - 1 ? count - row * cols : cols;
+            across[i] = (col - (inRow - 1) * .5) * spacing;
+            ahead[i] = ((rows - 1) * .5 - row) * spacing;
+            sumAcross += across[i];
+            sumAhead += ahead[i];
+        }
+        double meanAcross = sumAcross / count, meanAhead = sumAhead / count;
+        double sin = Math.sin(yaw), cos = Math.cos(yaw);
+        for (int i = 0; i < count; i++) {
+            double a = across[i] - meanAcross, f = ahead[i] - meanAhead;
+            result[i][0] = a * cos + f * sin;
+            result[i][1] = f * cos - a * sin;
+        }
+        return result;
+    }
+
+    private static long mixWaypoint(long h, CrowdData.Emitter w) {
+        h = h * 31 + w.id.hashCode();
+        h = h * 31 + (w.enabled ? 1 : 0);
+        h = h * 31 + (InfoPoints.waypointClosed(w) ? 1 : 0);
+        h = h * 31 + Double.doubleToLongBits(w.a[0]);
+        h = h * 31 + Double.doubleToLongBits(w.a[1]);
+        h = h * 31 + Double.doubleToLongBits(w.a[2]);
+        h = h * 31 + Objects.hashCode(w.waypointChain);
+        h = h * 31 + InfoPoints.waypointOrder(w);
+        return h;
+    }
+}

@@ -230,6 +230,10 @@ public final class ClientCrowdStore {
     }
 
     static void tick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null && mc.player != null && mc.screen == null) {
+            PlannerTerrain.captureNearby(mc);
+        }
         long now = System.nanoTime();
         if (!PENDING_EDITS.isEmpty() && now - PENDING_EDITS.getFirst().sentAt() >= LayoutTransfer.TIMEOUT
                 || refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
@@ -354,6 +358,15 @@ public final class ClientCrowdStore {
     private static Path legacyFile() { return clientFolder().resolve("data.json"); }
 
     public static Path file() { return worldFile == null ? legacyFile() : worldFile; }
+
+    static Path spawnStateFile() {
+        if (worldFile == null) return null;
+        Path parent = worldFile.getParent();
+        String name = worldFile.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        return (parent == null ? clientFolder() : parent).resolve(base + "-spawns.json");
+    }
 
     static boolean planningReady() {
         return synchronizedEdits || !canSend(Minecraft.getInstance()) && worldFile != null && localWritable;

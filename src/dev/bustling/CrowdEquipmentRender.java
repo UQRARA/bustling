@@ -1,6 +1,7 @@
 package dev.bustling;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -140,21 +141,90 @@ final class CrowdEquipmentRender {
     static void mob(EntityRenderDispatcher dispatcher, Entity entity, double x, double y, double z, float yaw,
                     float partial, PoseStack pose, MultiBufferSource buffers, int light,
                     CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
-        boolean show = WorldSystem.showEquipment;
-        var group = show ? CrowdRoster.equipment(row, ghost.idx()) : null;
-        if (!(entity instanceof LivingEntity living) || show && row.equipment == null && group == null) {
-            YsmClientModels.animate(entity, row, ghost);
-            RenderPolicy.render(dispatcher, entity, x, y, z, yaw, partial, pose, buffers, light);
+        var mount = row == null ? null : CrowdRoster.mount(row, ghost.idx());
+        Entity mountEntity = mount == null ? null : CrowdMounts.entity(row, ghost.idx(), mount);
+        if (mountEntity != null) {
+            pose.pushPose();
+            try {
+                CrowdMounts.animateAndRender(dispatcher, mountEntity, partial, pose, buffers, light, row, ghost);
+                var offset = CrowdMounts.riderOffset(mountEntity, entity, mount, ghost);
+                pose.translate(offset.x, offset.y, offset.z);
+                renderMobRider(dispatcher, entity, mountEntity, x, y, z, yaw, partial, pose, buffers, light, row, ghost);
+            } finally {
+                pose.popPose();
+            }
             return;
         }
-        var previous = takeScratch();
+        renderMobRider(dispatcher, entity, null, x, y, z, yaw, partial, pose, buffers, light, row, ghost);
+    }
+
+    private static void renderMobRider(EntityRenderDispatcher dispatcher, Entity entity, Entity mountEntity,
+                                       double x, double y, double z, float yaw, float partial,
+                                       PoseStack pose, MultiBufferSource buffers, int light,
+                                       CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
+        boolean show = WorldSystem.showEquipment;
+        var group = show ? CrowdRoster.equipment(row, ghost.idx()) : null;
+        if (!(entity instanceof LivingEntity living)) {
+            YsmClientModels.animate(entity, row, ghost);
+            float scale = CrowdSizes.scaleFactor(row, ghost.idx());
+            pose.pushPose();
+            try {
+                if (Math.abs(scale - 1f) > 1e-4f) pose.scale(scale, scale, scale);
+                RenderPolicy.render(dispatcher, entity, x, y, z, yaw, partial, pose, buffers, light);
+            } finally {
+                pose.popPose();
+            }
+            return;
+        }
+        var previous = show && row.equipment == null && group == null ? null : takeScratch();
         try {
-            if (show) equip(living, row, group, ghost.idx(), previous);
-            else conceal(living, previous);
+            if (previous != null) {
+                if (show) equip(living, row, group, ghost.idx(), previous);
+                else conceal(living, previous);
+            }
             // YSM evaluates held-item poses and slot conditions on its own living model.
             YsmClientModels.animate(entity, row, ghost);
-            RenderPolicy.render(dispatcher, entity, x, y, z, yaw, partial, pose, buffers, light);
-        } finally { restore(living, previous); }
+            CrowdMounts.withMountedVehicle(living, mountEntity, () ->
+                    renderWithHeadPose(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light, row, ghost));
+        } finally {
+            if (previous != null) restore(living, previous);
+        }
+    }
+
+    static void renderWithHeadPose(EntityRenderDispatcher dispatcher, LivingEntity living, double x, double y, double z,
+                                   float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light,
+                                   CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
+        float prevHead = living.yHeadRot, prevHeadO = living.yHeadRotO;
+        float prevXRot = living.getXRot(), prevXRotO = living.xRotO;
+        var head = CrowdPlayerAnimation.headPose(row, ghost);
+        float headYaw = (float)Math.toDegrees(head.yaw());
+        float headPitch = (float)Math.toDegrees(head.pitch());
+        living.yHeadRot = living.yHeadRotO = headYaw;
+        living.setXRot(headPitch);
+        living.xRotO = headPitch;
+        var transition = row == null ? null : CrowdNavigation.motionPose(row, ghost.idx());
+        boolean mounted = row != null && CrowdRoster.mount(row, ghost.idx()) != null;
+        float seat = mounted ? 0 : (transition == null ? (ghost.move() == CrowdSeat.SITTING ? 1 : 0) : transition.seat);
+        float sleep = mounted ? 0 : (transition == null ? (ghost.move() == CrowdSeat.SLEEPING ? 1 : 0) : transition.sleep);
+        float sizeScale = CrowdSizes.scaleFactor(row, ghost.idx());
+        pose.pushPose();
+        try {
+            if (Math.abs(sizeScale - 1f) > 1e-4f) pose.scale(sizeScale, sizeScale, sizeScale);
+            if (seat > .01f && YsmClientModels.isCrowdPlayer(living)) {
+                pose.translate(0, -.64 * seat, 0);
+            }
+            if (sleep > .01f) {
+                pose.translate(0, .20 * sleep, 0);
+                pose.mulPose(Axis.XP.rotation((float)(-Math.PI / 2 * sleep)));
+            }
+            RenderPolicy.render(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light);
+        } finally {
+            pose.popPose();
+            living.yHeadRot = prevHead;
+            living.yHeadRotO = prevHeadO;
+            living.setXRot(prevXRot);
+            living.xRotO = prevXRotO;
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -74,6 +74,14 @@ public final class CrowdSpacingRegression {
         require(CrowdSpacing.blocksStep(neighbor, actor, 0, -.62, 0, .20)
                         && !CrowdSpacing.blocksStep(neighbor, actor, 0, -.62, 0, -.20),
                 "identify the actual blocking teammate without rejecting a step away");
+        grid.clear();
+        grid.add(actor, 0, 0, 0, .30, 1.875, 0, 0);
+        grid.add(neighbor, .35, 0, 0, .30, 1.875, .35, 0);
+        grid.nearby(actor, 0, 0, 0, nearby);
+        require(CrowdSpacing.pressure(actor, nearby, 0, 0, push) > 0
+                        && CrowdSpacing.pressure(actor, nearby, 0, 0, push, true) == 0
+                        && Math.hypot(push[0], push[1]) == 0,
+                "a fixed walker does not get dragged along by ordinary formation pressure");
         actor.formation = neighbor.formation;
         actor.cohesive = true;
         grid.nearby(actor, 0, 0, 0, .9, nearby);
@@ -88,10 +96,21 @@ public final class CrowdSpacingRegression {
         require(!CrowdSpacing.blocksStep(actor, neighbor, 0, 0, .09, 0), "own members retain small shoulder clearance");
         actor.formation = new Object();
         require(CrowdSpacing.blocksStep(actor, neighbor, 0, 0, .09, 0), "two teams retain normal clearance");
-        require(CrowdSpacing.clearsAlongside(actor, neighbor, 0, 0, .15, 0, .62, .39),
+        require(CrowdSpacing.clearsAlongside(actor, neighbor, 0, 0, .15, 0, .62, .39, .83),
                 "a displaced walker clears the approaching member along the shared sweep");
-        require(!CrowdSpacing.clearsAlongside(actor, neighbor, 0, 0, .15, 0, .46, 0),
+        require(!CrowdSpacing.clearsAlongside(actor, neighbor, 0, 0, .15, 0, .46, 0, .83),
                 "a stationary walker does not count as displaced");
+        grid.clear();
+        grid.add(actor, 0, 0, 0, .30, 1.8, 0, .2);
+        grid.add(neighbor, 0, 0, 1.1, .30, 1.8, 0, 1.12);
+        var flankBlocker = new CrowdSpacing.Body(5);
+        grid.add(flankBlocker, 1.05, 0, .9, .30, 1.8, 1.05, .9);
+        grid.nearby(actor, 0, 0, 0, 1.6, nearby);
+        double overtake = CrowdSpacing.overtakeTurn(actor, nearby, 0, 0, 0, 1, 4.0, 1);
+        require(overtake < -.25, "fast actor steers toward the less crowded side around a slower blocker");
+        grid.reserve(neighbor, 0, 1.35);
+        require(CrowdSpacing.overtakeTurn(actor, nearby, 0, 0, 0, 1, 2.5, 0) == 0,
+                "do not swerve when the ahead neighbor is already moving faster away");
         System.out.println("PASS crowd body clearance, swept reservations, vertical layers, overlap recovery and player exit priority");
     }
 

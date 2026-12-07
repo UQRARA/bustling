@@ -438,11 +438,17 @@ public class CrowdData {
         public Map<Integer, String> pathJunctions;
         public String branchAt, branchEndAt;
         public Boolean openBoundary;
+        public Boolean inverted;
         public java.util.UUID subLevel;
         public String pointType;
         public Double pointWeight, pointRadius;
         public Integer pointStay;
+        public Double pointYaw;
+        public String spawnTarget, spawnMode, waypointChain;
+        public Integer spawnCount, waypointOrder;
+        public Boolean waypointClosed;
         public List<CrowdTeams.Team> teams;
+        public Map<String, String> objectSizes;
         public CrowdLoadouts.Profile equipment;
         public double diffuserRadius, diffuserDecay, stepHeight;
         public Double speedMin, speedMax;

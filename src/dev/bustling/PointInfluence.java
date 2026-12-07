@@ -76,6 +76,8 @@ final class PointInfluence {
         for (var row : CrowdData.EMITTERS) {
             if (!InfoPoints.isPoint(row) || !row.enabled || !dimension.equals(row.dim)
                     || InfoPoints.weight(row) == 0 || !PointCoverage.reachable(row)) continue;
+            var type = InfoPoints.type(row);
+            if (type == InfoPoints.Type.SPAWN || type == InfoPoints.Type.WAYPOINT) continue;
             double radius = InfoPoints.radius(row) + 5;
             for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
                 for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
@@ -88,7 +90,13 @@ final class PointInfluence {
     private static List<CrowdData.Emitter> local(CrowdData.Emitter layout, double x, double z) {
         if (layout == null || layout.subLevel != null || SECTIONS.isEmpty()) return List.of();
         var points = SECTIONS.get(ChunkPos.asLong(chunk(x), chunk(z)));
-        return points == null ? List.of() : points;
+        if (points == null || points.isEmpty()) return List.of();
+        CrowdData.Emitter owner = PathBranches.owner(layout);
+        var filtered = new ArrayList<CrowdData.Emitter>(points.size());
+        for (var point : points) {
+            if (PointCoverage.owner(point) == owner) filtered.add(point);
+        }
+        return filtered;
     }
 
     static CrowdData.Emitter aversionAt(CrowdData.Emitter group, double x, double y, double z) {
@@ -196,6 +204,23 @@ final class PointInfluence {
         }
         visit.aim = best;
         visit.drewStanding = standing && best != null;
+        return best;
+    }
+
+    static CrowdData.Emitter interestFocus(CrowdData.Emitter group, int index, double x, double y, double z) {
+        CrowdData.Emitter best = null;
+        double strength = 0;
+        for (var point : local(group, x, z)) {
+            if (InfoPoints.type(point) != InfoPoints.Type.INTEREST || !atHeight(point, y)
+                    || phase(point, index) >= InfoPoints.weight(point)) continue;
+            double distance = distance(point, x, z), radius = InfoPoints.radius(point);
+            if (distance > radius) continue;
+            double score = InfoPoints.weight(point) * (1 - .65 * distance / radius);
+            if (score > strength) {
+                best = point;
+                strength = score;
+            }
+        }
         return best;
     }
 

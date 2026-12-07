@@ -21,13 +21,14 @@ public final class WorldItems {
 
     public static void register(IEventBus bus) {
         var items = DeferredRegister.create(Registries.ITEM, "bustling");
-        alias(items, "wand", "stick");
-        alias(items, "region_editor", "stick");
-        alias(items, "edit_tool", "stick");
-        alias(items, "object_editor", "stick");
-        alias(items, "copy_tool", "book");
-        alias(items, "world_panel", "paper");
-        alias(items, "client_settings", "paper");
+        alias(items, "wand", "popped_chorus_fruit");
+        alias(items, "region_editor", "popped_chorus_fruit");
+        alias(items, "edit_tool", "phantom_membrane");
+        alias(items, "object_editor", "phantom_membrane");
+        alias(items, "point_tool", "nautilus_shell");
+        alias(items, "copy_tool", "shulker_shell");
+        alias(items, "world_panel", "heart_of_the_sea");
+        alias(items, "client_settings", "heart_of_the_sea");
         alias(items, "crowd_diffuser", "spawner");
         alias(items, "diffusion_device", "spawner");
         items.register(bus);

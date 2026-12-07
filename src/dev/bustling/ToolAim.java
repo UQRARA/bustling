@@ -166,11 +166,55 @@ public final class ToolAim {
                     : plot != null && !SablePlots.validSpace(level, emitter, plot)) continue;
             if (!nearby && (!emitter.enabled || !CrowdBounds.inside(emitter, point.x, point.z, 0))) continue;
             double distance = LayoutSurface.hitDistance(emitter, point, nearby);
-            if (!Double.isFinite(distance) || distance > bestDistance
-                    || distance == bestDistance && (!emitter.isLine() || closest.isLine())) continue;
+            if (!Double.isFinite(distance) || !betterCandidate(emitter, distance, closest, bestDistance, point)) continue;
             bestDistance = distance;
             closest = emitter;
         }
         return closest;
+    }
+
+    private static boolean betterCandidate(CrowdData.Emitter candidate, double dist,
+                                           CrowdData.Emitter best, double bestDist, Vec3 point) {
+        if (best == null) return true;
+        if (Math.abs(dist - bestDist) > 0.35) return dist < bestDist;
+        boolean candInside = horizontalContained(candidate, point);
+        boolean bestInside = horizontalContained(best, point);
+        if (candInside != bestInside) return candInside;
+        double candArea = footprintArea(candidate);
+        double bestArea = footprintArea(best);
+        if (Math.abs(candArea - bestArea) > 0.25) return candArea < bestArea;
+        if (candidate.isLine() && best.isLine()) {
+            double candCenter = centerlineDistance(candidate, point);
+            double bestCenter = centerlineDistance(best, point);
+            if (Math.abs(candCenter - bestCenter) > 0.05) return candCenter < bestCenter;
+        }
+        return dist <= bestDist + 0.02;
+    }
+
+    private static boolean horizontalContained(CrowdData.Emitter row, Vec3 point) {
+        if (row.isLine()) {
+            var edge = LayoutSegments.nearest(row, point.x, point.z);
+            return edge != null && Math.sqrt(edge.distanceSquared()) <= Math.max(.5, row.width) * .5 + 1e-6;
+        }
+        return !NodeGeometry.openBoundary(row) && CrowdBounds.inside(row, point.x, point.z, 0);
+    }
+
+    static double footprintArea(CrowdData.Emitter row) {
+        if (row == null) return Double.POSITIVE_INFINITY;
+        if (row.isLine()) return Math.max(0.25, row.pathLength()) * Math.max(0.5, row.width);
+        var contour = NodeGeometry.polygon(row);
+        if (contour != null && contour.size() >= 3) {
+            double area = CrowdBounds.area(contour);
+            if (area > 0) return area;
+        }
+        if (row.a != null && row.b != null) {
+            return Math.max(0.01, Math.abs(row.b[0] - row.a[0]) * Math.abs(row.b[2] - row.a[2]));
+        }
+        return Double.POSITIVE_INFINITY;
+    }
+
+    private static double centerlineDistance(CrowdData.Emitter row, Vec3 point) {
+        var edge = LayoutSegments.nearest(row, point.x, point.z);
+        return edge == null ? Double.POSITIVE_INFINITY : Math.sqrt(edge.distanceSquared());
     }
 }

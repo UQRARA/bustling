@@ -6,8 +6,8 @@ import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.culling.Frustum;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /** Tracks the view of live actors for population changes caused by weather and time of day. */
@@ -16,11 +16,11 @@ final class CrowdPresence {
     private static final double SPAWN_MARGIN = .35;
     private static ClientLevel level;
     private static Frustum frustum;
+    private static Vec3 cameraPosition, forward;
     private static long frame;
 
     private static final class Seen {
         AABB box;
-        BlockPos support;
         long frame;
     }
 
@@ -29,6 +29,7 @@ final class CrowdPresence {
     static void clear() {
         VISIBLE.clear();
         frustum = null;
+        cameraPosition = forward = null;
         level = null;
     }
 
@@ -40,6 +41,11 @@ final class CrowdPresence {
             level = current;
         }
         frustum = event.getFrustum();
+        if (WorldSystem.activeEnabled && WorldSystem.viewPrioritizedActivity()) {
+            var camera = event.getCamera();
+            cameraPosition = camera.getPosition();
+            forward = Vec3.directionFromRotation(camera.getXRot(), camera.getYRot());
+        } else forward = null;
         if (current != null) CrowdNavigation.beginFrame(event.getPartialTick().getGameTimeDeltaPartialTick(false));
         frame++;
         if (!WorldSystem.environmentEnabled) {
@@ -64,7 +70,6 @@ final class CrowdPresence {
             Map<Integer, Seen> actors = VISIBLE.computeIfAbsent(emitter, ignored -> new HashMap<>());
             Seen seen = actors.computeIfAbsent(actor.idx(), ignored -> new Seen());
             seen.box = projected;
-            seen.support = BlockPos.containing(actor.x(), actor.y(), actor.z());
             seen.frame = frame;
         } else if (!visible) {
             Map<Integer, Seen> actors = VISIBLE.get(emitter);
@@ -81,9 +86,25 @@ final class CrowdPresence {
         return !frustum.isVisible(CrowdRenderSpace.bounds(box, space));
     }
 
+    static boolean hasActivityView(ClientLevel current) {
+        return frustum != null && level == current && forward != null;
+    }
+
+    static boolean inActivityView(AABB bounds, SablePlots.Frame space, double margin, boolean layout) {
+        AABB projected = CrowdRenderSpace.bounds(bounds, space);
+        var center = projected.getCenter();
+        double depth = (center.x - cameraPosition.x) * forward.x + (center.y - cameraPosition.y) * forward.y
+                + (center.z - cameraPosition.z) * forward.z;
+        if (layout) {
+            depth -= .5 * (projected.getXsize() * Math.abs(forward.x) + projected.getYsize() * Math.abs(forward.y)
+                    + projected.getZsize() * Math.abs(forward.z));
+        }
+        return depth <= WorldSystem.activeRadius && frustum.isVisible(projected.inflate(margin));
+    }
+
     static boolean keep(CrowdData.Emitter emitter, int index) {
         Map<Integer, Seen> actors = VISIBLE.get(emitter);
         Seen seen = actors == null ? null : actors.get(index);
-        return seen != null && frustum != null && level != null && frustum.isVisible(seen.box) && level.hasChunkAt(seen.support);
+        return seen != null && frustum != null && level != null && frustum.isVisible(seen.box);
     }
 }

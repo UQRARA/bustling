@@ -17,14 +17,20 @@ public final class ClientToolInput {
     static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.screen != null || !mc.options.keyAttack.isDown()) deleteHeld = false;
+        InfoPointTool.tick(mc);
     }
 
     static void scroll(InputEvent.MouseScrollingEvent event) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null || !Screen.hasAltDown() || event.getScrollDeltaY() == 0
+        if (mc.player == null || mc.screen != null || event.getScrollDeltaY() == 0
                 || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return;
-        InfoPointTool.cycle(event.getScrollDeltaY() > 0 ? 1 : -1);
-        event.setCanceled(true);
+        if (Screen.hasAltDown()) {
+            InfoPointTool.noteAltScrolled();
+            InfoPointTool.cycle(event.getScrollDeltaY() > 0 ? 1 : -1);
+            event.setCanceled(true);
+        } else if (InfoPointTool.scrollRotate(mc, event.getScrollDeltaY())) {
+            event.setCanceled(true);
+        }
     }
 
     static void use(InputEvent.InteractionKeyMappingTriggered event) {
@@ -83,7 +89,7 @@ public final class ClientToolInput {
                 else CopyTool.paste(mc.player);
             }
             case SETTINGS -> WorldHooks.openPanel.run();
-            case POINT -> InfoPointTool.open(mc);
+            case POINT -> InfoPointTool.rightClick(mc);
             case DEVICE -> {}
         }
     }
