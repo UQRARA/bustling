@@ -76,6 +76,8 @@ final class PointInfluence {
         for (var row : CrowdData.EMITTERS) {
             if (!InfoPoints.isPoint(row) || !row.enabled || !dimension.equals(row.dim)
                     || InfoPoints.weight(row) == 0 || !PointCoverage.reachable(row)) continue;
+            var type = InfoPoints.type(row);
+            if (type == InfoPoints.Type.SPAWN || type == InfoPoints.Type.WAYPOINT) continue;
             double radius = InfoPoints.radius(row) + 5;
             for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
                 for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
@@ -88,7 +90,13 @@ final class PointInfluence {
     private static List<CrowdData.Emitter> local(CrowdData.Emitter layout, double x, double z) {
         if (layout == null || layout.subLevel != null || SECTIONS.isEmpty()) return List.of();
         var points = SECTIONS.get(ChunkPos.asLong(chunk(x), chunk(z)));
-        return points == null ? List.of() : points;
+        if (points == null || points.isEmpty()) return List.of();
+        CrowdData.Emitter owner = PathBranches.owner(layout);
+        var filtered = new ArrayList<CrowdData.Emitter>(points.size());
+        for (var point : points) {
+            if (PointCoverage.owner(point) == owner) filtered.add(point);
+        }
+        return filtered;
     }
 
     static CrowdData.Emitter aversionAt(CrowdData.Emitter group, double x, double y, double z) {
@@ -115,7 +123,7 @@ final class PointInfluence {
 
     static double outwardHeading(CrowdData.Emitter point, double x, double z, int index) {
         double dx = x - point.a[0], dz = z - point.a[2];
-        return Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : index * 2.3999632297 % (Math.PI * 2);
+        return Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : index * 2.3999632297 % (2.0 * Math.PI);
     }
 
     /** Test the route segment against the circle, allowing a walker caught inside to leave. */

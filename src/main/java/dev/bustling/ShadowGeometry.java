@@ -19,7 +19,12 @@ public final class ShadowGeometry {
             CrowdRenderSpace.translate(pose, ghost.x() - camera.x, ghost.y() - camera.y, ghost.z() - camera.z, space);
             if (entity != null && !white) {
                 pose.mulPose(Axis.YP.rotation(ghost.yaw()));
-                RenderPolicy.render(Minecraft.getInstance().getEntityRenderDispatcher(), entity, 0, 0, 0, 0, partial, pose, buffers, 15728880);
+                if (entity instanceof net.minecraft.world.entity.LivingEntity living) {
+                    CrowdEquipmentRender.renderWithHeadPose(Minecraft.getInstance().getEntityRenderDispatcher(),
+                            living, 0, 0, 0, 0, partial, pose, buffers, 15728880, null, ghost);
+                } else {
+                    RenderPolicy.render(Minecraft.getInstance().getEntityRenderDispatcher(), entity, 0, 0, 0, 0, partial, pose, buffers, 15728880);
+                }
                 return;
             }
             boolean slim = (ghost.idx() & 1) != 0;

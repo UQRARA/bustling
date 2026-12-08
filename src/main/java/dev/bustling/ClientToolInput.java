@@ -8,25 +8,30 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
+import net.minecraftforge.event.TickEvent;
 
 public final class ClientToolInput {
     private static boolean deleteHeld;
     private ClientToolInput() {}
 
-    static void tick(ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+    static void tick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.screen != null || !mc.options.keyAttack.isDown()) deleteHeld = false;
+        InfoPointTool.tick(mc);
     }
 
     static void scroll(InputEvent.MouseScrollingEvent event) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null || !Screen.hasAltDown() || event.getScrollDelta() == 0
+        if (mc.player == null || mc.screen != null || event.getScrollDelta() == 0
                 || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return;
-        InfoPointTool.cycle(event.getScrollDelta() > 0 ? 1 : -1);
-        event.setCanceled(true);
+        if (Screen.hasAltDown()) {
+            InfoPointTool.noteAltScrolled();
+            InfoPointTool.cycle(event.getScrollDelta() > 0 ? 1 : -1);
+            event.setCanceled(true);
+        } else if (InfoPointTool.scrollRotate(mc, event.getScrollDelta())) {
+            event.setCanceled(true);
+        }
     }
 
     static void use(InputEvent.InteractionKeyMappingTriggered event) {
@@ -85,7 +90,7 @@ public final class ClientToolInput {
                 else CopyTool.paste(mc.player);
             }
             case SETTINGS -> WorldHooks.openPanel.run();
-            case POINT -> InfoPointTool.open(mc);
+            case POINT -> InfoPointTool.rightClick(mc);
             case DEVICE -> {}
         }
     }

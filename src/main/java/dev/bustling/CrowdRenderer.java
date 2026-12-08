@@ -218,10 +218,10 @@ public final class CrowdRenderer {
                                  double var41 = var32 - CrowdRenderSpace.camera(var65).z;
                                  double var43 = var77 * var77 + var39 * var39 + var41 * var41;
                                  if (!(var43 > var70 * var70)) {
-                                    float var45 = 0.45F * (float)(var29.size() / 1.875);
+                                    float var45 = 0.45F * (float)(CrowdSizes.renderedSize(var29, var18) / 1.875);
                                     if (CrowdPresence.visible(
                                        var0.getFrustum(),
-                                       new AABB(var30 - var45, var34 - 0.2, var32 - var45, var30 + var45, var34 + var29.size() + 0.2, var32 + var45),
+                                       new AABB(var30 - var45, var34 - 0.2, var32 - var45, var30 + var45, var34 + CrowdSizes.renderedSize(var29, var18) + 0.2, var32 + var45),
                                        var18,
                                        var29
                                     )) {
@@ -269,8 +269,8 @@ public final class CrowdRenderer {
                                        float var52 = Float.isNaN(retreatYaw) ? var36 : retreatYaw;
                                        float var53 = (float)(-Math.toDegrees(var52));
                                        float var54 = (float)Math.toRadians(180.0F - var53);
-                                       float var55 = (float)(var29.size() / 2.0);
-                                       int var56 = CrowdRenderRange.light(var1.level, BlockPos.containing(var30, var34 + var29.size() * 0.5, var32));
+                                       float var55 = (float)(CrowdSizes.renderedSize(var29, var18) / 2.0);
+                                       int var56 = CrowdRenderRange.light(var1.level, BlockPos.containing(var30, var34 + CrowdSizes.renderedSize(var29, var18) * 0.5, var32));
                                        CrowdData.Emitter.MobWeight var57 = pickMobEntry(var18, var29.idx());
                                        String var58 = var57 == null ? null : ClientSkinPacks.entityId(var57.id);
                                        if (var58 != null) {
@@ -292,7 +292,7 @@ public final class CrowdRenderer {
                                              boolean var62 = var61.shouldRenderHitBoxes();
                                              CrowdEquipmentRender.mob(var61, var59, 0.0, 0.0, 0.0, 0.0F, var6, var10, var66, var56, var18, var29);
                                              var10.popPose();
-                                             CrowdRenderSpace.groundShadow(var1, var10, var66, var30, var34, var32, var29.size(), var6);
+                                             CrowdRenderSpace.groundShadow(var1, var10, var66, var30, var34, var32, CrowdSizes.renderedSize(var29, var18), var6);
                                              CachedShadowCaster.capture(var18, var29, var59);
                                              var12++;
                                              continue;
@@ -309,7 +309,7 @@ public final class CrowdRenderer {
                                           var46, var10, var78, var56, OverlayTexture.NO_OVERLAY, var48, ClientSkinPacks.hasPackSkin(var57), var29, var18, var66
                                        );
                                        var10.popPose();
-                                       CrowdRenderSpace.groundShadow(var1, var10, var66, var30, var34, var32, var29.size(), var6);
+                                       CrowdRenderSpace.groundShadow(var1, var10, var66, var30, var34, var32, CrowdSizes.renderedSize(var29, var18), var6);
                                        CachedShadowCaster.capture(var18, var29, null);
                                        var12++;
                                     }

@@ -11,8 +11,13 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 final class CrowdRenderRange {
     private CrowdRenderRange() {}
 
+    static double distance(CrowdData.Emitter ignored) {
+        return WorldSystem.visibleRadius;
+    }
+
     static void draw(RenderLevelStageEvent event) {
         if (!WorldSystem.enabled || event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+        VoxyCrowdDepth.merge();
         float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
         RenderSystem.setShaderFogStart(WorldSystem.visibleRadius);
         RenderSystem.setShaderFogEnd(WorldSystem.visibleRadius + 12);

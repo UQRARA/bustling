@@ -61,6 +61,21 @@ public final class ToolSounds {
         play(Cue.MODE, SoundEvents.NOTE_BLOCK_BIT.value(), .37f, pitch);
     }
 
+    public static void pointMode(boolean deleting, int modeIndex) {
+        float pitch = deleting ? .80f : switch (Math.floorMod(modeIndex, 5)) {
+            case 0 -> 1.06f;
+            case 1 -> .94f;
+            case 2 -> 1.22f;
+            case 3 -> 1.35f;
+            default -> 1.48f;
+        };
+        play(Cue.MODE, SoundEvents.NOTE_BLOCK_BIT.value(), .37f, pitch);
+    }
+
+    public static void invertedMode(boolean inverted) {
+        play(Cue.MODE, SoundEvents.NOTE_BLOCK_BIT.value(), .37f, inverted ? .92f : 1.18f);
+    }
+
     public static void gear() {
         play(Cue.PANEL, SoundEvents.LEVER_CLICK, .23f, 1.12f);
     }

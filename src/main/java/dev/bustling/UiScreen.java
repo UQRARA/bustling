@@ -25,7 +25,7 @@ public abstract class UiScreen extends Screen {
     protected int accent;
     public static final int FRAME_W=336, FRAME_H=216;
     protected UiButton headerReset;
-    protected static final int HEADER_GAP=4, HEADER_BUTTON_W=14, HEADER_BUTTON_H=12;
+    protected static final int HEADER_GAP=4, HEADER_BUTTON_W=14, HEADER_BUTTON_H=14;
 
     protected UiScreen(String title) {
         super(Component.literal(title));
@@ -130,7 +130,7 @@ public abstract class UiScreen extends Screen {
     }
 
     protected final UiButton addHeaderButton(int x, int icon, String tip, UiButton.Press action) {
-        return addRenderableWidget(new UiButton(x, top + 6, HEADER_BUTTON_W, HEADER_BUTTON_H, "", icon,
+        return addRenderableWidget(new UiButton(x, top + 5, HEADER_BUTTON_W, HEADER_BUTTON_H, "", icon,
                 UiButton.Style.BUTTON, true, false, action).accent(accent).tip(tip));
     }
 

@@ -21,8 +21,8 @@ import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.loading.FMLPaths;
-import dev.bustling.ForgePackets;
 
 /** Local metadata cache. Device deletion waits for the server's authoritative snapshot. */
 public final class ClientCrowdStore {
@@ -137,7 +137,7 @@ public final class ClientCrowdStore {
             for (var pending : PENDING_EDITS) for (var change : pending.request().changes()) affected.add(change.key());
         }
         boolean mine = false;
-        while (!PENDING_EDITS.isEmpty() && PENDING_EDITS.getFirst().request().sequence() <= ack) {
+        while (!PENDING_EDITS.isEmpty() && ForgeJdk.first(PENDING_EDITS).request().sequence() <= ack) {
             if (PENDING_EDITS.removeFirst().request().sequence() == ack) mine = true;
         }
         if (mine && !accepted) {
@@ -229,10 +229,14 @@ public final class ClientCrowdStore {
         }
     }
 
-    static void tick(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
+    static void tick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null && mc.player != null && mc.screen == null) {
+            PlannerTerrain.captureNearby(mc);
+        }
         long now = System.nanoTime();
-        if (!PENDING_EDITS.isEmpty() && now - PENDING_EDITS.getFirst().sentAt() >= LayoutTransfer.TIMEOUT
+        if (!PENDING_EDITS.isEmpty() && now - ForgeJdk.first(PENDING_EDITS).sentAt() >= LayoutTransfer.TIMEOUT
                 || refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
             recover("notice.layout_timeout");
         }
@@ -355,6 +359,15 @@ public final class ClientCrowdStore {
     private static Path legacyFile() { return clientFolder().resolve("data.json"); }
 
     public static Path file() { return worldFile == null ? legacyFile() : worldFile; }
+
+    static Path spawnStateFile() {
+        if (worldFile == null) return null;
+        Path parent = worldFile.getParent();
+        String name = worldFile.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        return (parent == null ? clientFolder() : parent).resolve(base + "-spawns.json");
+    }
 
     static boolean planningReady() {
         return synchronizedEdits || !canSend(Minecraft.getInstance()) && worldFile != null && localWritable;

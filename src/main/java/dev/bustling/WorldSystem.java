@@ -39,6 +39,8 @@ public final class WorldSystem {
     public static int navigationBudget = 1;
     public static boolean footsteps = false;
     public static boolean showEquipment = true;
+    public static boolean ragdollCombat = false;
+    public static boolean ragdollDismember = true;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
     public static final double DEFAULT_STANDING_FRACTION = .35;
@@ -52,6 +54,15 @@ public final class WorldSystem {
 
     /** Installed by client init; item/registry classes stay safe on dedicated servers. */
     public static Runnable onRuntimeReset;
+    public static Runnable onRagdollDisabled;
+    public static java.util.function.Consumer<Boolean> onRagdollCombatToggled;
+    public static volatile boolean serverComputeActive;
+
+    static {
+        PathBranches.clientRevision = WorldSystem::allocationRevision;
+        CrowdRoster.clientCompatDisabled = WorldSystem::isCompatDisabled;
+    }
+    private static final java.util.Set<String> DISABLED_COMPAT = new java.util.HashSet<>();
     private static boolean loaded;
     private static boolean appliedEnabled = enabled;
     private static final EnvironmentPopulation ENVIRONMENT = new EnvironmentPopulation();
@@ -180,8 +191,15 @@ public final class WorldSystem {
                 navigationBudget = integer(p, "navigationBudget", 1);
                 footsteps = bool(p, "footsteps", false);
                 showEquipment = bool(p, "showEquipment", true);
+                ragdollCombat = bool(p, "ragdollCombat", false);
+                ragdollDismember = ragdollCombat;
                 var disabled = java.util.Arrays.asList(p.getProperty("copyTool.disabledFields", "").split(","));
                 copyFields.removeIf(field -> disabled.contains(field.name()));
+                DISABLED_COMPAT.clear();
+                for (String token : p.getProperty("worldSystem.disabledCompat", "").split(",")) {
+                    String trimmed = token.trim();
+                    if (!trimmed.isEmpty()) DISABLED_COMPAT.add(trimmed);
+                }
                 LayoutFilter.load(p.getProperty("tool.hiddenLayoutTypes", ""));
                 try { standingFraction = Double.parseDouble(p.getProperty("worldSystem.standingFraction", Double.toString(standingFraction))); }
                 catch (NumberFormatException bad) { standingFraction = .35; }
@@ -199,7 +217,6 @@ public final class WorldSystem {
     }
 
     public static void setEnabled(boolean value) {
-        if (preset != null) return;
         enabled = value;
         save();
     }
@@ -215,6 +232,28 @@ public final class WorldSystem {
         if (useEmitterCounts || preset != null) return;
         standingFraction = value;
         save();
+    }
+
+    public static void setRagdollCombat(boolean value) {
+        boolean changed = ragdollCombat != value;
+        ragdollCombat = value;
+        ragdollDismember = value;
+        if (!value && onRagdollDisabled != null) onRagdollDisabled.run();
+        if (onRagdollCombatToggled != null) onRagdollCombatToggled.accept(value);
+        save();
+        if (changed && onRuntimeReset != null) onRuntimeReset.run();
+    }
+
+    public static boolean isCompatDisabled(String modId) {
+        return modId != null && DISABLED_COMPAT.contains(modId);
+    }
+
+    public static boolean toggleCompat(String modId) {
+        if (modId == null || modId.isBlank()) return true;
+        if (DISABLED_COMPAT.contains(modId)) DISABLED_COMPAT.remove(modId);
+        else DISABLED_COMPAT.add(modId);
+        save();
+        return !DISABLED_COMPAT.contains(modId);
     }
 
     /** Original mode has no per-emitter standing setting, so it uses the neutral default. */
@@ -247,6 +286,8 @@ public final class WorldSystem {
         navigationBudget = 1;
         footsteps = false;
         showEquipment = true;
+        setRagdollCombat(false);
+        DISABLED_COMPAT.clear();
         standingFraction = DEFAULT_STANDING_FRACTION;
         ENVIRONMENT_PERCENT.clear();
         CrowdSeat.load("", "", "", 20);
@@ -270,15 +311,17 @@ public final class WorldSystem {
                 + "worldSystem.useEmitterCounts=" + stored.useEmitterCounts + "\n"
                 + "# maxTotal applies only when useEmitterCounts=false; 0 hides all crowds.\n"
                 + "worldSystem.maxTotal=" + stored.maxTotal + "\n"
-                + "# Active simulation: 1..64 blocks around the player, 65..96 blocks forward from the camera.\n"
+                + "# Active simulation radius: 1..64 blocks, measured from the local player.\n"
                 + "worldSystem.activeEnabled=" + stored.activeEnabled + "\n"
                 + "worldSystem.activeRadius=" + stored.activeRadius + "\n"
-                + "# Crowd view radius: 64..512 blocks.\n"
                 + "worldSystem.visibleRadius=" + stored.visibleRadius + "\n"
                 + "# Local collision budget multiplier: 1..4. Higher settings use more CPU.\n"
                 + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
                 + "worldSystem.footsteps=" + stored.footsteps + "\n"
                 + "worldSystem.showEquipment=" + showEquipment + "\n"
+                + "worldSystem.ragdollCombat=" + ragdollCombat + "\n"
+                + "worldSystem.ragdollDismember=" + ragdollDismember + "\n"
+                + "worldSystem.disabledCompat=" + String.join(",", DISABLED_COMPAT) + "\n"
                 + "tool.hiddenLayoutTypes=" + LayoutFilter.hidden() + "\n"
                 + "copyTool.disabledFields=" + disabledCopyFields().stream().map(Enum::name)
                         .collect(Collectors.joining(",")) + "\n"
@@ -455,7 +498,7 @@ public final class WorldSystem {
             GROUPS.clear();
             String dimension = level.dimension().location().toString();
             for (CrowdData.Emitter e : CrowdData.EMITTERS) {
-                if (e == null || !e.enabled || NodeGeometry.openBoundary(e)) continue;
+                if (e == null || !e.enabled || NodeGeometry.openBoundary(e) || NodeGeometry.inverted(e)) continue;
                 int requested = CrowdRoster.requested(e);
                 if (requested == 0) continue;
                 if (e.subLevel != null && !DiffuserData.isDiffuser(e)) continue;

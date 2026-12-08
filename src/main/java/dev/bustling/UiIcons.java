@@ -1,7 +1,7 @@
 package dev.bustling;
 
 public final class UiIcons {
-    public static final int COUNT = 48;
+    public static final int COUNT = 53;
 
     public static final int MODE_AREA = 0;
     public static final int MODE_PATH = 1;
@@ -53,6 +53,11 @@ public final class UiIcons {
     public static final int EQUIPMENT = 45;
     public static final int NODE = 46;
     public static final int POINT = 47;
+    public static final int SPAWN_YAW = 48;
+    public static final int WAYPOINT_ORDER = 49;
+    public static final int SIZE_SMALL = 50;
+    public static final int SIZE_MEDIUM = 51;
+    public static final int SIZE_LARGE = 52;
 
     private static final int[][] UV = new int[COUNT][];
 

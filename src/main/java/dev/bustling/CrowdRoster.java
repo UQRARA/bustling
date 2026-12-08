@@ -9,9 +9,11 @@ import java.util.WeakHashMap;
 
 /** Formation population and appearance selection share the same fixed actor index ranges. */
 final class CrowdRoster {
+    static volatile java.util.function.Predicate<String> clientCompatDisabled = id -> false;
     record TeamRange(CrowdTeams.Team team, int first, int end, Choices models) {}
-    private record Plan(long revision, List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
+    private record Plan(long revision, List<CrowdTeams.Team> sourceTeams, List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
     private static final Map<CrowdData.Emitter, Plan> cache = new WeakHashMap<>();
+    private static final Map<CrowdData.Emitter, Plan> serverCache = new WeakHashMap<>();
 
     static final class Choices {
         private final List<CrowdData.Emitter.MobWeight> models = new ArrayList<>();
@@ -42,16 +44,17 @@ final class CrowdRoster {
 
     private static Plan plan(CrowdData.Emitter row) {
         if (PathBranches.owner(row) != row || row.teams == null || row.teams.isEmpty() || InfoPoints.isPoint(row)) return null;
-        long revision = WorldSystem.allocationRevision();
-        var previous = cache.get(row);
-        if (previous != null && previous.revision == revision) return previous;
+        long revision = PathBranches.activeRevision();
+        var map = PathBranches.inServerScope() ? serverCache : cache;
+        var previous = map.get(row);
+        if (previous != null && previous.revision == revision && previous.sourceTeams == row.teams) return previous;
         var teams = new ArrayList<TeamRange>();
         var regular = new Choices();
         var wandering = new ArrayList<TeamRange>();
         int end = 0, groupCount = 0;
-        if (CrowdTeams.of(row).stream().anyMatch(CrowdTeams.Team::byObject) && !AppearanceModes.isWhite(row)) {
+        if (CrowdTeams.of(row).stream().anyMatch(CrowdTeams.Team::byObject) && !isWhiteAppearance(row)) {
             var models = new HashMap<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight>();
-            var available = AppearanceModes.rows(row);
+            var available = mobRows(row);
             for (var model : available) models.put(CrowdTeams.ObjectKey.of(model), model);
             var grouped = new HashSet<CrowdData.Emitter.MobWeight>();
             for (var team : CrowdTeams.of(row)) {
@@ -90,8 +93,8 @@ final class CrowdRoster {
             teams.add(new TeamRange(range.team, end, end + range.end, range.models));
             end += range.end;
         }
-        var result = new Plan(revision, List.copyOf(teams), groupCount, formationCount, regular);
-        cache.put(row, result);
+        var result = new Plan(revision, row.teams, List.copyOf(teams), groupCount, formationCount, regular);
+        map.put(row, result);
         return result;
     }
 
@@ -101,6 +104,7 @@ final class CrowdRoster {
     }
 
     static int requested(CrowdData.Emitter row) {
+        if (NodeGeometry.inverted(row)) return 0;
         var plan = plan(row);
         if (plan == null || plan.groupCount == 0) return PathBranches.population(row);
         return Math.min(20_000, plan.groupCount + (plan.regular.models.isEmpty() ? 0 : PathBranches.population(row)));
@@ -123,15 +127,77 @@ final class CrowdRoster {
         return null;
     }
 
+    static CrowdTeams.Mount mount(CrowdData.Emitter row, int index) {
+        for (var range : teams(row)) {
+            if (index >= range.first && index < range.end) return range.team.mount();
+        }
+        return null;
+    }
+
+    private static final List<CrowdData.Emitter.MobWeight> DEFAULT_MOBS = List.of(
+            new CrowdData.Emitter.MobWeight("bustling:steve", 0.5, "", "Steve"),
+            new CrowdData.Emitter.MobWeight("bustling:alex", 0.5, "", "Alex"));
+
+    static boolean isWhiteAppearance(CrowdData.Emitter row) {
+        return row == null || (!"entity".equalsIgnoreCase(row.appearance) && !"skin".equalsIgnoreCase(row.appearance));
+    }
+
+    private static boolean isDefaultMob(CrowdData.Emitter.MobWeight mob) {
+        return mob != null && ("bustling:steve".equals(mob.id) || "bustling:alex".equals(mob.id));
+    }
+
+    static List<CrowdData.Emitter.MobWeight> mobRows(CrowdData.Emitter row) {
+        if (row == null) return List.of();
+        var list = new ArrayList<CrowdData.Emitter.MobWeight>();
+        if (row.mobs != null) {
+            for (var m : row.mobs) {
+                if (m != null && !isDefaultMob(m)) list.add(m);
+            }
+        }
+        return list.isEmpty() && !isWhiteAppearance(row) ? DEFAULT_MOBS : list;
+    }
+
+    private static CrowdData.Emitter.MobWeight pickUnplannedMob(CrowdData.Emitter row, int index) {
+        if (isWhiteAppearance(row) || row.mobs == null || row.mobs.isEmpty()) return null;
+        double total = 0;
+        for (var m : row.mobs) {
+            if (m != null && !isDefaultMob(m) && m.weight > 0) total += m.weight;
+        }
+        if (total <= 0) return null;
+        long seed = row.id.hashCode() * 31L + index - 7046029254386353131L;
+        seed = (seed ^ seed >>> 30) * -4658895280553007687L;
+        seed = (seed ^ seed >>> 27) * -7723592293110705685L;
+        double value = ((seed ^ seed >>> 31) >>> 11) * 0x1.0p-53 * total;
+        double running = 0;
+        CrowdData.Emitter.MobWeight last = null;
+        for (var m : row.mobs) {
+            if (m == null || isDefaultMob(m) || m.weight <= 0) continue;
+            last = m;
+            running += m.weight;
+            if (value < running) return m;
+        }
+        return last;
+    }
+
     static CrowdData.Emitter.MobWeight pick(CrowdData.Emitter row, int index) {
+        var override = SpawnPoints.overrideModel(row, index);
+        if (override != null) return filterCompat(override);
         var plan = plan(row);
-        if (plan == null || plan.groupCount == 0) return AppearanceModes.pickMob(row, index);
+        if (plan == null || plan.groupCount == 0) return filterCompat(pickUnplannedMob(row, index));
         long seed = row.id.hashCode() * 31L + index - 7046029254386353131L;
         seed = (seed ^ seed >>> 30) * -4658895280553007687L;
         seed = (seed ^ seed >>> 27) * -7723592293110705685L;
         double roll = ((seed ^ seed >>> 31) >>> 11) * 0x1.0p-53;
         for (var group : plan.teams) if (index < group.end)
-            return (group.models == null ? plan.regular : group.models).pick(roll);
-        return plan.regular.pick(roll);
+            return filterCompat((group.models == null ? plan.regular : group.models).pick(roll));
+        return filterCompat(plan.regular.pick(roll));
+    }
+
+    private static CrowdData.Emitter.MobWeight filterCompat(CrowdData.Emitter.MobWeight picked) {
+        if (picked != null && picked.id != null && picked.id.startsWith("customnpcs:")
+                && !PathBranches.inServerScope() && clientCompatDisabled.test("customnpcs")) {
+            return null;
+        }
+        return picked;
     }
 }
