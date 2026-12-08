@@ -44,7 +44,7 @@ public final class VoxyCrowdDepth {
     }
 
     public static void capture(Object viewport, int sourceDepth) {
-        if (!WorldSystem.enabled || CrowdData.EMITTERS.isEmpty() || viewport == null || sourceDepth <= 0 || shaderFailed) return;
+        if (!WorldSystem.enabled || WorldSystem.isCompatDisabled("voxy") || CrowdData.EMITTERS.isEmpty() || viewport == null || sourceDepth <= 0 || shaderFailed) return;
         var fields = MATRICES.get(viewport.getClass());
         if (fields == null) return;
         try {

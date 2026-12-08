@@ -22,7 +22,11 @@ final class OpenBoundaryRenderer {
             }
         }
         if (!present) return;
-        var hovered = ToolAim.current(mc).shape();
+        var hit = ToolAim.current(mc).hit();
+        var hovered = ToolAim.editingSelection();
+        if (hovered == null) {
+            hovered = ToolAim.highlightShape(hit == null ? null : new double[]{hit.x, hit.y, hit.z});
+        }
         boolean deleteMode = ToolAim.selectionMode() == ToolConfig.Mode.DELETE;
         var camera = event.getCamera().getPosition();
         var pose = event.getPoseStack();

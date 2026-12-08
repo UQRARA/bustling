@@ -12,6 +12,10 @@ import java.util.Set;
 
 /** Manages spawn-point quota allocation and lettered waypoint chains (A-Z) per layout. */
 final class SpawnPoints {
+    static volatile java.util.function.Function<CrowdData.Emitter.MobWeight, String> mobLabelResolver =
+            mob -> mob == null || mob.id == null ? "" : mob.id;
+    static volatile java.util.function.BiFunction<String, Object[], String> trResolver =
+            (key, args) -> key;
     record TargetOption(String key, String label, int slotsPerUnit, boolean team) {}
 
     record Assignment(CrowdData.Emitter point, double x, double y, double z, double yaw,
@@ -30,6 +34,7 @@ final class SpawnPoints {
     }
 
     private static final Map<CrowdData.Emitter, Plan> PLANS = new IdentityHashMap<>();
+    private static final Map<CrowdData.Emitter, Plan> SERVER_PLANS = new IdentityHashMap<>();
 
     private SpawnPoints() {}
 
@@ -37,7 +42,7 @@ final class SpawnPoints {
         if (point == null) return null;
         var active = PointCoverage.owner(point);
         if (active != null) return active;
-        for (var layout : CrowdData.EMITTERS) {
+        for (var layout : PathBranches.activeEmitters()) {
             if (InfoPoints.containsGeometry(point, layout)) return layout;
         }
         return null;
@@ -59,7 +64,7 @@ final class SpawnPoints {
 
     private static List<String> chains(CrowdData.Emitter layout, String dimension, boolean includeWorld) {
         Set<String> letters = new HashSet<>();
-        for (var row : CrowdData.EMITTERS) {
+        for (var row : PathBranches.activeEmitters()) {
             if (!InfoPoints.isWaypoint(row) || !Objects.equals(dimension, row.dim)) continue;
             if (!includeWorld && chainOwner(row) != layout) continue;
             String chain = InfoPoints.waypointChain(row);
@@ -82,7 +87,7 @@ final class SpawnPoints {
     static List<CrowdData.Emitter> waypoints(CrowdData.Emitter layout, String dimension, String chain) {
         if (!InfoPoints.validChain(chain)) return List.of();
         var owned = new ArrayList<CrowdData.Emitter>();
-        for (var row : CrowdData.EMITTERS) {
+        for (var row : PathBranches.activeEmitters()) {
             if (!InfoPoints.isWaypoint(row) || !Objects.equals(dimension, row.dim)) continue;
             if (!chain.equals(InfoPoints.waypointChain(row))) continue;
             if (chainOwner(row) == layout) owned.add(row);
@@ -175,26 +180,26 @@ final class SpawnPoints {
                 if (team.byObject()) {
                     int number = CrowdTeams.numberOf(allTeams, team);
                     key = "team:" + number;
-                    name = team.id() != null ? team.id() : Texts.tr("edit.group_default", number);
+                    name = team.id() != null ? team.id() : trResolver.apply("edit.group_default", new Object[]{number});
                 } else {
                     int idx = allTeams.indexOf(team);
                     key = "team_idx:" + idx;
-                    name = Texts.tr("edit.group_default", idx + 1);
+                    name = trResolver.apply("edit.group_default", new Object[]{idx + 1});
                 }
-                options.add(new TargetOption(key, Texts.tr("point.spawn_group_option", name, units), units, true));
+                options.add(new TargetOption(key, trResolver.apply("point.spawn_group_option", new Object[]{name, units}), units, true));
             }
         }
         int regular = CrowdRoster.regularCount(layout);
         if (regular > 0) {
-            options.add(new TargetOption("regular", Texts.tr("point.spawn_regular_option"), 1, false));
-            if (!AppearanceModes.isWhite(layout)) {
+            options.add(new TargetOption("regular", trResolver.apply("point.spawn_regular_option", new Object[0]), 1, false));
+            if (!CrowdRoster.isWhiteAppearance(layout)) {
                 var grouped = groupedKeys(allTeams);
-                for (var mob : AppearanceModes.rows(layout)) {
+                for (var mob : CrowdRoster.mobRows(layout)) {
                     var objKey = CrowdTeams.ObjectKey.of(mob);
                     if (grouped.contains(objKey)) continue;
                     String token = mobToken(objKey);
                     options.add(new TargetOption("mob:" + token,
-                            Texts.tr("point.spawn_solo_option", EditScreen.mobName(mob)), 1, false));
+                            trResolver.apply("point.spawn_solo_option", new Object[]{mobLabelResolver.apply(mob)}), 1, false));
                 }
             }
         }
@@ -231,9 +236,9 @@ final class SpawnPoints {
     }
 
     private static CrowdData.Emitter.MobWeight findMobByToken(CrowdData.Emitter layout, String token) {
-        if (AppearanceModes.isWhite(layout)) return null;
+        if (CrowdRoster.isWhiteAppearance(layout)) return null;
         var grouped = groupedKeys(CrowdTeams.of(layout));
-        for (var mob : AppearanceModes.rows(layout)) {
+        for (var mob : CrowdRoster.mobRows(layout)) {
             var key = CrowdTeams.ObjectKey.of(mob);
             if (!grouped.contains(key) && mobToken(key).equals(token)) return mob;
         }
@@ -242,13 +247,15 @@ final class SpawnPoints {
 
     private static Plan plan(CrowdData.Emitter layout) {
         if (layout == null || InfoPoints.isPoint(layout) || PathBranches.owner(layout) != layout) return null;
-        long revision = WorldSystem.allocationRevision();
-        var cached = PLANS.get(layout);
+        boolean server = PathBranches.inServerScope();
+        long revision = PathBranches.activeRevision();
+        var plans = server ? SERVER_PLANS : PLANS;
+        var cached = plans.get(layout);
         if (cached != null && cached.revision == revision) return cached;
 
         var spawns = new ArrayList<CrowdData.Emitter>();
         long sig = 17L;
-        for (var row : CrowdData.EMITTERS) {
+        for (var row : PathBranches.activeEmitters()) {
             if (!InfoPoints.isPoint(row) || !Objects.equals(layout.dim, row.dim)) continue;
             if (PointCoverage.owner(row) != layout) continue;
             if (InfoPoints.isSpawn(row) && row.enabled) {
@@ -260,7 +267,7 @@ final class SpawnPoints {
         }
         if (spawns.isEmpty()) {
             var empty = new Plan(revision, 0L);
-            PLANS.put(layout, empty);
+            plans.put(layout, empty);
             return empty;
         }
         spawns.sort(Comparator.comparing(row -> row.id));
@@ -317,7 +324,7 @@ final class SpawnPoints {
                 }
             }
         }
-        PLANS.put(layout, plan);
+        plans.put(layout, plan);
         return plan;
     }
 

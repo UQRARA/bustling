@@ -73,6 +73,10 @@ public final class ServerCrowdStore {
         return writable;
     }
 
+    static List<CrowdData.Emitter> emitters() {
+        return data.emitters;
+    }
+
     static StructureLayoutProfile captureStructure(ServerLevel level, BlockPos origin, Vec3i size) throws IOException {
         return StructureLayoutProfile.capture(data.emitters, level.dimension().location().toString(), origin, size);
     }

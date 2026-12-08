@@ -3,7 +3,7 @@ package dev.bustling;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /** Spatial cache, exclusion enforcement, active avoidance, and stripe geometry for inverted areas. */
@@ -33,7 +33,7 @@ final class InvertedZones {
     }
 
     private static final List<Zone> ZONES = new ArrayList<>();
-    private static ClientLevel world;
+    private static Level world;
     private static long revision = Long.MIN_VALUE;
     private static final double VERTICAL_TOLERANCE = 2.5;
 
@@ -45,20 +45,45 @@ final class InvertedZones {
         revision = Long.MIN_VALUE;
     }
 
-    static void refresh(ClientLevel level, long nextRevision) {
+    static List<Zone> buildZones(String dim, List<CrowdData.Emitter> emitters) {
+        if (dim == null || emitters == null || emitters.isEmpty()) return List.of();
+        var list = new ArrayList<Zone>();
+        for (CrowdData.Emitter row : emitters) {
+            if (!isInvertedZone(row) || row.subLevel != null) continue;
+            if (row.dim != null && !row.dim.isBlank() && !dim.equals(row.dim)) continue;
+            var contour = NodeGeometry.polygon(row);
+            if (contour == null || contour.size() < 3) continue;
+            list.add(new Zone(row, contour));
+        }
+        return list.isEmpty() ? List.of() : List.copyOf(list);
+    }
+
+    static Zone zoneAt(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius) {
+        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return null;
+        Zone deepest = null;
+        double best = 0;
+        for (Zone zone : zones) {
+            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
+            double depth = penetrationDepth(zone, x, z, radius);
+            if (depth > best && matchesHeight(zone, x, y, z)) {
+                best = depth;
+                deepest = zone;
+            }
+        }
+        return deepest;
+    }
+
+    static boolean blocksMovement(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius) {
+        return zoneAt(zones, owner, x, y, z, radius) != null;
+    }
+
+    static void refresh(Level level, long nextRevision) {
         if (level == world && revision == nextRevision) return;
         clear();
         world = level;
         revision = nextRevision;
         if (level == null) return;
-        String dim = level.dimension().location().toString();
-        for (CrowdData.Emitter row : CrowdData.EMITTERS) {
-            if (!isInvertedZone(row) || row.subLevel != null) continue;
-            if (row.dim != null && !row.dim.isBlank() && !dim.equals(row.dim)) continue;
-            var contour = NodeGeometry.polygon(row);
-            if (contour == null || contour.size() < 3) continue;
-            ZONES.add(new Zone(row, contour));
-        }
+        ZONES.addAll(buildZones(level.dimension().location().toString(), CrowdData.EMITTERS));
     }
 
     static boolean isInvertedZone(CrowdData.Emitter row) {
@@ -185,31 +210,83 @@ final class InvertedZones {
         return Math.hypot(outX, outZ) > 1e-5 ? Math.atan2(outX, outZ) : (seedIndex * 2.3999632297 % Math.TAU);
     }
 
+    /** True if any sample along horizontal segment (x,z)->(tx,tz) penetrates an inverted zone. */
+    static boolean blocksSegment(CrowdData.Emitter owner, double x, double y, double z, double tx, double tz, double radius) {
+        if (ZONES.isEmpty() || owner != null && owner.subLevel != null) return false;
+        double len = Math.hypot(tx - x, tz - z);
+        int samples = Math.max(2, (int)Math.ceil(len / 0.55));
+        for (Zone zone : ZONES) {
+            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
+            if (!matchesHeight(zone, x, y, z) && !matchesHeight(zone, tx, y, tz)) continue;
+            double pad = radius + 0.05;
+            double segMinX = Math.min(x, tx) - pad, segMaxX = Math.max(x, tx) + pad;
+            double segMinZ = Math.min(z, tz) - pad, segMaxZ = Math.max(z, tz) + pad;
+            if (segMaxX < zone.minX || segMinX > zone.maxX || segMaxZ < zone.minZ || segMinZ > zone.maxZ) continue;
+            for (int i = 1; i <= samples; i++) {
+                double t = (double)i / samples;
+                double sx = x + (tx - x) * t, sz = z + (tz - z) * t;
+                if (penetrationDepth(zone, sx, sz, radius) > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    record Steering(double heading, int side) {}
+
     /** Suggest an avoidance tangent heading if current trajectory leads toward a nearby inverted zone. */
     static Double avoidHeading(CrowdData.Emitter owner, double x, double y, double z, double radius,
                               double vx, double vz, int seedIndex) {
+        Steering s = steer(owner, x, y, z, radius, vx, vz, 0, seedIndex);
+        return s == null ? null : s.heading();
+    }
+
+    /** Suggest a smooth, hysteretic tangent steering heading and perimeter side around nearby inverted zones. */
+    static Steering steer(CrowdData.Emitter owner, double x, double y, double z, double radius,
+                          double vx, double vz, int preferredSide, int seedIndex) {
         if (ZONES.isEmpty() || owner != null && owner.subLevel != null) return null;
         double speed = Math.hypot(vx, vz);
         if (speed < 1e-4) return null;
         double ux = vx / speed, uz = vz / speed;
-        double lookDist = 1.45;
-        double px = x + ux * lookDist, pz = z + uz * lookDist;
-        double mx = x + ux * (lookDist * 0.5), mz = z + uz * (lookDist * 0.5);
-        for (Zone zone : ZONES) {
-            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
-            if (!matchesHeight(zone, px, y, pz)) continue;
-            double margin = radius + 0.55;
-            if (penetrationDepth(zone, px, pz, margin) <= 0 && penetrationDepth(zone, mx, mz, margin) <= 0) continue;
-            double out = outwardHeading(zone, px, pz, seedIndex);
-            double nx = Math.sin(out), nz = Math.cos(out);
-            double cross = ux * nz - uz * nx;
-            double side = Math.abs(cross) > 0.08 ? Math.signum(cross) : ((seedIndex & 1) == 0 ? 1.0 : -1.0);
-            // Tangent direction sweeping cleanly along outside perimeter
-            double tx = -nz * side + nx * 0.35;
-            double tz = nx * side + nz * 0.35;
-            return Math.atan2(tx, tz);
+        double margin = radius + 0.45;
+        Zone hitZone = null;
+        for (double dist : new double[]{0.35, 0.90, 1.55}) {
+            double sx = x + ux * dist, sz = z + uz * dist;
+            for (Zone zone : ZONES) {
+                if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
+                if (!matchesHeight(zone, sx, y, sz)) continue;
+                if (penetrationDepth(zone, sx, sz, margin) > 0) {
+                    hitZone = zone;
+                    break;
+                }
+            }
+            if (hitZone != null) break;
         }
-        return null;
+        if (hitZone == null) return null;
+        double out = outwardHeading(hitZone, x, z, seedIndex);
+        double nx = Math.sin(out), nz = Math.cos(out);
+        double movingOut = ux * nx + uz * nz;
+        if (movingOut > 0.55 && penetrationDepth(hitZone, x, z, radius + 0.15) <= 0) return null;
+        // Tangent T(side) = (-nz * side, +nx * side); dot(U, T) = side * (uz * nx - ux * nz).
+        double aligned = uz * nx - ux * nz;
+        int side = preferredSide != 0 ? (preferredSide > 0 ? 1 : -1)
+                : (Math.abs(aligned) > 0.08 ? (aligned > 0 ? 1 : -1) : ((seedIndex & 1) == 0 ? 1 : -1));
+        if (owner != null) {
+            double probe = radius + 0.65;
+            double px1 = x + (-nz * side + nx * 0.15) * probe;
+            double pz1 = z + (nx * side + nz * 0.15) * probe;
+            boolean ok1 = PathBranches.insideTravelArea(owner, px1, pz1, radius) && !inside(owner, px1, y, pz1, radius);
+            if (!ok1) {
+                double px2 = x + (nz * side + nx * 0.15) * probe;
+                double pz2 = z + (-nx * side + nz * 0.15) * probe;
+                boolean ok2 = PathBranches.insideTravelArea(owner, px2, pz2, radius) && !inside(owner, px2, y, pz2, radius);
+                if (ok2) side = -side;
+            }
+        }
+        double curDepth = penetrationDepth(hitZone, x, z, radius + 0.25);
+        double pushOut = curDepth > 0 ? 0.35 : 0.08;
+        double tx = -nz * side + nx * pushOut;
+        double tz = nx * side + nz * pushOut;
+        return new Steering(Math.atan2(tx, tz), side);
     }
 
     /** Push a candidate spawn point outside an enclosing inverted zone along shortest boundary exit, or null if impossible. */

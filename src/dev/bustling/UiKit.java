@@ -208,14 +208,14 @@ public final class UiKit {
             if (state == BtnState.DISABLED) {
                 lock(gg, x + (w - 6) / 2, y + (h - 6) / 2, iconColor);
             } else if (icon >= 0) {
-                icon(gg, icon, x + (w - ICON_SIZE) / 2, iconY, iconColor);
+                drawFittedIcon(gg, icon, x, y, w, h, iconColor);
             }
             return;
         }
         boolean hasText = label != null && !label.isEmpty();
         if (icon >= 0 && !hasText) {
             if (state == BtnState.DISABLED) lock(gg, x + (w - 6) / 2, y + (h - 6) / 2, iconColor);
-            else icon(gg, icon, x + (w - ICON_SIZE) / 2, iconY, iconColor);
+            else drawFittedIcon(gg, icon, x, y, w, h, iconColor);
             return;
         }
         int safeLeft = x + SAFE_INSET;
@@ -299,6 +299,21 @@ public final class UiKit {
             default -> 228;
         };
         blit(gg, TEX_PANEL, x, y, u, 0, 6, 6, rgb);
+    }
+
+    private static void drawFittedIcon(GuiGraphics gg, int icon, int x, int y, int w, int h, int color) {
+        int maxSpan = Math.max(4, Math.min(w - 4, h - 4));
+        if (maxSpan >= ICON_SIZE) {
+            icon(gg, icon, x + (w - ICON_SIZE) / 2, y + (h - ICON_SIZE) / 2, color);
+            return;
+        }
+        float scale = maxSpan / (float) ICON_SIZE;
+        float drawn = ICON_SIZE * scale;
+        gg.pose().pushPose();
+        gg.pose().translate(x + (w - drawn) * 0.5f, y + (h - drawn) * 0.5f, 0);
+        gg.pose().scale(scale, scale, 1f);
+        icon(gg, icon, 0, 0, color);
+        gg.pose().popPose();
     }
 
     public static void icon(GuiGraphics gg, int index, int x, int y, int rgb) {

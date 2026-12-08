@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 public final class WorldClient {
@@ -16,11 +17,23 @@ public final class WorldClient {
             bus.addListener(ToolModels::register);
             bus.addListener(ToolModels::wrapDeviceCarrier);
             bus.addListener(ToolModels::bakingCompleted);
+            bus.addListener(CrowdRagdolls::onLoadComplete);
+            bus.addListener(WorldClient::registerEntityRenderers);
+        }
+    }
+
+    private static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        if (WorldItems.CROWD_NPC_TYPE != null) {
+            event.registerEntityRenderer(WorldItems.CROWD_NPC_TYPE.get(), CrowdNpcRenderer::new);
         }
     }
 
     public static void install() {
         WorldSystem.load();
+        SpawnPoints.mobLabelResolver = EditScreen::mobName;
+        SpawnPoints.trResolver = Texts::tr;
+        ObjectEntries.clientDropGroup = MobMotion::dropGroup;
+        SablePlots.clientCompatDisabled = WorldSystem::isCompatDisabled;
         WorldHooks.openPanel = WorldClient::openWorldPanel;
         WorldHooks.openDiffuser = DiffuserScreen::open;
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
@@ -41,19 +54,28 @@ public final class WorldClient {
         NeoForge.EVENT_BUS.addListener(PasteEffects::draw);
         NeoForge.EVENT_BUS.addListener(ToolParticles::tick);
         NeoForge.EVENT_BUS.addListener(CrowdNavigation::tick);
+        NeoForge.EVENT_BUS.addListener(CrowdRagdolls::tick);
+        NeoForge.EVENT_BUS.addListener(CrowdRagdolls::render);
+        CrowdRagdolls.install();
         NeoForge.EVENT_BUS.addListener(ClientCrowdStore::tick);
         NeoForge.EVENT_BUS.addListener(YsmClientModels::tick);
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, YsmClientModels::hideNameTag);
         NeoForge.EVENT_BUS.addListener(ToolMotion::advance);
         NeoForge.EVENT_BUS.addListener(DwellHud::render);
+        NeoForge.EVENT_BUS.addListener(ModPerfHud::onRenderGui);
         NeoForge.EVENT_BUS.addListener(ToolAim::beginFrame);
         WorldSystem.onRuntimeReset = WorldClient::clear;
+        WorldSystem.onRagdollCombatToggled = LayoutPayloads::sendRagdollCombatMode;
+        CrowdNavigation.perfTickHook = ModPerfHud::addCpuTickNs;
     }
 
     private static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
         ClientCrowdStore.resetSession();
         ClientCrowdStore.openWorld(Minecraft.getInstance());
         ClientSkinPacks.reload();
+        if (WorldSystem.ragdollCombat) {
+            LayoutPayloads.sendRagdollCombatMode(true);
+        }
     }
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         CrowdNavigation.savePersistentState();
@@ -62,9 +84,11 @@ public final class WorldClient {
         PathContinuation.clear();
         PointCoverage.clear();
         PasteEffects.clear();
+        CrowdRagdolls.clear();
         ClientSkinPacks.clearRemote();
         YsmClientModels.clear();
         ClientCrowdStore.resetSession();
+        ModPerfHud.clearAll();
     }
 
     private static void openWorldPanel() {
@@ -77,16 +101,19 @@ public final class WorldClient {
         CrowdPresence.clear();
         WandLaser.clear();
         PasteEffects.clear();
+        CrowdRagdolls.clear();
         ToolParticles.clear();
         CrowdNavigation.clear();
         CrowdEquipmentRender.clear();
         PointInfluence.clear();
         InvertedZones.clear();
         CrowdFootsteps.clear();
+        CrowdRagdolls.clear();
         MobMotion.clear();
         YsmClientModels.clearProxies();
         RenderPolicy.clear();
         CachedShadowCaster.clear();
         CrowdRenderer.clearRuntime();
+        ModPerfHud.resetMetrics();
     }
 }

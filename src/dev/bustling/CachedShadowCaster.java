@@ -141,4 +141,5 @@ public final class CachedShadowCaster {
     }
 
     public static boolean hookVisited() { return hookVisited; }
+    static int entryCount() { return published.size; }
 }

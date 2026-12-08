@@ -179,7 +179,31 @@ public final class CrowdNavigation {
         double shoulderLimit;
         int crowdPassSide;
         long crowdPassUntil;
+        int invertedSide;
+        long invertedSideUntil;
         int waypointIndex, waypointDir = 1;
+        int aggroPlayer = -1;
+        long aggroUntil = Long.MIN_VALUE;
+        double escapeHeading = Double.NaN;
+        long escapeHeadingUntil = Long.MIN_VALUE;
+        double panicBias;
+        long panicBiasUntil = Long.MIN_VALUE;
+        long attackCooldown = Long.MIN_VALUE;
+        long swingUntil = Long.MIN_VALUE;
+        long aimUntil = Long.MIN_VALUE;
+        long hurtUntil = Long.MIN_VALUE;
+        boolean retaliateAggro;
+        int magAmmo = -1;
+        int magCapacity;
+        int reloadDuration = 50;
+        int burstShots;
+        long reloadUntil = Long.MIN_VALUE;
+        long fireReadyTick = Long.MIN_VALUE;
+        boolean hadLos;
+        double lastEscapeX = Double.NaN, lastEscapeZ = Double.NaN;
+        long escapeStallTick = Long.MIN_VALUE;
+        long fearStickyUntil = Long.MIN_VALUE;
+        double fearDirX, fearDirZ;
     }
 
     static final class MotionPose {
@@ -268,6 +292,446 @@ public final class CrowdNavigation {
 
     private record Passage(boolean looseSpawn) {}
 
+    @FunctionalInterface
+    interface AggroStrikeHook {
+        void onStrike(int targetEntityId, double dirX, double dirZ, float damage);
+    }
+
+    @FunctionalInterface
+    interface FearHook {
+        boolean flee(CrowdData.Emitter emitter, double x, double y, double z, double[] outDxDz);
+    }
+
+    @FunctionalInterface
+    interface TargetLookupHook {
+        boolean locate(int entityId, double[] outXyz);
+    }
+
+    @FunctionalInterface
+    interface HostileScanHook {
+        int nearestHostile(CrowdData.Emitter row, double x, double y, double z, double range);
+    }
+
+    @FunctionalInterface
+    interface GunCheckHook {
+        boolean hasGun(CrowdData.Emitter row, int index);
+    }
+
+    @FunctionalInterface
+    interface GunFireHook {
+        int fire(CrowdData.Emitter row, int index, double srcX, double srcY, double srcZ, int targetEntityId, int[] outMagMeta);
+    }
+
+    @FunctionalInterface
+    interface GunReloadHook {
+        void onReload(CrowdData.Emitter row, int index, double srcX, double srcY, double srcZ);
+    }
+
+    @FunctionalInterface
+    interface LineOfSightHook {
+        boolean hasLos(double srcX, double srcY, double srcZ, int targetEntityId);
+    }
+
+    static volatile java.util.function.BiPredicate<CrowdData.Emitter, Integer> ragdollCheck;
+    static volatile AggroStrikeHook aggroStrikeHook;
+    static volatile FearHook fearHook;
+    static volatile TargetLookupHook targetLookupHook;
+    static volatile HostileScanHook hostileScanHook;
+    static volatile GunCheckHook gunCheckHook;
+    static volatile GunFireHook gunFireHook;
+    static volatile GunReloadHook gunReloadHook;
+    static volatile LineOfSightHook lineOfSightHook;
+    static volatile java.util.function.LongConsumer perfTickHook;
+    private static int cachedActiveCount, cachedSpawnedCount;
+    private static final double[] FEAR_RESULT = new double[3];
+    private static final double[] TARGET_XYZ = new double[3];
+    private static final int[] MAG_META = new int[2];
+    private static final Map<String, ServerGroupSnapshot> SERVER_SNAPSHOTS = new HashMap<>();
+
+    record SyncedActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {}
+    private record ServerGroupSnapshot(long clientTick, int totalCount, long worldDay, Map<Integer, SyncedActor> alive,
+                                       List<SyncedDeathSite> deathSites) {}
+    record SyncedDeathSite(int index, double x, double y, double z) {}
+
+    static void clearServerSnapshots() {
+        SERVER_SNAPSHOTS.clear();
+    }
+
+    static void applyServerSnapshot(String dim, String id, int totalCount, long worldDay,
+                                    List<SyncedActor> aliveList, List<SyncedDeathSite> deathSites) {
+        if (dim == null || id == null) return;
+        Map<Integer, SyncedActor> alive = new HashMap<>();
+        for (SyncedActor sa : aliveList) {
+            if (sa != null) alive.put(sa.index(), sa);
+        }
+        SERVER_SNAPSHOTS.put(dim + ":" + id, new ServerGroupSnapshot(simulationTick, totalCount, worldDay, alive, deathSites));
+    }
+
+    static boolean isRagdolled(CrowdData.Emitter e, int index) {
+        return ragdollCheck != null && ragdollCheck.test(e, index);
+    }
+
+    record ActiveActor(CrowdData.Emitter emitter, int index, double x, double y, double z,
+                       double vx, double vz, float yaw, float height, float radius) {}
+
+    static void collectActiveActors(ClientLevel level, java.util.function.Consumer<ActiveActor> out) {
+        if (!WorldSystem.enabled || world != level || level == null) return;
+        for (Group group : GROUPS.values()) {
+            var row = group.source;
+            if (row == null || !row.enabled || row.subLevel != null) continue;
+            for (var ghost : group.planned) {
+                if (ghost == null || isRagdolled(row, ghost.idx())) continue;
+                Agent a = group.agents.get(ghost.idx());
+                double x, y, z, vx = 0, vz = 0;
+                float yaw;
+                boolean remote = group.remote.get(ghost.idx());
+                if (a != null && !remote) {
+                    if (a.hidden) continue;
+                    x = a.renderX; y = renderY(a); z = a.renderZ;
+                    yaw = (float)a.renderYaw;
+                    vx = (a.fx - a.x) * 4.0;
+                    vz = (a.fz - a.z) * 4.0;
+                } else if (remote) {
+                    x = ghost.x(); y = ghost.y(); z = ghost.z(); yaw = ghost.yaw();
+                } else {
+                    continue;
+                }
+                float size = CrowdSizes.renderedSize(ghost, row);
+                float r = Math.max(.24f, size * .21f);
+                out.accept(new ActiveActor(row, ghost.idx(), x, y, z, vx, vz, yaw, size, r));
+            }
+        }
+    }
+
+    static void clearAgentForRagdoll(CrowdData.Emitter emitter, int index) {
+        if (emitter == null) return;
+        Group group = GROUPS.get(groupKey(emitter));
+        if (group != null) group.agents.remove(index);
+    }
+
+    static void restoreFromRagdoll(CrowdData.Emitter emitter, int index, double x, double y, double z,
+                                   int aggroPlayerId, boolean aggroActive) {
+        if (emitter == null) return;
+        Group group = GROUPS.get(groupKey(emitter));
+        if (group == null) return;
+        Formation team = assigned(group, index);
+        Agent a = group.agents.get(index);
+        if (a == null) {
+            CrowdSampler.Ghost found = null;
+            for (var g : group.planned) {
+                if (g != null && g.idx() == index) {
+                    found = g;
+                    break;
+                }
+            }
+            if (found != null) {
+                var prevDomain = domain;
+                var prevGroup = geometryGroup;
+                try {
+                    domain = emitter;
+                    geometryGroup = group;
+                    a = agent(group, found, emitter.ground, true);
+                    if (a == null) {
+                        a = new Agent();
+                        a.owner = group;
+                        a.body = team != null ? formationBody(emitter, team, found)
+                                : new CrowdSpacing.Body(((long) emitter.id.hashCode() << 32) ^ index);
+                        if (team == null) {
+                            a.body.radius = radius(emitter, found);
+                            a.body.height = height(emitter, found);
+                        }
+                        a.interactionStyle = CrowdPace.style(index);
+                        a.flow = PathBranches.create(emitter, index);
+                        a.turnSide = (index & 1) == 0 ? 1 : -1;
+                        group.agents.put(index, a);
+                    }
+                    if (team != null) {
+                        int slot = index < group.teamSlot.length ? group.teamSlot[index] : -1;
+                        if (slot >= 0 && slot < team.slots.size()) {
+                            double gap = team.gap > 0 ? team.gap : formationGap(emitter, team, a.body.radius);
+                            a.body.formation = team;
+                            a.body.leader = index == team.first;
+                            formationGait(a);
+                            a.across = team.slots.get(slot).across() * gap;
+                            a.ahead = team.slots.get(slot).ahead() * gap;
+                            a.trailBehind = -a.ahead;
+                            a.trailAcross = a.across;
+                        }
+                    }
+                } finally {
+                    domain = prevDomain;
+                    geometryGroup = prevGroup;
+                }
+            }
+        }
+        if (a == null) return;
+        if (!a.freeRoute && !PathBranches.insideTravelArea(emitter, x, z, a.body.radius)) {
+            double[] clamped = PathBranches.project(emitter, x, z, a.body.radius);
+            if (clamped != null) { x = clamped[0]; z = clamped[1]; }
+        }
+        a.x = a.fx = a.renderX = x;
+        a.y = a.fy = a.renderY = y;
+        a.z = a.fz = a.renderZ = z;
+        if (team != null && team.first == index) {
+            team.x = x;
+            team.y = y;
+            team.z = z;
+        }
+        a.finalSet = true;
+        a.displayed = true;
+        a.hidden = false;
+        a.trackCount = 0;
+        a.stepMotion = false;
+        a.sittingUntil = 0;
+        a.sleepingUntil = 0;
+        a.seat = null;
+        a.bed = null;
+        a.hurtUntil = simulationTick + 4;
+        a.detour.reset();
+        a.retaliateAggro = aggroActive && team != null;
+        if (aggroActive && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) {
+            a.aggroPlayer = aggroPlayerId;
+            a.aggroUntil = simulationTick + 320;
+            a.panicBias = (((index * 2654435761L) & 1023L) / 1023.0 - 0.5) * 1.9;
+            a.panicBiasUntil = simulationTick + 28;
+        }
+    }
+
+    static boolean applyImpactShove(CrowdData.Emitter emitter, int index, double dirX, double dirZ, double distance) {
+        if (emitter == null) return false;
+        Group group = GROUPS.get(groupKey(emitter));
+        if (group == null) return false;
+        Agent a = group.agents.get(index);
+        if (a == null || world == null) return false;
+        double len = Math.hypot(dirX, dirZ);
+        if (len < 1e-6) return false;
+        double nx = dirX / len, nz = dirZ / len;
+        double r = .30, h = 1.8;
+        for (var g : group.planned) {
+            if (g != null && g.idx() == index) {
+                r = radius(g);
+                h = height(g);
+                break;
+            }
+        }
+        a.hurtUntil = simulationTick + 7;
+        a.sittingUntil = 0;
+        a.sleepingUntil = 0;
+        a.seat = null;
+        a.bed = null;
+        double time = simulationTick / 20.0;
+        display(a, time);
+        a.x = a.renderX;
+        a.y = a.renderY;
+        a.z = a.renderZ;
+        double step = Math.clamp(distance, 0.20, 0.85);
+        var prevDomain = domain;
+        var prevGroup = geometryGroup;
+        try {
+            domain = emitter;
+            geometryGroup = group;
+            boolean wasInside = PathBranches.insideTravelArea(emitter, a.x, a.z, r);
+            for (double scale = 1.0; scale >= 0.30; scale -= 0.35) {
+                double tx = a.x + nx * step * scale;
+                double tz = a.z + nz * step * scale;
+                if (wasInside && !PathBranches.insideTravelArea(emitter, tx, tz, r)) continue;
+                double floor = trace(a.x, a.y, a.z, tx, tz, r, h, emitter.ground, a, true);
+                if (Double.isFinite(floor)) {
+                    a.fx = tx;
+                    a.fy = floor;
+                    a.fz = tz;
+                    a.shovedAt = simulationTick;
+                    transition(a, time, Math.clamp(step * scale / 0.16, 2.2, 5.5));
+                    a.transitionDuration = Math.clamp(step * scale / Math.clamp(step * scale / 0.16, 2.2, 5.5), 0.12, 0.22);
+                    a.toYaw = a.fromYaw;
+                    Formation team = assigned(group, index);
+                    if (team != null && index == team.first) {
+                        team.movingUntil = Math.max(team.movingUntil, time + a.transitionDuration);
+                    }
+                    SPACING.reserve(a.body, tx, tz);
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            domain = prevDomain;
+            geometryGroup = prevGroup;
+        }
+    }
+
+    static boolean triggerGroupAggro(CrowdData.Emitter emitter, int index, int playerId) {
+        if (!(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) || emitter == null) return false;
+        Group group = GROUPS.get(groupKey(emitter));
+        if (group == null) return false;
+        boolean formation = inFormation(emitter, index);
+        if (formation) {
+            long until = simulationTick + 360;
+            boolean matchedTeam = false;
+            for (var range : CrowdRoster.teams(emitter)) {
+                if (index >= range.first() && index < range.end()) {
+                    matchedTeam = true;
+                    for (int i = range.first(); i < range.end(); i++) {
+                        markRetaliateAgent(group.agents.get(i), playerId, until);
+                    }
+                    break;
+                }
+            }
+            if (!matchedTeam) {
+                markRetaliateAgent(group.agents.get(index), playerId, until);
+                matchedTeam = true;
+            }
+            return matchedTeam;
+        }
+        long until = simulationTick + 320;
+        Agent hitAgent = group.agents.get(index);
+        boolean matchedTeam = false;
+        if (hitAgent != null) {
+            markPanicAgent(hitAgent, index, playerId, until);
+            matchedTeam = true;
+            for (var entry : group.agents.entrySet()) {
+                Agent other = entry.getValue();
+                if (other == null || inFormation(emitter, entry.getKey())) continue;
+                double dx = other.x - hitAgent.x, dz = other.z - hitAgent.z;
+                if (Math.abs(other.y - hitAgent.y) <= 4.0 && dx * dx + dz * dz <= 121.0) {
+                    markPanicAgent(other, entry.getKey(), playerId, until);
+                }
+            }
+            // Nearby formation squads immediately rally to protect attacked civilians
+            if (playerId >= 0) {
+                for (Group otherGroup : GROUPS.values()) {
+                    if (otherGroup.source == null || !emitter.dim.equals(otherGroup.source.dim)) continue;
+                    for (Formation team : otherGroup.formations) {
+                        Agent lead = otherGroup.agents.get(team.first);
+                        double tx = lead != null ? lead.x : (team.flow != null ? team.x : Double.NaN);
+                        double tz = lead != null ? lead.z : (team.flow != null ? team.z : Double.NaN);
+                        if (!Double.isFinite(tx)) continue;
+                        double dx = tx - hitAgent.x, dz = tz - hitAgent.z;
+                        if (dx * dx + dz * dz <= 30.0 * 30.0) {
+                            for (int member : team.members) {
+                                markRetaliateAgent(otherGroup.agents.get(member), playerId, simulationTick + 360);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return matchedTeam;
+    }
+
+    private static void markRetaliateAgent(Agent a, int playerId, long until) {
+        if (a == null) return;
+        if (!isAggroed(a, simulationTick) || a.aggroPlayer != playerId) {
+            a.hadLos = false;
+            a.fireReadyTick = simulationTick + 14;
+            a.burstShots = 0;
+        }
+        a.retaliateAggro = true;
+        a.aggroPlayer = playerId;
+        a.aggroUntil = until;
+        a.sittingUntil = 0;
+        a.sleepingUntil = 0;
+        a.seat = null;
+        a.bed = null;
+        a.standing = false;
+        a.escapeRunning = true;
+    }
+
+    private static void markPanicAgent(Agent a, int index, int playerId, long until) {
+        if (a == null) return;
+        a.retaliateAggro = false;
+        a.aggroPlayer = playerId;
+        a.aggroUntil = until;
+        a.sittingUntil = 0;
+        a.sleepingUntil = 0;
+        a.seat = null;
+        a.bed = null;
+        a.standing = false;
+        a.escapeRunning = true;
+        double hash = (((index * 73856093L) ^ simulationTick) & 1023L) / 1023.0;
+        a.panicBias = (hash - 0.5) * 1.95;
+        a.panicBiasUntil = simulationTick + 20 + (index & 15);
+    }
+
+    static int spawnedCount(CrowdData.Emitter emitter) {
+        if (emitter == null) return 0;
+        Group group = GROUPS.get(groupKey(emitter));
+        if (group == null) return 0;
+        int count = 0;
+        for (var entry : group.agents.entrySet()) {
+            Agent a = entry.getValue();
+            if (a != null && !a.hidden && !isRagdolled(emitter, entry.getKey())) count++;
+        }
+        return count;
+    }
+
+    static float aggroSwing(CrowdData.Emitter row, int index) {
+        if (row == null) return 0f;
+        var group = GROUPS.get(groupKey(row));
+        Agent a = group == null ? null : group.agents.get(index);
+        if (a == null || simulationTick > a.swingUntil) return 0f;
+        double exactTick = frameTime > 0 ? frameTime * 20.0 : simulationTick;
+        if (exactTick > a.swingUntil) return 0f;
+        return Math.clamp((float)((a.swingUntil - exactTick) / 12.0), 0f, 1f);
+    }
+
+    static long swingUntil(CrowdData.Emitter row, int index) {
+        if (row == null) return Long.MIN_VALUE;
+        var group = GROUPS.get(groupKey(row));
+        Agent a = group == null ? null : group.agents.get(index);
+        return a == null ? Long.MIN_VALUE : a.swingUntil;
+    }
+
+    static boolean isHoldingGun(CrowdData.Emitter row, int index) {
+        return row != null && gunCheckHook != null && gunCheckHook.hasGun(row, index);
+    }
+
+    static boolean isAimingGun(CrowdData.Emitter row, int index) {
+        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return false;
+        if (!isHoldingGun(row, index)) return false;
+        var group = GROUPS.get(groupKey(row));
+        Agent a = group == null ? null : group.agents.get(index);
+        if (a == null || simulationTick < a.reloadUntil) return false;
+        return simulationTick <= a.aimUntil || isAggroed(a, simulationTick);
+    }
+
+    static boolean targetInRegionRange(CrowdData.Emitter row, double x, double z) {
+        if (row == null || NodeGeometry.openBoundary(row)) return true;
+        return PathBranches.insideTravelArea(row, x, z, -0.5);
+    }
+
+    static boolean isFiringGun(CrowdData.Emitter row, int index) {
+        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return false;
+        var group = GROUPS.get(groupKey(row));
+        Agent a = group == null ? null : group.agents.get(index);
+        return a != null && simulationTick <= a.swingUntil && gunCheckHook != null && gunCheckHook.hasGun(row, index);
+    }
+
+    static boolean isReloadingGun(CrowdData.Emitter row, int index) {
+        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return false;
+        var group = GROUPS.get(groupKey(row));
+        Agent a = group == null ? null : group.agents.get(index);
+        return a != null && simulationTick < a.reloadUntil;
+    }
+
+    static long reloadRemainingTicks(CrowdData.Emitter row, int index) {
+        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return 0L;
+        var group = GROUPS.get(groupKey(row));
+        Agent a = group == null ? null : group.agents.get(index);
+        return a != null && simulationTick < a.reloadUntil ? Math.max(1L, a.reloadUntil - simulationTick) : 0L;
+    }
+
+    private static boolean isAggroed(Agent a, long tick) {
+        return (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) && a != null && a.aggroUntil >= tick;
+    }
+
+    private static boolean isFormationAggroed(Group group, Formation team, long tick) {
+        if (!(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) || group == null || team == null) return false;
+        for (int member : team.members) {
+            if (isAggroed(group.agents.get(member), tick)) return true;
+        }
+        return false;
+    }
+
     private CrowdNavigation(){}
     /** Releases local simulation state when the world system is switched off. */
     public static void clear() {
@@ -299,6 +763,9 @@ public final class CrowdNavigation {
         simulationTick = 0;
         TICK_TARGETS.clear();
         frameTime = 0;
+        SERVER_SNAPSHOTS.clear();
+        cachedActiveCount = 0;
+        cachedSpawnedCount = 0;
         if (ClientCrowdStore.spawnStateFile() == null) {
             SAVED_SPAWNS.clear();
             spawnStateFile = null;
@@ -453,7 +920,7 @@ public final class CrowdNavigation {
     private static int remainingQueries(){
         if(geometryGroup==null)return queriesLeft;
         if(geometryGroup.queryTick!=simulationTick){geometryGroup.queryTick=simulationTick;geometryGroup.queryCount=0;geometryGroup.initializations=0;}
-        return Math.min(queriesLeft,Math.max(0,Math.max(8,queryBudget/sharingGroups)-geometryGroup.queryCount));
+        return Math.min(queriesLeft,Math.max(0,Math.max(8,queryBudget/Math.max(1,sharingGroups))-geometryGroup.queryCount));
     }
     private static Iterable<VoxelShape> query(AABB box){
         if(remainingQueries()<=0)return null;
@@ -639,7 +1106,7 @@ public final class CrowdNavigation {
         return clear(x, feet, z, radius, height) && !blockedByStructures(x, feet, z, x, feet, z, radius, height)
                 && !InvertedZones.blocksSpawn(domain, x, feet, z, radius) ? feet : Double.NaN;
     }
-    private static void append(Agent a,double x,double y,double z){if(a==null)return;int i=a.scratchCount++*3;SWEEP[i]=x;SWEEP[i+1]=y;SWEEP[i+2]=z;}
+    private static void append(Agent a,double x,double y,double z){if(a==null||(a.scratchCount+1)*3>SWEEP.length)return;int i=a.scratchCount++*3;SWEEP[i]=x;SWEEP[i+1]=y;SWEEP[i+2]=z;}
     private static boolean vertical(double x,double y,double z,double ny,double r,double h){
         Iterable<VoxelShape> shapes=query(new AABB(x-r,Math.min(y,ny)+.025,z-r,x+r,Math.max(y,ny)+h,z+r));
         return shapes!=null&&!shapes.iterator().hasNext();
@@ -889,11 +1356,24 @@ public final class CrowdNavigation {
         }
         a.turnSide=(ghost.idx()&1)==0?1:-1;group.agents.put(ghost.idx(),a);return a;
     }
+    static int activeCalculatedCount() {
+        return WorldSystem.enabled ? cachedActiveCount : 0;
+    }
+
+    static int totalSpawnedCount() {
+        return WorldSystem.enabled ? cachedSpawnedCount : 0;
+    }
+
     /** Plans movement once per client game tick. The renderer only interpolates these trajectories. */
     static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         if (!WorldSystem.enabled || mc.level == null || mc.player == null
-                || mc.isPaused() || !mc.level.tickRateManager().runsNormally()) return;
+                || mc.isPaused() || !mc.level.tickRateManager().runsNormally()) {
+            cachedActiveCount = 0;
+            cachedSpawnedCount = 0;
+            return;
+        }
+        long perfStart = System.nanoTime();
         beginTick(mc.level);
         cameraActivity = WorldSystem.activeEnabled && WorldSystem.viewPrioritizedActivity() && CrowdPresence.hasActivityView(mc.level);
         long tick = simulationTick;
@@ -937,6 +1417,17 @@ public final class CrowdNavigation {
             plotFrame = null;
             PLOT_PLAYERS.clear();
             PLOT_FRAMES.clear();
+            int act = 0, spn = 0;
+            for (Group g : GROUPS.values()) {
+                if (tick - g.seen > 2 || g.source == null || !g.source.enabled) continue;
+                act += g.activeCount;
+                for (Agent a : g.agents.values()) {
+                    if (a != null && !a.hidden) spn++;
+                }
+            }
+            cachedActiveCount = act;
+            cachedSpawnedCount = spn;
+            if (perfTickHook != null) perfTickHook.accept(System.nanoTime() - perfStart);
         }
     }
 
@@ -960,7 +1451,19 @@ public final class CrowdNavigation {
         plotFrame = PLOT_FRAMES.get(emitter);
         PLOT_PLAYERS.clear();
         TICK_TARGETS.clear();
-        collect(emitter, group, plotFrame == null ? camera : plotFrame.toPlot(camera), TICK_TARGETS);
+        Vec3 localCamera = plotFrame == null ? camera : plotFrame.toPlot(camera);
+        if (WorldSystem.serverComputeActive) {
+            ServerGroupSnapshot snap = SERVER_SNAPSHOTS.get(groupKey(emitter));
+            if (snap != null && tick - snap.clientTick() <= 60) {
+                domain = emitter;
+                geometryGroup = group;
+                group.activeCount = 0;
+                planFromServerSnapshot(emitter, group, localCamera, time, tick, snap, TICK_TARGETS);
+                group.planned.addAll(TICK_TARGETS);
+                return;
+            }
+        }
+        collect(emitter, group, localCamera, TICK_TARGETS);
         if (!TICK_TARGETS.isEmpty()) plan(emitter, group, time, TICK_TARGETS);
         group.planned.addAll(TICK_TARGETS);
     }
@@ -1098,7 +1601,7 @@ public final class CrowdNavigation {
     }
 
     private static Formation assigned(Group group, int index) {
-        return index < group.teamIndex.length ? group.teamIndex[index] : null;
+        return index >= 0 && index < group.teamIndex.length ? group.teamIndex[index] : null;
     }
 
     private static void refreshBounds(ClientLevel level) {
@@ -1438,6 +1941,8 @@ public final class CrowdNavigation {
         a.detour.reset();
         a.crowdPassSide = 0;
         a.crowdPassUntil = 0;
+        a.invertedSide = 0;
+        a.invertedSideUntil = 0;
     }
     private static CrowdSampler.Ghost pose(Agent a,CrowdSampler.Ghost source){
         return new CrowdSampler.Ghost(a.renderX,renderY(a),a.renderZ,(float)(Double.isFinite(a.gazeYaw) ? a.gazeYaw : a.renderYaw),source.alpha(),source.size(),source.color(),source.idx(),(float)a.gait,locomotion(a));
@@ -1511,7 +2016,7 @@ public final class CrowdNavigation {
             Agent actor = group.agents.get(seed.idx());
             if (actor == null) continue;
             if (actor.active) display(actor, time);
-            ghosts.set(i, actor.active ? pose(actor, seed) : actor.frozen);
+            ghosts.set(i, actor.active || actor.frozen == null ? pose(actor, seed) : actor.frozen);
         }
     }
 
@@ -1532,7 +2037,8 @@ public final class CrowdNavigation {
         if (!group.formations.isEmpty()) planFormations(e, group, time, ghosts, viewer, activeRadius, influence);
         for (int i = 0; i < n; i++) {
             var target = ghosts.get(i);
-            if (assigned(group, target.idx()) != null) {
+            var assignedTeam = assigned(group, target.idx());
+            if (assignedTeam != null) {
                 group.priority[i] = -1;
                 continue;
             }
@@ -1541,7 +2047,7 @@ public final class CrowdNavigation {
             double y = existing == null ? target.y() : existing.renderY;
             double z = existing == null ? target.z() : existing.renderZ;
             double dx = x - viewer.x, dy = y - viewer.y, dz = z - viewer.z;
-            boolean priorityMovement = existing != null && (existing.shovedAt >= tick - 3
+            boolean priorityMovement = existing != null && (existing.shovedAt >= tick - 3 || isAggroed(existing, tick)
                     || existing.pointRecoveryUntil >= tick && PointInfluence.aversionAt(e, x, y, z) != null);
             double distanceSquared = dx * dx + dy * dy + dz * dz;
             boolean active = distanceSquared <= activeRadius * activeRadius;
@@ -1563,7 +2069,9 @@ public final class CrowdNavigation {
             int read=(start+ordinal)%n;CrowdSampler.Ghost g=ghosts.get(read);
             if(group.priority[read]!=pass)continue;
             boolean active = pass != 3;
-            group.output[read]=null;Agent a=agent(group,g,e.ground,active);if(a==null)continue;a.seen=tick;
+            group.output[read]=null;
+            if (isRagdolled(e, g.idx())) continue;
+            Agent a=agent(group,g,e.ground,active);if(a==null)continue;a.seen=tick;
             if(!a.finalSet){a.fx=a.x;a.fy=a.y;a.fz=a.z;a.finalSet=true;display(a,time);}
             if (hasGroundFilter(e) && (CrowdGround.occupied(world, bodyBox(a.renderX, a.renderY, a.renderZ, a.body.radius, a.body.height))
                     || a.trackCount > 0 && CrowdGround.occupied(world, bodyBox(a.fx, a.fy, a.fz, a.body.radius, a.body.height))
@@ -1592,7 +2100,10 @@ public final class CrowdNavigation {
                     ? CreateObstacles.threat(bodyBox(a.renderX, a.renderY, a.renderZ, r, h)) : null;
             int period = a.standing && a.pointRecoveryUntil < tick && a.escapingPoint == null
                     && !a.pointVisit.activeForStanding(tick) && !a.falling && !(a.floating && a.stepMotion) ? 10 : 2;
-            if (createThreat != null || standingThreat != null || a.standing && (pass == 0 || influence > 0 && interactionArea(a, influence))) period = 2;
+            boolean nearFear = (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) && !isAggroed(a, tick) && fearHook != null
+                    && fearHook.flee(e, a.renderX, a.renderY, a.renderZ, FEAR_RESULT);
+            if (createThreat != null || standingThreat != null || isAggroed(a, tick) || nearFear
+                    || a.standing && (pass == 0 || influence > 0 && interactionArea(a, influence))) period = 2;
             long age = a.tick == Long.MIN_VALUE ? period + 1L : tick - a.tick;
             boolean ready = age > period || age == period && Math.floorMod(tick + g.idx(), period) == 0;
             if (!finishing && ready) {
@@ -1607,19 +2118,57 @@ public final class CrowdNavigation {
                             continue;
                         }
                         registerBody(a);
-                        if (createThreat != null) { a.sittingUntil = 0; a.sleepingUntil = 0; }
-                        if (standingThreat == null && (createThreat == null || a.bed != null)
+                        if (!isAggroed(a, tick) && assigned(group, g.idx()) == null && hostileScanHook != null
+                                && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)
+                                && ((tick + g.idx()) & 3) == 0) {
+                            boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, g.idx());
+                            int mobId = hostileScanHook.nearestHostile(e, a.x, a.y, a.z, armed ? 22.0 : 7.5);
+                            if (mobId >= 0) {
+                                if (armed) markRetaliateAgent(a, mobId, tick + 120);
+                                else markPanicAgent(a, g.idx(), mobId, tick + 80);
+                            }
+                        }
+                        boolean fearful = (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) && !isAggroed(a, tick) && fearHook != null
+                                && fearHook.flee(e, a.x, a.y, a.z, FEAR_RESULT);
+                        if (fearful) {
+                            a.fearDirX = FEAR_RESULT[0];
+                            a.fearDirZ = FEAR_RESULT[1];
+                            a.fearStickyUntil = tick + 34;
+                        } else if (tick <= a.fearStickyUntil && (a.fearDirX != 0 || a.fearDirZ != 0)) {
+                            FEAR_RESULT[0] = a.fearDirX;
+                            FEAR_RESULT[1] = a.fearDirZ;
+                            FEAR_RESULT[2] = 0.65;
+                            fearful = true;
+                        }
+                        if (createThreat != null || isAggroed(a, tick) || fearful) { a.sittingUntil = 0; a.sleepingUntil = 0; a.seat = null; a.bed = null; }
+                        if (!isAggroed(a, tick) && !fearful && standingThreat == null && (createThreat == null || a.bed != null)
                                 && a.seat == null && sleepInBed(e, a, g.idx(), influence, time)) {
                             a.tick = tick;
                             group.output[read] = g;
                             group.activeCount++;
                             continue;
                         }
-                        if (standingThreat == null && (createThreat == null || a.seat != null)
+                        if (!isAggroed(a, tick) && !fearful && standingThreat == null && (createThreat == null || a.seat != null)
                                 && sitAtSeat(e, a, g.idx(), influence, time)) {
                             a.tick = tick;
                             group.output[read] = g;
                             group.activeCount++;
+                            continue;
+                        }
+                        if (isAggroed(a, tick) && (a.retaliateAggro
+                                ? chaseAndAttackPlayer(mc, e, a, g.idx(), r, h, tick, time, dt)
+                                : panicFleeFromPlayer(mc, e, a, g.idx(), r, h, tick, time, dt))) {
+                            SPACING.reserve(a.body, a.fx, a.fz);
+                            a.x = a.fx; a.y = a.fy; a.z = a.fz;
+                            a.tick = tick;
+                            if (!a.hidden) { group.output[read] = g; group.activeCount++; }
+                            continue;
+                        }
+                        if (fearful && fleeFromDeath(e, a, g.idx(), r, h, FEAR_RESULT[0], FEAR_RESULT[1], FEAR_RESULT[2], time, dt)) {
+                            SPACING.reserve(a.body, a.fx, a.fz);
+                            a.x = a.fx; a.y = a.fy; a.z = a.fz;
+                            a.tick = tick;
+                            if (!a.hidden) { group.output[read] = g; group.activeCount++; }
                             continue;
                         }
                         int previousTarget = a.retreatPlayer;
@@ -2046,12 +2595,48 @@ public final class CrowdNavigation {
             group.output[i] = null;
         }
         int start = Math.floorMod(simulationTick, group.formations.size());
+        boolean combatMode = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
         for (int i = 0; i < group.formations.size(); i++) {
             var team = group.formations.get((start + i) % group.formations.size());
             if (team.seeds[0] == null || team.origin == null) continue;
             int members = 1;
             while (members < team.seeds.length && team.seeds[members] != null) members++;
             if (members < team.members.length && team.members[members] < group.sampledCount) continue;
+            if (combatMode && !isFormationAggroed(group, team, simulationTick)) {
+                int alertTarget = -1;
+                Agent lead = group.agents.get(team.members[0]);
+                double sx = lead != null ? lead.x : team.seeds[0].x();
+                double sy = lead != null ? lead.y : team.seeds[0].y();
+                double sz = lead != null ? lead.z : team.seeds[0].z();
+                // Protect nearby panicked civilians in the group first
+                for (Agent civ : group.agents.values()) {
+                    if (civ == null || civ.retaliateAggro || !isAggroed(civ, simulationTick) || civ.aggroPlayer < 0) continue;
+                    double dx = civ.x - sx, dz = civ.z - sz;
+                    if (Math.abs(civ.y - sy) <= 5.0 && dx * dx + dz * dz <= 24.0 * 24.0) {
+                        alertTarget = civ.aggroPlayer;
+                        break;
+                    }
+                }
+                if (alertTarget < 0 && hostileScanHook != null) {
+                    boolean anyGun = false;
+                    if (gunCheckHook != null) {
+                        for (int s = 0; s < members; s++) {
+                            if (gunCheckHook.hasGun(row, team.members[s])) { anyGun = true; break; }
+                        }
+                    }
+                    alertTarget = hostileScanHook.nearestHostile(row, sx, sy, sz, anyGun ? 24.0 : 16.0);
+                }
+                if (alertTarget >= 0) {
+                    long until = simulationTick + 160;
+                    for (int member : team.members) {
+                        markRetaliateAgent(group.agents.get(member), alertTarget, until);
+                    }
+                }
+            }
+            if (combatMode && isFormationAggroed(group, team, simulationTick)
+                    && tacticalAdvanceFormation(row, group, team, members, time, activeRadius, viewer)) {
+                continue;
+            }
             double pivotX = team.flow == null ? team.origin.x() : team.x;
             double pivotY = team.flow == null ? team.origin.y() : team.y;
             double pivotZ = team.flow == null ? team.origin.z() : team.z;
@@ -2059,10 +2644,7 @@ public final class CrowdNavigation {
             boolean active = WorldSystem.activeEnabled && (cameraActivity ? simulationTick <= team.activityViewUntil
                     : viewer.distanceToSqr(pivotX, pivotY, pivotZ) <= activeRadius * activeRadius);
             if (!spawnFormation(row, group, team, members, active, time)) {
-                int present = 0;
-                while (present < members && group.agents.containsKey(team.members[present])) present++;
-                if (present == 0) continue;
-                members = present;
+                if (!group.agents.containsKey(team.members[0])) continue;
             }
             var teamSpawn = SpawnPoints.assignment(row, team.first);
             boolean formationFreeRoute = teamSpawn != null && teamSpawn.mode() == InfoPoints.SpawnMode.ROUTE
@@ -2070,6 +2652,7 @@ public final class CrowdNavigation {
             boolean leaderSupported = false;
             for (int slot = 0; slot < members; slot++) {
                 Agent actor = group.agents.get(team.members[slot]);
+                if (actor == null) continue;
                 display(actor, time);
                 boolean actorMoving = actor.trackCount > 0 && time + 1e-8 < actor.transitionStart + actor.transitionDuration;
                 if (!actorMoving && active && remainingQueries() > 0) {
@@ -2106,18 +2689,352 @@ public final class CrowdNavigation {
             }
             for (int slot = 0; slot < members; slot++) {
                 Agent actor = group.agents.get(team.members[slot]);
-                if (actor.hidden) continue;
+                if (actor == null || actor.hidden || isRagdolled(row, team.members[slot])) continue;
                 group.output[team.outputIndices[slot]] = team.seeds[slot];
                 if (actor.active) group.activeCount++;
             }
         }
     }
 
+    /**
+     * Maintains tactical formation cohesion and advances slowly toward threats in Ragdoll Combat mode,
+     * firing TaCZ firearms when equipped or engaging in measured melee ranks without breaking formation.
+     */
+    private static boolean tacticalAdvanceFormation(CrowdData.Emitter row, Group group, Formation team,
+                                                    int members, double time, double activeRadius, Vec3 viewer) {
+        Minecraft mc = Minecraft.getInstance();
+        int targetId = -1;
+        for (int s = 0; s < members; s++) {
+            Agent a = group.agents.get(team.members[s]);
+            if (isAggroed(a, simulationTick) && a.aggroPlayer >= 0) {
+                targetId = a.aggroPlayer;
+                break;
+            }
+        }
+        if (targetId < 0 || !resolveTargetPosition(mc, targetId)) {
+            int nextMob = hostileScanHook != null && team.flow != null
+                    ? hostileScanHook.nearestHostile(row, team.x, team.y, team.z, 22.0) : -1;
+            if (nextMob >= 0 && resolveTargetPosition(mc, nextMob)) {
+                targetId = nextMob;
+                long until = simulationTick + 160;
+                for (int s = 0; s < members; s++) {
+                    markRetaliateAgent(group.agents.get(team.members[s]), nextMob, until);
+                }
+            } else {
+                exitFormationCombat(row, group, team, members);
+                return false;
+            }
+        }
+        double tx = TARGET_XYZ[0], ty = TARGET_XYZ[1], tz = TARGET_XYZ[2];
+        double pivotX = team.flow == null ? team.origin.x() : team.x;
+        double pivotY = team.flow == null ? team.origin.y() : team.y;
+        double pivotZ = team.flow == null ? team.origin.z() : team.z;
+        double dxTeam = tx - pivotX, dzTeam = tz - pivotZ;
+        double distTeam = Math.hypot(dxTeam, dzTeam);
+        boolean nonPlayerTarget = mc.player == null || mc.player.getId() != targetId;
+        if (distTeam > 40.0 || (nonPlayerTarget && !targetInRegionRange(row, tx, tz) && distTeam > 6.0)) {
+            exitFormationCombat(row, group, team, members);
+            return false;
+        }
+
+        boolean finishing = time + 1e-8 < team.movingUntil;
+        boolean active = WorldSystem.activeEnabled && (cameraActivity ? simulationTick <= team.activityViewUntil
+                : viewer.distanceToSqr(pivotX, pivotY, pivotZ) <= activeRadius * activeRadius);
+        if (!spawnFormation(row, group, team, members, active, time)) {
+            int present = 0;
+            while (present < members && group.agents.containsKey(team.members[present])) present++;
+            if (present == 0) return false;
+            members = present;
+        }
+        if (team.flow == null) return false;
+        if (team.passage != null) {
+            team.passage = null;
+            for (int s = 0; s < members; s++) {
+                Agent a = group.agents.get(team.members[s]);
+                if (a != null) {
+                    a.formationEvading = false;
+                    a.body.cohesive = true;
+                }
+            }
+        }
+
+        boolean anyGun = false;
+        if (gunCheckHook != null) {
+            for (int s = 0; s < members; s++) {
+                if (!isRagdolled(row, team.members[s]) && gunCheckHook.hasGun(row, team.members[s])) {
+                    anyGun = true;
+                    break;
+                }
+            }
+        }
+        Agent actingLead = null;
+        boolean leaderSupported = false;
+        for (int slot = 0; slot < members; slot++) {
+            Agent actor = group.agents.get(team.members[slot]);
+            if (actor == null) continue;
+            boolean dead = isRagdolled(row, team.members[slot]);
+            display(actor, time);
+            boolean actorMoving = actor.trackCount > 0 && time + 1e-8 < actor.transitionStart + actor.transitionDuration;
+            boolean supported = false;
+            if (!actorMoving && remainingQueries() > 0) {
+                actor.x = actor.renderX; actor.y = actor.renderY; actor.z = actor.renderZ;
+                supported = settle(actor, actor.body.radius, actor.body.height, row.ground, time, .1);
+            }
+            if (dead) continue;
+            if (actingLead == null) {
+                actingLead = actor;
+                leaderSupported = supported || actorMoving;
+            }
+            actor.seen = simulationTick;
+            actor.standing = false;
+            actor.active = true;
+            actor.hidden = false;
+            actor.aggroPlayer = targetId;
+            actor.retaliateAggro = true;
+            actor.aggroUntil = Math.max(actor.aggroUntil, simulationTick + 40);
+            if (!actor.hidden) registerBody(actor);
+        }
+        if (actingLead == null) return false;
+        if (!team.trail.isInitialized()) {
+            team.trail.reset(actingLead.x, actingLead.z, actingLead.renderYaw);
+        }
+        if (Math.hypot(team.x - actingLead.x, team.z - actingLead.z) > .25) {
+            team.x = actingLead.x;
+            team.y = actingLead.y;
+            team.z = actingLead.z;
+        }
+        team.plannedAt = simulationTick;
+
+        double targetHeading = distTeam > 1e-4 ? Math.atan2(dxTeam, dzTeam) : team.yaw;
+        double wheelYaw = CrowdFlow.rotate(team.yaw, targetHeading, 0.36);
+        team.columnUntil = 0;
+        boolean teamHasLos = lineOfSightHook == null || lineOfSightHook.hasLos(pivotX, pivotY + 1.48, pivotZ, targetId);
+        if (!teamHasLos) {
+            for (int s = 0; s < members; s++) {
+                Agent actor = group.agents.get(team.members[s]);
+                if (actor != null && !actor.hidden && !isRagdolled(row, team.members[s])
+                        && lineOfSightHook.hasLos(actor.x, actor.y + 1.48, actor.z, targetId)) {
+                    teamHasLos = true;
+                    break;
+                }
+            }
+        }
+        // When target hides behind cover, continuously close in right up to the cover instead of holding at standoff range
+        double standoff = !teamHasLos ? 1.2 : (anyGun ? 11.5 : 1.45);
+        var detour = team.detour;
+        if (teamHasLos && distTeam <= standoff + 1.5 && !detour.route.isEmpty()) detour.reset();
+        if (!finishing && leaderSupported && remainingQueries() > 1) {
+            boolean leadAnimating = actingLead.trackCount > 0 && time + 1e-8 < actingLead.transitionStart + actingLead.transitionDuration;
+            if (distTeam > standoff + 0.55) {
+                double marchSpeed = !teamHasLos ? 2.65 : (anyGun ? 2.25 : 2.75);
+                boolean moved = false;
+                while (detour.at < detour.route.size()) {
+                    var wp = detour.route.get(detour.at);
+                    double wdx = wp.x() - team.x, wdz = wp.z() - team.z;
+                    double wd = Math.hypot(wdx, wdz);
+                    if (wd <= .28) {
+                        detour.at++;
+                        continue;
+                    }
+                    double wpHeading = Math.atan2(wdx, wdz);
+                    if (stepFormationLeader(row, team, actingLead, time, wheelYaw, wpHeading, Math.min(marchSpeed, wd * 8.0), true)
+                            == FormationStep.MOVED) {
+                        moved = true;
+                        detour.blocked = 0;
+                    } else if (++detour.blocked >= 3) {
+                        detour.reset();
+                    }
+                    break;
+                }
+                if (!moved && detour.route.isEmpty()) {
+                    double[] steerAngles = !teamHasLos
+                            ? new double[]{0.0, 0.45, -0.45, 0.90, -0.90, 1.35, -1.35}
+                            : new double[]{0.0, 0.45, -0.45, 0.90, -0.90};
+                    for (int aIdx = 0; aIdx < steerAngles.length; aIdx++) {
+                        double tryHeading = targetHeading + steerAngles[aIdx];
+                        if (stepFormationLeader(row, team, actingLead, time, wheelYaw, tryHeading, marchSpeed, aIdx > 0)
+                                == FormationStep.MOVED) {
+                            moved = true;
+                            detour.blocked = 0;
+                            break;
+                        }
+                    }
+                    if (!moved && moveLeaderAroundTraffic(row, team, actingLead, time, targetHeading, marchSpeed)) {
+                        moved = true;
+                        detour.blocked = 0;
+                    }
+                    if (!moved) {
+                        detour.blocked++;
+                        if (detour.blocked >= 2 && simulationTick >= detour.retryAt && routeSearchesLeft > 0) {
+                            routeSearchesLeft--;
+                            detour.retryAt = simulationTick + 10 + (team.first & 7);
+                            double gx = tx, gz = tz;
+                            if (!row.isLine() && !PathBranches.insideTravelArea(row, gx, gz, actingLead.body.radius)) {
+                                double[] clamped = PathBranches.project(row, gx, gz, actingLead.body.radius);
+                                if (clamped != null) { gx = clamped[0]; gz = clamped[1]; }
+                            }
+                            double r = actingLead.body.radius, h = actingLead.body.height;
+                            detour.route = CrowdDetour.find(new CrowdDetour.Point(team.x, actingLead.y, team.z), gx, gz,
+                                    (from, x, z) -> (!PathBranches.insideTravelArea(row, x, z, r)
+                                            && PathBranches.insideTravelArea(row, from.x(), from.z(), r))
+                                            ? Double.NaN
+                                            : trace(from.x(), from.y(), from.z(), x, z, r, h, row.ground, null),
+                                    () -> remainingQueries() > 0);
+                            detour.at = 0;
+                        }
+                        if (!leadAnimating) holdPosition(actingLead);
+                        team.yaw = wheelYaw;
+                    }
+                } else if (!moved) {
+                    if (!leadAnimating) holdPosition(actingLead);
+                    team.yaw = wheelYaw;
+                }
+            } else if (teamHasLos && anyGun && distTeam < 6.0) {
+                if (stepFormationLeader(row, team, actingLead, time, wheelYaw, targetHeading + Math.PI, 1.85, true)
+                        != FormationStep.MOVED) {
+                    if (!leadAnimating) holdPosition(actingLead);
+                    team.yaw = wheelYaw;
+                }
+            } else {
+                if (!leadAnimating) holdPosition(actingLead);
+                team.yaw = wheelYaw;
+            }
+        }
+        followFormation(row, group, team, members, time);
+
+        for (int slot = 0; slot < members; slot++) {
+            Agent actor = group.agents.get(team.members[slot]);
+            if (actor == null || actor.hidden || isRagdolled(row, team.members[slot])) continue;
+            double mdx = tx - actor.x, mdy = ty - actor.y, mdz = tz - actor.z;
+            double mDistXZ = Math.hypot(mdx, mdz);
+            double aimYaw = mDistXZ > 1e-4 ? Math.atan2(mdx, mdz) : wheelYaw;
+            faceFormationMember(actor, aimYaw);
+
+            boolean memberGun = gunCheckHook != null && gunCheckHook.hasGun(row, team.members[slot]);
+            if (memberGun) {
+                processGunnerAttack(row, actor, team.members[slot], slot, targetId, mDistXZ, mdy, simulationTick);
+            } else if (mDistXZ <= 3.35 && Math.abs(mdy) <= 2.8 && simulationTick >= actor.attackCooldown) {
+                actor.attackCooldown = simulationTick + 18;
+                actor.swingUntil = simulationTick + 12;
+                double ddx = mDistXZ > 1e-4 ? mdx / mDistXZ : 0.0;
+                double ddz = mDistXZ > 1e-4 ? mdz / mDistXZ : 1.0;
+                if (aggroStrikeHook != null) {
+                    aggroStrikeHook.onStrike(targetId, ddx, ddz, 3.5f);
+                }
+            }
+            group.output[team.outputIndices[slot]] = team.seeds[slot];
+            if (actor.active) group.activeCount++;
+        }
+        return true;
+    }
+
+    /** Cleanly hands a combat-engaged formation back to its patrol trail without snapping or detaching. */
+    private static void exitFormationCombat(CrowdData.Emitter row, Group group, Formation team, int members) {
+        Agent lead = group.agents.get(team.first);
+        if (lead != null) {
+            team.x = lead.x;
+            team.y = lead.y;
+            team.z = lead.z;
+        } else if (team.flow == null) {
+            for (int s = 0; s < members; s++) {
+                Agent a = group.agents.get(team.members[s]);
+                if (a != null) {
+                    lead = a;
+                    team.x = a.x;
+                    team.y = a.y;
+                    team.z = a.z;
+                    break;
+                }
+            }
+        }
+        for (int s = 0; s < members; s++) {
+            Agent a = group.agents.get(team.members[s]);
+            if (a != null) {
+                a.aggroUntil = Long.MIN_VALUE;
+                a.aimUntil = Long.MIN_VALUE;
+                a.retaliateAggro = false;
+                a.hadLos = false;
+                a.burstShots = 0;
+            }
+        }
+        team.detour.reset();
+        team.arcRoute = List.of();
+        team.arcAt = 0;
+        team.columnUntil = Long.MIN_VALUE;
+        team.routeHeading = team.yaw;
+        if (team.flow != null || lead != null) {
+            team.trail.reset(team.x, team.z, team.yaw);
+        }
+        if (row.isLine() && team.flow != null) {
+            PathBranches.attach(row, team.flow, team.x, team.y, team.z);
+        }
+    }
+
+    /** Handles TaCZ reaction delay on peek, burst cadence pacing, and magazine reloads for crowd gunners. */
+    private static boolean processGunnerAttack(CrowdData.Emitter row, Agent actor, int index, int slot,
+                                               int targetId, double mDistXZ, double mdy, long tick) {
+        if (tick < actor.reloadUntil) {
+            actor.aimUntil = 0;
+            return true;
+        }
+        if (actor.magAmmo == 0) {
+            actor.magAmmo = actor.magCapacity > 0 ? actor.magCapacity : 20;
+            actor.fireReadyTick = Math.max(actor.fireReadyTick, tick + 8);
+        }
+        // Keep aiming posture while actively engaging or closing in on cover
+        actor.aimUntil = tick + 18;
+        boolean hasLos = lineOfSightHook == null || lineOfSightHook.hasLos(actor.x, actor.y + 1.48, actor.z, targetId);
+        if (!hasLos) {
+            actor.hadLos = false;
+            actor.burstShots = 0;
+            return false;
+        }
+        if (!actor.hadLos) {
+            actor.hadLos = true;
+            // Reaction/acquisition delay so peeking players are never instant-killed
+            actor.fireReadyTick = Math.max(actor.fireReadyTick, tick + 14 + (slot & 3) * 4);
+        }
+        if (mDistXZ <= 28.0 && Math.abs(mdy) <= 10.0
+                && tick >= actor.fireReadyTick && tick >= actor.attackCooldown) {
+            MAG_META[0] = 24;
+            MAG_META[1] = 50;
+            int rpmCd = gunFireHook != null
+                    ? gunFireHook.fire(row, index, actor.x, actor.y + 1.48, actor.z, targetId, MAG_META) : -1;
+            if (rpmCd > 0) {
+                actor.magCapacity = Math.clamp(MAG_META[0], 6, 40);
+                actor.reloadDuration = Math.clamp(MAG_META[1], 40, 90);
+                if (actor.magAmmo < 0) actor.magAmmo = actor.magCapacity - 1;
+                else actor.magAmmo = Math.max(0, actor.magAmmo - 1);
+                actor.burstShots++;
+                if (actor.magAmmo == 0) {
+                    actor.reloadUntil = tick + actor.reloadDuration;
+                    actor.burstShots = 0;
+                    actor.aimUntil = 0;
+                    if (gunReloadHook != null) {
+                        gunReloadHook.onReload(row, index, actor.x, actor.y + 1.48, actor.z);
+                    }
+                } else {
+                    int burstCap = 3 + (slot & 1);
+                    if (actor.burstShots >= burstCap) {
+                        actor.burstShots = 0;
+                        actor.attackCooldown = tick + 16 + (slot & 3) * 3;
+                    } else {
+                        actor.attackCooldown = tick + Math.max(5, rpmCd * 2) + (slot & 1);
+                    }
+                    actor.swingUntil = tick + Math.min(4, rpmCd);
+                }
+            } else {
+                actor.attackCooldown = tick + 8;
+            }
+        }
+        return true;
+    }
+
     private static boolean formationNeedsRoom(Group group, Formation team, int members) {
         if (!CreateObstacles.hasNearbyStructures()) return false;
         for (int i = 0; i < members; i++) {
             var actor = group.agents.get(team.members[i]);
-            if (CreateObstacles.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) != null) return true;
+            if (actor != null && CreateObstacles.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) != null) return true;
         }
         return false;
     }
@@ -2198,6 +3115,7 @@ public final class CrowdNavigation {
                     x = spawn.x(); y = spawn.y(); z = spawn.z();
                 }
                 team.x = x; team.y = y; team.z = z; team.yaw = team.routeHeading = heading; team.gap = gap; team.flow = flow;
+                team.trail.reset(x, z, heading);
                 team.passage = new Passage(true);
                 return spawnLooseFormation(row, group, team, count, active, time);
             }
@@ -2273,6 +3191,7 @@ public final class CrowdNavigation {
 
     private static boolean spawnLooseFormation(CrowdData.Emitter row, Group group, Formation team, int count,
                                                boolean active, double time) {
+        if (!team.trail.isInitialized()) team.trail.reset(team.x, team.z, team.yaw);
         var spawn = SpawnPoints.assignment(row, team.first);
         for (int i = 0; i < count; i++) {
             var ghost = team.seeds[i];
@@ -2342,6 +3261,7 @@ public final class CrowdNavigation {
     private static void steerFormation(CrowdData.Emitter row, Group group, Formation team, int members, double time, int influence) {
         if (remainingQueries() <= 1) return;
         Agent lead = group.agents.get(team.first);
+        if (lead == null) return;
         var spawn = SpawnPoints.assignment(row, team.first);
         if (spawn != null && spawn.mode() == InfoPoints.SpawnMode.IDLE) {
             lead.body.intentX = lead.body.intentZ = 0;
@@ -2551,7 +3471,7 @@ public final class CrowdNavigation {
         team.detour.reset();
         team.turnReady = simulationTick + 24;
         team.yieldHeading = team.yaw + Math.PI;
-        if (row.isLine()) PathBranches.reverse(team.flow);
+        if (row.isLine() && team.flow != null) PathBranches.reverse(team.flow);
         else team.routeHeading += Math.PI;
         planFormationArcTurn(row, team, lead, team.yieldHeading);
     }
@@ -2701,7 +3621,7 @@ public final class CrowdNavigation {
 
     private static void surveyFormationRoom(CrowdData.Emitter row, Group group, Formation team, Agent leader,
                                              int members, double heading) {
-        if (team.halfWidth == 0 || remainingQueries() < 6) return;
+        if (leader == null || team.halfWidth == 0 || remainingQueries() < 6) return;
         double sin = Math.sin(heading), cos = Math.cos(heading);
         double probeDist = freeRouteActive ? .80 : 1.25;
         double x = leader.x + sin * probeDist, z = leader.z + cos * probeDist;
@@ -2730,12 +3650,14 @@ public final class CrowdNavigation {
     }
 
     private static void narrowFormation(Group group, Formation team, Agent lead, int members, double heading) {
+        if (lead == null || members <= 1) return;
         if (simulationTick >= team.columnUntil || team.queueRanks[members - 1] == 0) {
             var order = new ArrayList<Integer>(members - 1);
             for (int i = 1; i < members; i++) order.add(i);
             double sin = Math.sin(heading), cos = Math.cos(heading);
             order.sort(Comparator.comparingDouble((Integer slot) -> {
                 var actor = group.agents.get(team.members[slot]);
+                if (actor == null) return Double.MAX_VALUE;
                 return -(actor.x - lead.x) * sin - (actor.z - lead.z) * cos + .09 * slot;
             }));
             for (int i = 0; i < order.size(); i++) team.queueRanks[order.get(i)] = i + 1;
@@ -2747,6 +3669,7 @@ public final class CrowdNavigation {
         boolean escaping = false;
         for (int i = 0; i < members; i++) {
             var actor = group.agents.get(team.members[i]);
+            if (actor == null) continue;
             var threat = plotFrame == null && CreateObstacles.hasNearbyStructures()
                     ? CreateObstacles.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) : null;
             actor.formationEvading = threat != null;
@@ -2761,15 +3684,17 @@ public final class CrowdNavigation {
             return;
         }
         var leader = group.agents.get(team.first);
-        if (motionPending(leader, time)) return;
+        if (leader == null || motionPending(leader, time)) return;
         team.passage = null;
         team.x = leader.x; team.y = leader.y; team.z = leader.z;
         team.yaw = team.routeHeading = leader.renderYaw;
         team.trail.reset(team.x, team.z, team.yaw);
+        if (team.flow == null) team.flow = PathBranches.create(row, team.first);
         PathBranches.attach(row, team.flow, team.x, team.y, team.z);
         leader.flow = team.flow;
         for (int i = 0; i < members; i++) {
             var actor = group.agents.get(team.members[i]);
+            if (actor == null) continue;
             actor.body.cohesive = true;
             actor.detour.reset();
         }
@@ -2798,6 +3723,11 @@ public final class CrowdNavigation {
         double direction = avoiding ? travel : nextYaw;
         lead.body.intentX = Math.sin(direction);
         lead.body.intentZ = Math.cos(direction);
+        if (Math.hypot(team.x - lead.x, team.z - lead.z) > .25) {
+            team.x = lead.x;
+            team.y = lead.y;
+            team.z = lead.z;
+        }
         double x = team.x + Math.sin(direction) * step, z = team.z + Math.cos(direction) * step;
         var result = stepFormationMember(row, team, lead, x, z, time, avoiding);
         if (result != FormationStep.MOVED) return result;
@@ -2805,40 +3735,80 @@ public final class CrowdNavigation {
         lead.toYaw = CrowdFlow.rotate(lead.fromYaw, nextYaw, .35);
         team.trail.advance(x, z, team.members.length * team.gap);
         team.x = x; team.y = lead.fy; team.z = z; team.yaw = nextYaw;
-        team.flow.heading = nextYaw;
-        PathBranches.moved(row, team.flow, x, z, step);
+        if (team.flow != null) {
+            team.flow.heading = nextYaw;
+            PathBranches.moved(row, team.flow, x, z, step);
+        }
         return FormationStep.MOVED;
     }
 
     private static void followFormation(CrowdData.Emitter row, Group group, Formation team, int members, double time) {
+        boolean combatDeploy = isFormationAggroed(group, team, simulationTick);
         var leader = group.agents.get(team.first);
+        if (leader == null && combatDeploy) {
+            for (int i = 1; i < members; i++) {
+                var fallback = group.agents.get(team.members[i]);
+                if (fallback != null && !fallback.hidden && !isRagdolled(row, team.members[i])) {
+                    leader = fallback;
+                    break;
+                }
+            }
+        }
+        if (leader == null) return;
+        boolean combatMelee = combatDeploy && (gunCheckHook == null || !gunCheckHook.hasGun(row, team.first));
+        boolean leaderHolding = combatDeploy && (!motionPending(leader, time) && leader.trackCount == 0
+                || time + 1e-8 >= team.movingUntil);
         double queueGap = Math.min(team.gap, 2 * leader.body.radius + .25);
-        boolean singleFile = simulationTick < team.columnUntil;
+        boolean singleFile = !combatDeploy && simulationTick < team.columnUntil;
         boolean compressed = singleFile || team.roomLeft + .18 < team.leftReach * team.gap
                 || team.roomRight + .18 < (team.halfWidth - team.leaderAcross) * team.gap;
         double lag = 0;
+        double tCos = Math.cos(team.yaw), tSin = Math.sin(team.yaw);
         for (int i = 1; i < members; i++) {
             var actor = group.agents.get(team.members[i]);
-            if (actor.hidden || actor.falling || actor.formationEvading) continue;
+            if (actor == null || actor == leader || actor.hidden || actor.falling || actor.formationEvading) continue;
             lag = Math.max(lag, Math.hypot(leader.renderX - actor.renderX, leader.renderZ - actor.renderZ)
                     + actor.ahead - Math.abs(actor.across));
             if (motionPending(actor, time)) continue;
-            if (team.blockedByMember && yieldToLeader(row, team, leader, actor, time)) continue;
+            if (!combatDeploy && team.blockedByMember && yieldToLeader(row, team, leader, actor, time)) continue;
 
             double preferred = actor.across;
+            if (combatDeploy) {
+                double latScale = combatMelee ? 0.72 : 1.15;
+                if (Math.abs(preferred) < 0.25) {
+                    preferred = ((i & 1) == 0 ? 1.0 : -1.0) * (((i + 1) / 2)) * latScale;
+                } else {
+                    preferred *= combatMelee ? 0.95 : 1.45;
+                }
+                if (combatMelee) preferred = Math.clamp(preferred, -1.85, 1.85);
+            }
             if (team.leftReach < .04 && team.roomRight < queueGap && team.roomLeft >= queueGap) preferred = -preferred;
             else if (team.halfWidth - team.leaderAcross < .04 && team.roomLeft < queueGap && team.roomRight >= queueGap) preferred = -preferred;
-            boolean holdingShoulder = team.passing != null && (compressed || team.halfWidth == 0
+            boolean holdingShoulder = !combatDeploy && team.passing != null && (compressed || team.halfWidth == 0
                     || row.isLine() && row.width < team.halfWidth * 2 * team.gap + 1);
-            double across = singleFile || holdingShoulder ? 0 : Math.clamp(preferred, -team.roomLeft, team.roomRight);
-            if (simulationTick < actor.shoulderUntil) across = Math.clamp(across, -actor.shoulderLimit, actor.shoulderLimit);
-            double behind = singleFile && team.queueRanks[i] > 0 ? team.queueRanks[i] * queueGap : -actor.ahead;
-            if (!singleFile && Math.abs(preferred) > .1 && Math.abs(across) < queueGap * .70) {
+            double combatCap = combatMelee ? 1.85 : 4.5;
+            double across = singleFile || holdingShoulder ? 0 : Math.clamp(preferred, -Math.max(team.roomLeft, combatDeploy ? combatCap : 0.0), Math.max(team.roomRight, combatDeploy ? combatCap : 0.0));
+            if (!combatDeploy && simulationTick < actor.shoulderUntil) across = Math.clamp(across, -actor.shoulderLimit, actor.shoulderLimit);
+            double behind = singleFile && team.queueRanks[i] > 0 ? team.queueRanks[i] * queueGap
+                    : (combatMelee ? ((i / 3) * 0.85 - 0.15) : combatDeploy ? ((i / 5) * 1.20) : -actor.ahead);
+            if (!singleFile && !combatDeploy && Math.abs(preferred) > .1 && Math.abs(across) < queueGap * .70) {
                 behind += Math.min(queueGap, Math.abs(preferred - across));
             }
-            actor.trailBehind = approach(actor.trailBehind, behind, .18);
-            actor.trailAcross = approach(actor.trailAcross, across, .12);
-            var target = team.trail.slot(actor.trailBehind, actor.trailAcross, team.gap * .55);
+            actor.trailBehind = approach(actor.trailBehind, behind, combatDeploy ? .65 : .18);
+            actor.trailAcross = approach(actor.trailAcross, across, combatDeploy ? .55 : .12);
+            FormationTrail.Position target;
+            if (combatDeploy) {
+                double tx = team.x + actor.trailAcross * tCos - actor.trailBehind * tSin;
+                double tz = team.z - actor.trailBehind * tCos - actor.trailAcross * tSin;
+                if (!actor.freeRoute && !PathBranches.insideTravelArea(row, tx, tz, actor.body.radius)) {
+                    double[] clamped = PathBranches.project(row, tx, tz, actor.body.radius);
+                    if (clamped != null) { tx = clamped[0]; tz = clamped[1]; }
+                }
+                target = new FormationTrail.Position(tx, tz, team.yaw);
+            } else {
+                target = team.trail.slot(actor.trailBehind, actor.trailAcross, team.gap * .55);
+                if (target == null) target = new FormationTrail.Position(team.x, team.z, team.yaw);
+            }
             if (holdingShoulder) {
                 // Move the rear members onto the same shoulder before the opposite leader reaches them.
                 double rightX = Math.cos(team.passingHeading), rightZ = -Math.sin(team.passingHeading);
@@ -2847,21 +3817,39 @@ public final class CrowdNavigation {
                 target = new FormationTrail.Position(target.x() + side * rightX, target.z() + side * rightZ, target.yaw());
             }
             double distance = Math.hypot(target.x() - actor.x, target.z() - actor.z);
-            double speed = rejoinSpeed(actor, row.speed, distance, Math.max(.48, team.gap * .35));
-            FormationStep result = stepTowardSlot(row, team, actor, target, time, speed * .10, team.passing != null);
-            if (result == FormationStep.TERRAIN && distance > .14 && remainingQueries() > 0) {
+            if (leaderHolding && distance <= .30) {
+                holdPosition(actor);
+                continue;
+            }
+            double speed;
+            if (combatDeploy) {
+                double leadSpeed = combatMelee ? 2.75 : 2.25;
+                speed = distance > 1.0
+                        ? Math.min(4.2, 2.4 + distance * 1.6)
+                        : Math.max(1.15, Math.min(leadSpeed + 0.40, leadSpeed * 0.80 + distance * 2.1));
+            } else {
+                speed = rejoinSpeed(actor, row.speed, distance, Math.max(.48, team.gap * .35));
+            }
+            FormationStep result = stepTowardSlot(row, team, actor, target, time, speed * .10, team.passing != null || combatDeploy);
+            if (result == FormationStep.TERRAIN && distance > .18 && remainingQueries() > 0) {
                 // Keep the other flank intact when this member alone reaches a corner.
                 double innerAcross = actor.trailAcross * .6;
                 double innerBehind = actor.trailBehind + Math.abs(actor.trailAcross - innerAcross);
-                var inside = team.trail.slot(innerBehind, innerAcross, team.gap * .55);
-                if (stepTowardSlot(row, team, actor, inside, time, speed * .10, team.passing != null) == FormationStep.MOVED) {
+                var inside = combatDeploy
+                        ? new FormationTrail.Position(
+                                team.x + innerAcross * tCos - innerBehind * tSin,
+                                team.z - innerBehind * tCos - innerAcross * tSin,
+                                team.yaw)
+                        : team.trail.slot(innerBehind, innerAcross, team.gap * .55);
+                if (inside == null) inside = target;
+                if (stepTowardSlot(row, team, actor, inside, time, speed * .10, team.passing != null || combatDeploy) == FormationStep.MOVED) {
                     actor.trailAcross = innerAcross;
                     actor.trailBehind = innerBehind;
                     actor.shoulderLimit = Math.abs(innerAcross);
                     actor.shoulderUntil = simulationTick + 12;
                 } else if (distance > .60) recoverFormationSlot(row, team, actor, team.members[i], target, speed, time);
-            } else if (result == FormationStep.CROWD && distance > .14) {
-                if (!moveMemberAroundTraffic(row, team, actor, target.yaw(), speed, time) && distance > .70) {
+            } else if (result == FormationStep.CROWD && distance > (combatDeploy ? .48 : .18)) {
+                if (!moveMemberAroundTraffic(row, team, actor, target.yaw(), speed, time, !combatDeploy) && distance > .70) {
                     recoverFormationSlot(row, team, actor, team.members[i], target, speed, time);
                 }
             } else if (result == FormationStep.MOVED) actor.detour.reset();
@@ -2875,7 +3863,7 @@ public final class CrowdNavigation {
     }
 
     private static boolean moveMemberAroundTraffic(CrowdData.Emitter row, Formation team, Agent actor, double heading,
-                                                   double speed, double time) {
+                                                   double speed, double time, boolean updateFacing) {
         double forward = trafficHeading(row, team, heading);
         for (double movement : TRAFFIC_STEPS) {
             double step = Math.min(.24, speed * .10) * movement;
@@ -2883,7 +3871,7 @@ public final class CrowdNavigation {
                 double direction = forward + turn;
                 double x = actor.x + Math.sin(direction) * step, z = actor.z + Math.cos(direction) * step;
                 if (stepFormationMember(row, team, actor, x, z, time, true) == FormationStep.MOVED) {
-                    faceFormationMember(actor, heading);
+                    if (updateFacing) faceFormationMember(actor, heading);
                     return true;
                 }
                 if (remainingQueries() == 0) return false;
@@ -2947,8 +3935,9 @@ public final class CrowdNavigation {
                                                 FormationTrail.Position target, double time, double step, boolean avoiding) {
         double dx = target.x() - actor.x, dz = target.z() - actor.z;
         double distance = Math.hypot(dx, dz);
-        if (distance < .045) {
-            if (Math.abs(CrowdFlow.rotate(0, target.yaw() - actor.renderYaw, Math.PI)) > .05) {
+        double minGap = avoiding ? .09 : .045;
+        if (distance < minGap) {
+            if (!avoiding && Math.abs(CrowdFlow.rotate(0, target.yaw() - actor.renderYaw, Math.PI)) > .05) {
                 faceFormationMember(actor, target.yaw());
             }
             return FormationStep.MOVED;
@@ -2959,20 +3948,25 @@ public final class CrowdNavigation {
             double settle = Math.clamp((.32 - distance) / .18, 0, 1);
             facing = CrowdFlow.rotate(moveHeading, target.yaw(), settle * Math.PI);
         }
-        if (!avoiding && distance > .20 && Math.abs(CrowdFlow.rotate(0, moveHeading - actor.renderYaw, Math.PI)) > 1.05) {
+        if (!avoiding && distance > .20 && Math.abs(CrowdFlow.rotate(0, moveHeading - actor.renderYaw, Math.PI)) > 1.65) {
             holdPosition(actor);
             turnInPlace(actor, moveHeading, time, .10);
             return FormationStep.MOVED;
         }
         double fraction = Math.min(1, step / distance);
         var result = stepFormationMember(row, team, actor, actor.x + dx * fraction, actor.z + dz * fraction, time, avoiding);
-        if (result == FormationStep.MOVED) faceFormationMember(actor, avoiding ? target.yaw() : facing);
+        if (result == FormationStep.MOVED && !avoiding) faceFormationMember(actor, facing);
         return result;
     }
 
     private static void faceFormationMember(Agent actor, double heading) {
         actor.lookDuration = 0;
-        actor.toYaw = CrowdFlow.rotate(actor.fromYaw, heading, 4.2 * actor.transitionDuration);
+        if (!Double.isFinite(heading)) return;
+        double cur = Double.isFinite(actor.renderYaw) ? actor.renderYaw : actor.fromYaw;
+        double next = CrowdFlow.rotate(cur, heading, 0.38);
+        actor.renderYaw = next;
+        actor.fromYaw = next;
+        actor.toYaw = next;
     }
 
     private static FormationStep stepFormationMember(CrowdData.Emitter row, Formation team, Agent actor,
@@ -3014,11 +4008,15 @@ public final class CrowdNavigation {
                 return FormationStep.CROWD;
             }
         }
+        if (!freeRouteActive && !PathBranches.insideTravelArea(row, x, z, body.radius)
+                && PathBranches.insideTravelArea(row, actor.x, actor.z, body.radius)) {
+            return FormationStep.TERRAIN;
+        }
         double y = traceOpeningDoors(actor.x, actor.y, actor.z, x, z, body.radius, body.height, row.ground, actor, avoiding);
         if (!Double.isFinite(y)) return FormationStep.TERRAIN;
         if (!outsideAttractionRing(x, y, z)) return FormationStep.CROWD;
         if (!SHOVE_CANDIDATES.isEmpty()) {
-            int used = actor.scratchCount * 3;
+            int used = Math.min(FORMATION_SWEEP.length, Math.max(0, actor.scratchCount * 3));
             System.arraycopy(SWEEP, 0, FORMATION_SWEEP, 0, used);
             for (var walker : SHOVE_CANDIDATES) {
                 if (!shoveWalker(row, actor, walker, x, z, time)) return FormationStep.CROWD;
@@ -3027,7 +4025,7 @@ public final class CrowdNavigation {
         }
         actor.fx = x; actor.fy = y; actor.fz = z;
         transition(actor, time, Math.hypot(dx, dz) / .10);
-        actor.transitionDuration = actor.stepMotion ? .25 : .10;
+        actor.transitionDuration = actor.stepMotion ? .15 : .10;
         if (body.leader) team.movingUntil = Math.max(team.movingUntil, time + actor.transitionDuration);
         SPACING.reserve(body, x, z);
         return FormationStep.MOVED;
@@ -3669,6 +4667,8 @@ public final class CrowdNavigation {
         a.detour.reset();
         a.crowdPassSide = 0;
         a.crowdPassUntil = 0;
+        a.invertedSide = 0;
+        a.invertedSideUntil = 0;
     }
 
     private static void skipPointBypass(CrowdData.Emitter row, Agent a, int index) {
@@ -3834,12 +4834,19 @@ public final class CrowdNavigation {
         }
         a.lookDuration = 0;
         double desired = Math.atan2(velocity[0], velocity[1]), maxTurn = 3.5 * dt;
+        InvertedZones.Steering avoidZone = null;
         if (nearest == null && !a.standing) {
-            Double avoidAngle = InvertedZones.avoidHeading(e, a.x, y, a.z, r, velocity[0], velocity[1], index);
-            if (avoidAngle != null) desired = avoidAngle;
+            avoidZone = InvertedZones.steer(e, a.x, y, a.z, r, velocity[0], velocity[1],
+                    tick <= a.invertedSideUntil ? a.invertedSide : 0, index);
+            if (avoidZone != null) {
+                desired = avoidZone.heading();
+                a.invertedSide = avoidZone.side();
+                a.invertedSideUntil = tick + 24;
+                maxTurn = Math.max(maxTurn, 10 * dt);
+            }
         }
         double passTurn = 0;
-        if (nearest == null && !a.standing) {
+        if (nearest == null && !a.standing && avoidZone == null) {
             int preferredSide = tick <= a.crowdPassUntil ? a.crowdPassSide : 0;
             passTurn = CrowdSpacing.overtakeTurn(a.body, NEIGHBORS, a.x, a.z,
                     Math.sin(desired), Math.cos(desired), speed, preferredSide);
@@ -3869,7 +4876,7 @@ public final class CrowdNavigation {
             }
             a.pathTurning = Double.NaN;
         }
-        if (nearest == null && (PathBranches.turning(a.flow) || waypointRoute)
+        if (nearest == null && avoidZone == null && (PathBranches.turning(a.flow) || waypointRoute)
                 && Math.abs(CrowdFlow.rotate(0, desired - a.flow.heading, Math.PI)) > .55) {
             a.detour.reset();
             turnInPlace(a, desired, time, dt);
@@ -3879,7 +4886,7 @@ public final class CrowdNavigation {
         boolean canRoute = nearest == null && !a.standing && !a.floating && canSteer(a.x, y, a.z, r, h);
         if (!canRoute) a.detour.reset();
         else if (followDetour(e, a, r, h, time, dt, speed)) return;
-        if (wander && !terrainChoice && Math.abs(CrowdFlow.rotate(0, desired - a.flow.heading, Math.PI)) > 1.05) {
+        if (wander && !terrainChoice && avoidZone == null && Math.abs(CrowdFlow.rotate(0, desired - a.flow.heading, Math.PI)) > 1.05) {
             double reach = Math.clamp(a.goalDistance, .25, .85);
             if (canRoute && !Double.isFinite(trace(a.x, y, a.z, a.x + Math.sin(desired) * reach,
                     a.z + Math.cos(desired) * reach, r, h, e.ground, null))) {
@@ -3907,7 +4914,8 @@ public final class CrowdNavigation {
         double[] turns = !(terrainChoice || canSteer(a.x, y, a.z, r, h)) ? DIRECT_TURN
                 : (tick <= a.crowdPassUntil && a.crowdPassSide < 0 ? AVOID_TURNS_LEFT : AVOID_TURNS);
         for (double turn : turns) {
-            double turnAllowance = passTurn != 0 || blockedByCrowd && turn != 0 ? Math.max(maxTurn, 1.15) : maxTurn;
+            double turnAllowance = avoidZone != null ? Math.max(maxTurn, 1.35)
+                    : (passTurn != 0 || blockedByCrowd && turn != 0 ? Math.max(maxTurn, 1.15) : maxTurn);
             double heading = terrainChoice
                     ? (waypointRoute ? CrowdFlow.rotate(a.flow.heading, desired + turn, Math.max(maxTurn, .75)) : desired + turn)
                     : CrowdFlow.rotate(a.flow.heading, desired + turn, turnAllowance);
@@ -3940,7 +4948,7 @@ public final class CrowdNavigation {
                         return;
                     }
                 }
-                if (terrainChoice && Math.abs(CrowdFlow.rotate(0, heading - a.flow.heading, Math.PI)) > .60) {
+                if (terrainChoice && avoidZone == null && Math.abs(CrowdFlow.rotate(0, heading - a.flow.heading, Math.PI)) > .60) {
                     turnInPlace(a, heading, time, dt);
                     return;
                 }
@@ -3999,18 +5007,21 @@ public final class CrowdNavigation {
                 && Double.isFinite(flow.targetX) && Double.isFinite(flow.targetZ)
                 && PathBranches.inside(e, flow.targetX, flow.targetZ, r)
                 && PointInfluence.aversionAt(e, flow.targetX, y, flow.targetZ) == null
-                && !InvertedZones.inside(e, flow.targetX, y, flow.targetZ, r);
-        boolean blocked = flow.stuck >= 8 || a.detour.blocked >= 3;
-        if (!validTarget || blocked || dist < 1.8) {
+                && !InvertedZones.inside(e, flow.targetX, y, flow.targetZ, r)
+                && !InvertedZones.blocksSegment(e, a.x, y, a.z, flow.targetX, flow.targetZ, r);
+        boolean blocked = flow.stuck >= 4 || a.detour.blocked >= 2 || a.crowdWait >= 3;
+        if (!validTarget || blocked || dist < 2.2) {
             if (!pickForwardAreaTarget(e, a, index, y, r, h, tick, blocked)) {
                 flow.stuck = 21;
                 return PathBranches.velocity(e, flow, a.x, a.z, r);
             }
             flow.stuck = 0;
             a.detour.blocked = 0;
+            if (blocked) a.crowdWait = 0;
             dx = flow.targetX - a.x;
             dz = flow.targetZ - a.z;
             dist = Math.hypot(dx, dz);
+            if (blocked && dist > .2) flow.heading = Math.atan2(dx, dz);
         }
         double speed = Math.clamp(e.speed, 0, 5);
         return dist < .03 ? new double[]{0, 0} : new double[]{dx / dist * speed, dz / dist * speed};
@@ -4023,28 +5034,87 @@ public final class CrowdNavigation {
         seed = (seed ^ seed >>> 30) * -4658895280553007687L;
         double drift = (((seed >>> 11) % 200) / 100.0 - 1.0) * 0.12;
         double sign = ((index + (int)(tick / 37)) & 1) == 0 ? 1.0 : -1.0;
+
+        // 1. Unobstructed open space: keep moving straight ahead if >= 5.5m clears bounds/obstacles.
+        if (!blocked) {
+            for (double offset : new double[]{drift, 0}) {
+                double angle = flow.heading + offset;
+                double sin = Math.sin(angle), cos = Math.cos(angle);
+                for (double reach : new double[]{8.5, 5.5}) {
+                    double tx = a.x + sin * reach, tz = a.z + cos * reach;
+                    if (!clearForwardAreaRay(e, a, y, r, h, sin, cos, reach, tx, tz)) continue;
+                    flow.targetX = tx;
+                    flow.targetZ = tz;
+                    a.goalProgressTick = tick;
+                    return true;
+                }
+            }
+        }
+
+        // 2. Approaching edge/corner/obstacle: pick highest-scoring interior open direction so crowds steer away early.
         double[] offsets = blocked
-                ? new double[]{.55 * sign, -.55 * sign, 1.05 * sign, -1.05 * sign, 1.57 * sign, -1.57 * sign, 2.2 * sign, -2.2 * sign, Math.PI}
-                : new double[]{drift, 0, .38 * sign, -.38 * sign, .78 * sign, -.78 * sign, 1.28 * sign, -1.28 * sign, 1.9 * sign, -1.9 * sign, 2.5 * sign, -2.5 * sign, Math.PI};
-        double[] distances = {8.5, 5.0, 2.8, 1.5};
+                ? new double[]{.55 * sign, -.55 * sign, .95 * sign, -.95 * sign, 1.40 * sign, -1.40 * sign, 1.85 * sign, -1.85 * sign, 2.35 * sign, -2.35 * sign, Math.PI}
+                : new double[]{.42 * sign, -.42 * sign, .82 * sign, -.82 * sign, 1.25 * sign, -1.25 * sign, 1.70 * sign, -1.70 * sign, 2.20 * sign, -2.20 * sign, 2.65 * sign, -2.65 * sign, Math.PI, drift, 0};
+        double[] distances = {8.5, 5.5, 3.5, 1.8};
+        double bestScore = Double.NEGATIVE_INFINITY;
+        double bestX = 0, bestZ = 0;
         for (double offset : offsets) {
             double angle = flow.heading + offset;
             double sin = Math.sin(angle), cos = Math.cos(angle);
             for (double reach : distances) {
                 double tx = a.x + sin * reach, tz = a.z + cos * reach;
-                if (!CrowdBounds.segment(e, a.x, a.z, tx, tz, r)) continue;
-                if (InvertedZones.inside(e, tx, y, tz, r) || InvertedZones.blocksStep(e, a.x, y, a.z, tx, tz, r)) continue;
-                if (PointInfluence.aversionAt(e, tx, y, tz) != null) continue;
-                double probe = Math.min(reach, 2.2);
-                double px = a.x + sin * probe, pz = a.z + cos * probe;
-                if (!Double.isFinite(trace(a.x, y, a.z, px, pz, r, h, e.ground, null))) continue;
-                flow.targetX = tx;
-                flow.targetZ = tz;
-                a.goalProgressTick = tick;
-                return true;
+                if (!clearForwardAreaRay(e, a, y, r, h, sin, cos, reach, tx, tz)) continue;
+                double clearance = areaEdgeClearance(e, tx, tz);
+                double score = reach + Math.min(clearance, 3.0) * 0.9 - Math.abs(offset) * 0.35;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestX = tx;
+                    bestZ = tz;
+                }
+                break;
             }
         }
+        if (bestScore > Double.NEGATIVE_INFINITY) {
+            flow.targetX = bestX;
+            flow.targetZ = bestZ;
+            a.goalProgressTick = tick;
+            return true;
+        }
         return false;
+    }
+
+    private static boolean clearForwardAreaRay(CrowdData.Emitter e, Agent a, double y, double r, double h,
+                                               double sin, double cos, double reach, double tx, double tz) {
+        double interior = r + 0.35;
+        double edgeMargin = PathBranches.inside(e, a.x, a.z, interior) ? interior : r;
+        if (!CrowdBounds.segment(e, a.x, a.z, tx, tz, edgeMargin)) return false;
+        if (InvertedZones.inside(e, tx, y, tz, r) || InvertedZones.blocksSegment(e, a.x, y, a.z, tx, tz, r)) return false;
+        if (PointInfluence.aversionAt(e, tx, y, tz) != null) return false;
+        double probe = Math.min(reach, 2.5);
+        double px = a.x + sin * probe, pz = a.z + cos * probe;
+        return Double.isFinite(trace(a.x, y, a.z, px, pz, r, h, e.ground, null));
+    }
+
+    private static double areaEdgeClearance(CrowdData.Emitter e, double x, double z) {
+        var polygon = NodeGeometry.polygon(e);
+        if (polygon != null && polygon.size() >= 3) {
+            double best = Double.POSITIVE_INFINITY;
+            int n = polygon.size();
+            for (int i = 0; i < n; i++) {
+                double[] p0 = polygon.get(i), p1 = polygon.get((i + 1) % n);
+                double dx = p1[0] - p0[0], dz = p1[2] - p0[2];
+                double len2 = dx * dx + dz * dz;
+                double t = len2 < 1e-8 ? 0 : Math.clamp(((x - p0[0]) * dx + (z - p0[2]) * dz) / len2, 0, 1);
+                best = Math.min(best, Math.hypot(x - (p0[0] + t * dx), z - (p0[2] + t * dz)));
+            }
+            return best;
+        }
+        if (e.a != null && e.b != null) {
+            double left = x - Math.min(e.a[0], e.b[0]), right = Math.max(e.a[0], e.b[0]) - x;
+            double near = z - Math.min(e.a[2], e.b[2]), far = Math.max(e.a[2], e.b[2]) - z;
+            return Math.min(Math.min(left, right), Math.min(near, far));
+        }
+        return 0;
     }
 
     private static void pauseOrTurnFromWall(CrowdData.Emitter row, Agent actor, double radius, double height,
@@ -4260,9 +5330,9 @@ public final class CrowdNavigation {
             a.renderX=a.track[from]+(a.track[to]-a.track[from])*u;
             a.renderY=a.track[from+1]+(a.track[to+1]-a.track[from+1])*u;
             a.renderZ=a.track[from+2]+(a.track[to+2]-a.track[from+2])*u;
-            if(!a.facingPlayer)a.renderYaw=a.fromYaw+(a.toYaw-a.fromYaw)*t;
+            if(!a.facingPlayer){double dyaw=Math.atan2(Math.sin(a.toYaw-a.fromYaw),Math.cos(a.toYaw-a.fromYaw));a.renderYaw=a.fromYaw+dyaw*t;}
         }
-        if(!a.facingPlayer&&a.lookDuration>0){double t=Math.max(0,Math.min(1,(time-a.lookStart)/a.lookDuration));double eased=t*t*(3-2*t);a.renderYaw=a.lookFrom+(a.lookTo-a.lookFrom)*eased;}
+        if(!a.facingPlayer&&a.lookDuration>0){double t=Math.max(0,Math.min(1,(time-a.lookStart)/a.lookDuration));double eased=t*t*(3-2*t);double ldy=Math.atan2(Math.sin(a.lookTo-a.lookFrom),Math.cos(a.lookTo-a.lookFrom));a.renderYaw=a.lookFrom+ldy*eased;}
         double moved=Math.hypot(a.renderX-previousX,a.renderZ-previousZ);
         double dt=Double.isNaN(a.clock)?0:Math.max(0,Math.min(.1,time-a.clock));
         if (a.facingPlayer && dt > 0) {
@@ -4313,6 +5383,520 @@ public final class CrowdNavigation {
         actor.gazeYaw = CrowdFlow.rotate(from, Math.atan2(dx, dz), 6 * dt);
     }
 
+    private static void planFromServerSnapshot(CrowdData.Emitter e, Group group, Vec3 camera, double time, long tick,
+                                               ServerGroupSnapshot snap, List<CrowdSampler.Ghost> out) {
+        if (!group.agents.isEmpty()) {
+            group.agents.entrySet().removeIf(entry -> !snap.alive().containsKey(entry.getKey()));
+        }
+        double view = WorldSystem.visibleRadius + 8.0;
+        double viewSq = view * view;
+        double bodyRadius = NodeGeometry.bodyRadius(e);
+        Minecraft mc = Minecraft.getInstance();
+        boolean singleplayer = mc.getSingleplayerServer() != null;
+        int localPlayerId = mc.player == null ? Integer.MIN_VALUE : mc.player.getId();
+        for (SyncedActor sa : snap.alive().values()) {
+            int idx = sa.index();
+            if (isRagdolled(e, idx)) continue;
+            double cdx = sa.x() - camera.x, cdz = sa.z() - camera.z;
+            if (cdx * cdx + cdz * cdz > viewSq) {
+                Agent hidden = group.agents.get(idx);
+                if (hidden != null) hidden.hidden = true;
+                continue;
+            }
+            var seedGhost = new CrowdSampler.Ghost(sa.x(), sa.y(), sa.z(), sa.yaw(),
+                    (float) e.alpha, (float) e.size, e.color, idx, 0, 0);
+            Agent existing = group.agents.get(idx);
+            if (!loaded(sa.x(), sa.z(), bodyRadius)) {
+                remoteActor(group, seedGhost, existing);
+                continue;
+            }
+            Agent a = getOrCreateExternalAgent(e, group, seedGhost, sa.x(), sa.y(), sa.z(), sa.yaw());
+            a.remote = false;
+            boolean meleeSwing = false;
+            if (sa.aggro()) {
+                a.aggroPlayer = sa.aggroTarget();
+                a.aggroUntil = tick + 40;
+                if (resolveTargetPosition(mc, sa.aggroTarget())) {
+                    double dx = TARGET_XYZ[0] - sa.x(), dy = TARGET_XYZ[1] - sa.y(), dz = TARGET_XYZ[2] - sa.z();
+                    double distXZ = Math.hypot(dx, dz);
+                    a.facingPlayer = true;
+                    a.playerX = TARGET_XYZ[0];
+                    a.playerZ = TARGET_XYZ[2];
+                    boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, idx);
+                    boolean allowClientGun = armed && (singleplayer || localPlayerId == sa.aggroTarget());
+                    if (allowClientGun && distXZ <= 28.0) {
+                        processGunnerAttack(e, a, idx, idx & 3, sa.aggroTarget(), distXZ, dy, tick);
+                    } else if (!armed && distXZ <= 2.65 && Math.abs(dy) <= 2.8 && tick >= a.attackCooldown) {
+                        a.attackCooldown = tick + 18;
+                        meleeSwing = true;
+                    }
+                }
+            } else {
+                a.aggroUntil = Long.MIN_VALUE;
+                a.facingPlayer = false;
+                a.aimUntil = 0;
+            }
+            syncExternalPose(a, sa.x(), sa.y(), sa.z(), sa.yaw(), sa.speed(), time, tick, sa.hurt(), meleeSwing);
+            out.add(pose(a, seedGhost));
+            group.activeCount++;
+        }
+    }
+
+    private static Agent getOrCreateExternalAgent(CrowdData.Emitter e, Group group, CrowdSampler.Ghost g,
+                                                  double x, double y, double z, float yaw) {
+        Agent a = group.agents.get(g.idx());
+        if (a == null) {
+            a = new Agent();
+            a.owner = group;
+            var body = new CrowdSpacing.Body(((long) e.id.hashCode() << 32) ^ g.idx());
+            body.radius = radius(e, g);
+            body.height = height(e, g);
+            a.body = body;
+            a.interactionStyle = CrowdPace.style(g.idx());
+            a.flow = PathBranches.create(e, g.idx());
+            a.x = a.fx = a.renderX = x;
+            a.y = a.fy = a.renderY = y;
+            a.z = a.fz = a.renderZ = z;
+            a.yaw = a.renderYaw = a.fromYaw = a.toYaw = yaw;
+            a.finalSet = true;
+            a.displayed = true;
+            a.turnSide = (g.idx() & 1) == 0 ? 1 : -1;
+            group.agents.put(g.idx(), a);
+        }
+        return a;
+    }
+
+    /** Smoothly interpolates an external server/entity actor without reading shared SWEEP state. */
+    private static void syncExternalPose(Agent a, double nx, double ny, double nz,
+                                         float targetYaw, double speedHint, double time, long tick,
+                                         boolean hurt, boolean swing) {
+        a.seen = tick;
+        a.active = true;
+        a.hidden = false;
+        a.frozen = null;
+        a.tick = tick;
+        if (a.aggroUntil < tick) a.facingPlayer = false;
+        a.standing = false;
+        a.lookDuration = 0;
+        if (hurt) a.hurtUntil = tick + 4;
+        if (swing) a.swingUntil = tick + 12;
+        display(a, time);
+
+        boolean sameGoal = Math.abs(nx - a.fx) < 1e-4 && Math.abs(ny - a.fy) < 1e-4 && Math.abs(nz - a.fz) < 1e-4;
+        if (sameGoal && motionPending(a, time)) {
+            a.x = a.fx;
+            a.y = a.fy;
+            a.z = a.fz;
+            registerBody(a);
+            SPACING.reserve(a.body, a.fx, a.fz);
+            return;
+        }
+
+        double curX = a.renderX, curY = a.renderY, curZ = a.renderZ;
+        double dx = nx - curX, dy = ny - curY, dz = nz - curZ;
+        double distXZ = Math.hypot(dx, dz);
+        double dist3D = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        a.fx = nx;
+        a.fy = ny;
+        a.fz = nz;
+
+        if (dist3D > 6.0) {
+            a.x = a.renderX = nx;
+            a.y = a.renderY = ny;
+            a.z = a.renderZ = nz;
+            a.yaw = a.renderYaw = a.fromYaw = a.toYaw = targetYaw;
+            a.trackCount = 0;
+            a.stepMotion = false;
+            a.move = 0;
+        } else if (dist3D > 0.005) {
+            if (a.track == null || a.track.length < 6) {
+                a.track = new double[6];
+                a.lengths = new double[2];
+            }
+            a.trackCount = 2;
+            a.track[0] = curX; a.track[1] = curY; a.track[2] = curZ;
+            a.track[3] = nx;   a.track[4] = ny;   a.track[5] = nz;
+            a.lengths[0] = 0.0;
+            a.lengths[1] = dist3D;
+            a.stepMotion = Math.abs(dy) > 0.08;
+            a.transitionStart = time;
+            a.transitionDuration = 0.056;
+            double deltaYaw = Math.atan2(Math.sin(targetYaw - a.renderYaw), Math.cos(targetYaw - a.renderYaw));
+            a.fromYaw = a.renderYaw;
+            a.toYaw = a.renderYaw + deltaYaw;
+            a.flow.heading = a.toYaw;
+            a.runEffort = speedHint > 4.0 ? Math.clamp((speedHint - 3.6) * 0.45, 0.25, 1.0) : 0.0;
+        } else {
+            a.trackCount = 0;
+            a.stepMotion = false;
+            double deltaYaw = Math.atan2(Math.sin(targetYaw - a.renderYaw), Math.cos(targetYaw - a.renderYaw));
+            a.fromYaw = a.renderYaw;
+            a.toYaw = a.renderYaw + deltaYaw;
+            a.renderYaw = a.renderYaw + deltaYaw * 0.35;
+            a.flow.heading = targetYaw;
+            a.runEffort = 0.0;
+        }
+
+        a.x = a.fx;
+        a.y = a.fy;
+        a.z = a.fz;
+        registerBody(a);
+        SPACING.reserve(a.body, a.fx, a.fz);
+    }
+
+    private static boolean resolveTargetPosition(Minecraft mc, int targetId) {
+        if (targetLookupHook != null && targetLookupHook.locate(targetId, TARGET_XYZ)) {
+            return true;
+        }
+        if (mc != null && mc.level != null && mc.level.getEntity(targetId) instanceof Player p && p.isAlive() && !p.isSpectator()) {
+            Vec3 pos = playerPosition(p);
+            TARGET_XYZ[0] = pos.x;
+            TARGET_XYZ[1] = pos.y;
+            TARGET_XYZ[2] = pos.z;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean chaseAndAttackPlayer(Minecraft mc, CrowdData.Emitter e, Agent a, int index,
+                                                double r, double h, long tick, double time, double dt) {
+        if (!resolveTargetPosition(mc, a.aggroPlayer)) {
+            a.aggroUntil = Long.MIN_VALUE;
+            return false;
+        }
+        double tx = TARGET_XYZ[0] - a.x, ty = TARGET_XYZ[1] - a.y, tz = TARGET_XYZ[2] - a.z;
+        double distSq = tx * tx + ty * ty + tz * tz;
+        boolean nonPlayerTarget = mc.player == null || mc.player.getId() != a.aggroPlayer;
+        if (distSq > 40.0 * 40.0 || (nonPlayerTarget && !targetInRegionRange(e, TARGET_XYZ[0], TARGET_XYZ[2]) && distSq > 36.0)) {
+            a.aggroUntil = Long.MIN_VALUE;
+            return false;
+        }
+        double distXZ = Math.hypot(tx, tz);
+        double dx = distXZ > 1e-5 ? tx / distXZ : 0.0;
+        double dz = distXZ > 1e-5 ? tz / distXZ : 1.0;
+        double faceYaw = distXZ > 1e-4 ? Math.atan2(dx, dz) : a.renderYaw;
+        boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, index);
+        if (armed && distXZ <= 28.0) {
+            boolean hasLos = processGunnerAttack(e, a, index, index & 3, a.aggroPlayer, distXZ, ty, tick);
+            boolean moved;
+            if (!hasLos) {
+                if (distXZ <= 2.1) {
+                    a.trackCount = 0;
+                    a.stepMotion = false;
+                    a.fx = a.x; a.fy = a.y; a.fz = a.z;
+                    moved = true;
+                } else {
+                    moved = escapeSteer(e, a, index, r, h, dx, dz, 0.0, 2.25, time, dt);
+                }
+            } else if (distXZ < 5.5) {
+                moved = escapeSteer(e, a, index, r, h, -dx, -dz, 0.0, 1.35, time, dt);
+            } else if (distXZ <= 15.0) {
+                a.trackCount = 0;
+                a.stepMotion = false;
+                a.fx = a.x; a.fy = a.y; a.fz = a.z;
+                moved = true;
+            } else {
+                moved = escapeSteer(e, a, index, r, h, dx, dz, 0.0, 1.45, time, dt);
+            }
+            faceFormationMember(a, faceYaw);
+            return moved;
+        }
+        if (distXZ <= 3.15 && Math.abs(ty) <= 2.8) {
+            a.trackCount = 0;
+            a.stepMotion = false;
+            a.fx = a.x;
+            a.fy = a.y;
+            a.fz = a.z;
+            faceFormationMember(a, faceYaw);
+            if (tick >= a.attackCooldown) {
+                a.attackCooldown = tick + 16;
+                a.swingUntil = tick + 12;
+                if (aggroStrikeHook != null) {
+                    aggroStrikeHook.onStrike(a.aggroPlayer, dx, dz, 3.5f);
+                }
+            }
+            return true;
+        }
+        double goalDx = dx, goalDz = dz;
+        if (distXZ > 3.15 && distXZ < 5.8) {
+            double spread = ((index % 3) - 1) * 0.42;
+            goalDx = dx - dz * spread;
+            goalDz = dz + dx * spread;
+            double glen = Math.hypot(goalDx, goalDz);
+            if (glen > 1e-5) { goalDx /= glen; goalDz /= glen; }
+        }
+        double speed = Math.clamp(CrowdSpeed.pace(e, index) * 1.55, 3.4, 4.7);
+        a.runEffort = 0.90;
+        boolean moved = escapeSteer(e, a, index, r, h, goalDx, goalDz, 0.0, speed, time, dt);
+        faceFormationMember(a, faceYaw);
+        if (!moved && distXZ <= 3.25 && Math.abs(ty) <= 2.8 && tick >= a.attackCooldown) {
+            a.attackCooldown = tick + 16;
+            a.swingUntil = tick + 12;
+            if (aggroStrikeHook != null) {
+                aggroStrikeHook.onStrike(a.aggroPlayer, dx, dz, 3.5f);
+            }
+            return true;
+        }
+        return moved;
+    }
+
+    private static boolean fleeFromDeath(CrowdData.Emitter e, Agent a, int index, double r, double h,
+                                         double fleeX, double fleeZ, double intensity, double time, double dt) {
+        double len = Math.hypot(fleeX, fleeZ);
+        if (len < 1e-6) return false;
+        if (simulationTick >= a.panicBiasUntil) {
+            long seed = (index * 1103515245L + simulationTick * 12345L) & 1023L;
+            a.panicBias = ((seed / 1023.0) - 0.5) * 1.45;
+            a.panicBiasUntil = simulationTick + 24 + (index & 15);
+        }
+        double speed = Math.clamp(3.0 + intensity * 1.65, 3.0, 4.65);
+        a.runEffort = Math.max(a.runEffort, Math.clamp(intensity * 1.1, 0.45, 1.0));
+        return escapeSteer(e, a, index, r, h, fleeX / len, fleeZ / len, a.panicBias, speed, time, dt);
+    }
+
+    private static boolean panicFleeFromPlayer(Minecraft mc, CrowdData.Emitter e, Agent a, int index,
+                                               double r, double h, long tick, double time, double dt) {
+        if (!resolveTargetPosition(mc, a.aggroPlayer)) {
+            a.aggroUntil = Long.MIN_VALUE;
+            return false;
+        }
+        double ax = a.x - TARGET_XYZ[0];
+        double ay = a.y - TARGET_XYZ[1];
+        double az = a.z - TARGET_XYZ[2];
+        double dist3D = Math.sqrt(ax * ax + ay * ay + az * az);
+        if (dist3D > 42.0) {
+            a.aggroUntil = Long.MIN_VALUE;
+            return false;
+        }
+        if (Math.hypot(ax, az) < 1e-4) {
+            double ang = (index * 2.3999632297);
+            ax = Math.sin(ang);
+            az = Math.cos(ang);
+        }
+        // Periodically vary scatter bias within +-54 deg so attacked crowds scatter in different directions while staying away
+        if (tick >= a.panicBiasUntil) {
+            long seed = (index * 1103515245L + tick * 12345L) & 1023L;
+            a.panicBias = ((seed / 1023.0) - 0.5) * 1.90;
+            a.panicBiasUntil = tick + 22 + (index & 15);
+        }
+        double speed = Math.clamp(CrowdSpeed.pace(e, index) * 1.65, 3.4, 4.8);
+        a.runEffort = 1.0;
+        return escapeSteer(e, a, index, r, h, ax, az, a.panicBias, speed, time, dt);
+    }
+
+    /**
+     * Corner-proof escape steering with sustained wall-tangent latch and forward corridor lookahead,
+     * keeping NPCs moving freely around walls and out of corners instead of oscillating.
+     */
+    private static boolean escapeSteer(CrowdData.Emitter e, Agent a, int index, double r, double h,
+                                       double awayX, double awayZ, double scatterBias,
+                                       double speed, double time, double dt) {
+        double len = Math.hypot(awayX, awayZ);
+        if (len < 1e-6) return false;
+        double desiredHeading = Math.atan2(awayX, awayZ) + scatterBias;
+        var inverted = InvertedZones.steer(e, a.x, a.y, a.z, r, awayX, awayZ,
+                simulationTick <= a.invertedSideUntil ? a.invertedSide : 0, index);
+        if (inverted != null) {
+            desiredHeading = inverted.heading();
+            a.invertedSide = inverted.side();
+            a.invertedSideUntil = simulationTick + 24;
+        }
+        double step = speed * dt;
+        double lookahead = Math.max(1.05, step * 3.0);
+        a.facingPlayer = false;
+        a.standing = false;
+        a.lookDuration = 0;
+        a.escapeRunning = true;
+
+        int side = (a.sideUntil >= simulationTick && a.turnSide != 0)
+                ? a.turnSide : ((index & 1) == 0 ? 1 : -1);
+
+        // Break corner/equilibrium clumps if a fleeing walker fails to make progress
+        if (simulationTick - a.escapeStallTick >= 8) {
+            if (Double.isFinite(a.lastEscapeX) && Math.hypot(a.x - a.lastEscapeX, a.z - a.lastEscapeZ) < 0.35) {
+                side = -side;
+                a.turnSide = side;
+                a.sideUntil = simulationTick + 42;
+                a.panicBias = Math.atan2(Math.sin(a.panicBias + side * 1.25), Math.cos(a.panicBias + side * 1.25));
+                a.panicBiasUntil = simulationTick + 26;
+                desiredHeading = Math.atan2(awayX, awayZ) + a.panicBias;
+                a.escapeHeadingUntil = Long.MIN_VALUE;
+            }
+            a.lastEscapeX = a.x;
+            a.lastEscapeZ = a.z;
+            a.escapeStallTick = simulationTick;
+        }
+        SPACING.nearby(a.body, a.x, a.y, a.z, 1.35, NEIGHBORS);
+
+        // If already locked on a wall-tangent exit heading, keep gliding along it while direct path is tight
+        if (simulationTick <= a.escapeHeadingUntil && Double.isFinite(a.escapeHeading)) {
+            boolean directClear = hasLookaheadClearance(e, a, r, h, desiredHeading, step, lookahead);
+            if (!directClear) {
+                double[] latchTry = {a.escapeHeading, a.escapeHeading + side * 0.25, a.escapeHeading - side * 0.25};
+                for (double hTry : latchTry) {
+                    double tx = a.x + Math.sin(hTry) * step;
+                    double tz = a.z + Math.cos(hTry) * step;
+                    double floor = probeEscapeStep(e, a, tx, tz, r, h, true);
+                    if (Double.isFinite(floor)) {
+                        a.fx = tx;
+                        a.fy = floor;
+                        a.fz = tz;
+                        a.flow.heading = hTry;
+                        a.escapeHeading = hTry;
+                        transition(a, time, speed);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        double[] scan = {
+                0,
+                side * 0.48, -side * 0.48,
+                side * 0.96, side * 1.44, side * 1.92, side * 2.40,
+                -side * 0.96, -side * 1.44, -side * 1.92, -side * 2.40,
+                Math.PI
+        };
+
+        // Pass A: Prefer directions clear across step, spacing & 1m+ lookahead (avoids piling at corners)
+        for (double off : scan) {
+            double hTry = desiredHeading + off;
+            double tx = a.x + Math.sin(hTry) * step;
+            double tz = a.z + Math.cos(hTry) * step;
+            double floor = probeEscapeStep(e, a, tx, tz, r, h, true);
+            if (!Double.isFinite(floor)) continue;
+            double px = tx + Math.sin(hTry) * (lookahead - step);
+            double pz = tz + Math.cos(hTry) * (lookahead - step);
+            double farFloor = probeEscapeFloorAt(e, tx, floor, tz, px, pz, r, h);
+            if (Double.isFinite(farFloor)) {
+                if (Math.abs(off) >= 0.45 && Math.abs(off) < 3.0) {
+                    a.turnSide = off >= 0 ? 1 : -1;
+                    a.sideUntil = simulationTick + 42;
+                }
+                a.escapeHeading = hTry;
+                a.escapeHeadingUntil = simulationTick + 24;
+                a.fx = tx;
+                a.fy = floor;
+                a.fz = tz;
+                a.flow.heading = hTry;
+                transition(a, time, speed);
+                return true;
+            }
+        }
+
+        // Pass B: Immediate spaced step in tight corridors
+        double[] tightScan = {
+                side * 1.50, side * 1.05, side * 2.00, side * 2.50,
+                -side * 1.50, -side * 1.05, -side * 2.00, -side * 2.50,
+                Math.PI, side * 0.55, -side * 0.55, 0
+        };
+        for (double off : tightScan) {
+            double hTry = desiredHeading + off;
+            double tx = a.x + Math.sin(hTry) * (step * 0.75);
+            double tz = a.z + Math.cos(hTry) * (step * 0.75);
+            double floor = probeEscapeStep(e, a, tx, tz, r, h, true);
+            if (Double.isFinite(floor)) {
+                if (Math.abs(off) >= 0.50 && Math.abs(off) < 3.0) {
+                    a.turnSide = off >= 0 ? 1 : -1;
+                    a.sideUntil = simulationTick + 42;
+                }
+                a.escapeHeading = hTry;
+                a.escapeHeadingUntil = simulationTick + 20;
+                a.fx = tx;
+                a.fy = floor;
+                a.fz = tz;
+                a.flow.heading = hTry;
+                transition(a, time, speed);
+                return true;
+            }
+        }
+
+        // Pass C: Relax spacing only if completely hemmed in by crowd peers
+        for (double off : tightScan) {
+            double hTry = desiredHeading + off;
+            double tx = a.x + Math.sin(hTry) * (step * 0.65);
+            double tz = a.z + Math.cos(hTry) * (step * 0.65);
+            double floor = probeEscapeStep(e, a, tx, tz, r, h, false);
+            if (Double.isFinite(floor)) {
+                a.escapeHeading = hTry;
+                a.escapeHeadingUntil = simulationTick + 14;
+                a.fx = tx;
+                a.fy = floor;
+                a.fz = tz;
+                a.flow.heading = hTry;
+                transition(a, time, speed);
+                return true;
+            }
+        }
+
+        // Flip committed corner turn side so next tick sweeps opposite exit without falling back to idle flow
+        a.turnSide = -side;
+        a.sideUntil = simulationTick + 42;
+        a.escapeHeading = desiredHeading - side * 2.1;
+        a.escapeHeadingUntil = simulationTick + 14;
+        a.trackCount = 0;
+        a.stepMotion = false;
+        a.fx = a.x;
+        a.fy = a.y;
+        a.fz = a.z;
+        return true;
+    }
+
+    private static boolean hasLookaheadClearance(CrowdData.Emitter e, Agent a, double r, double h,
+                                                 double heading, double step, double lookahead) {
+        double tx = a.x + Math.sin(heading) * step;
+        double tz = a.z + Math.cos(heading) * step;
+        double floor = probeEscapeStep(e, a, tx, tz, r, h, true);
+        if (!Double.isFinite(floor)) return false;
+        double px = tx + Math.sin(heading) * (lookahead - step);
+        double pz = tz + Math.cos(heading) * (lookahead - step);
+        return Double.isFinite(probeEscapeFloorAt(e, tx, floor, tz, px, pz, r, h));
+    }
+
+    private static double probeEscapeStep(CrowdData.Emitter e, Agent a, double tx, double tz, double r, double h, boolean checkSpacing) {
+        if (checkSpacing && !CrowdSpacing.permits(a.body, NEIGHBORS, a.x, a.z, tx - a.x, tz - a.z)) return Double.NaN;
+        if (!PathBranches.insideTravelArea(e, tx, tz, r)
+                && PathBranches.insideTravelArea(e, a.x, a.z, r)) return Double.NaN;
+        double floor = trace(a.x, a.y, a.z, tx, tz, r, h, e.ground, a, true);
+        if (Double.isFinite(floor) && InvertedZones.zoneAt(e, tx, floor, tz, r) == null) return floor;
+        if (world != null && remainingQueries() <= 2) {
+            return directWalkFallback(a.x, a.y, a.z, tx, tz, r, h, e);
+        }
+        return Double.NaN;
+    }
+
+    private static double probeEscapeFloorAt(CrowdData.Emitter e, double fx, double fy, double fz,
+                                             double tx, double tz, double r, double h) {
+        if (!PathBranches.insideTravelArea(e, tx, tz, r)
+                && PathBranches.insideTravelArea(e, fx, fz, r)) return Double.NaN;
+        double floor = trace(fx, fy, fz, tx, tz, r, h, e.ground, null, true);
+        if (Double.isFinite(floor) && InvertedZones.zoneAt(e, tx, floor, tz, r) == null) return floor;
+        if (world != null && remainingQueries() <= 2) {
+            return directWalkFallback(fx, fy, fz, tx, tz, r, h, e);
+        }
+        return Double.NaN;
+    }
+
+    private static double directWalkFallback(double fx, double fy, double fz, double tx, double tz,
+                                             double r, double h, CrowdData.Emitter e) {
+        if (world == null) return Double.NaN;
+        int bx = (int) Math.floor(tx), bz = (int) Math.floor(tz), by = (int) Math.floor(fy + 0.1);
+        for (int dy = 1; dy >= -1; dy--) {
+            BlockPos feet = new BlockPos(bx, by + dy, bz);
+            if (!world.hasChunkAt(feet)) return Double.NaN;
+            BlockPos ground = feet.below();
+            var shape = world.getBlockState(ground).getCollisionShape(world, ground);
+            if (shape.isEmpty()) continue;
+            double floorY = ground.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
+            if (Math.abs(floorY - fy) > 1.05) continue;
+            AABB box = new AABB(tx - r, floorY + 0.04, tz - r, tx + r, floorY + h, tz + r);
+            if (world.noCollision(box) && InvertedZones.zoneAt(e, tx, floorY, tz, r) == null) {
+                return floorY;
+            }
+        }
+        return Double.NaN;
+    }
+
     private static void transition(Agent a,double time,double speed){
         a.trackCount = a.scratchCount;
         if (a.track == null || a.track.length < a.trackCount * 3) {
@@ -4340,7 +5924,8 @@ public final class CrowdNavigation {
             return REMOTE_POSITION;
         }
         Agent actor = group.agents.get(ghost.idx());
-        if (actor == null || actor.hidden || (!actor.freeRoute && !PathBranches.insideTravelArea(e, actor.renderX, actor.renderZ, radius(ghost)))) return null;
+        if (actor == null || actor.hidden || isRagdolled(e, ghost.idx())
+                || (!actor.freeRoute && !PathBranches.insideTravelArea(e, actor.renderX, actor.renderZ, radius(ghost)))) return null;
         actor.output[0] = actor.renderX;
         actor.output[1] = renderY(actor);
         actor.output[2] = actor.renderZ;
@@ -4605,7 +6190,7 @@ public final class CrowdNavigation {
         }
         if (SHOVE_CANDIDATES.isEmpty()) return true;
         double nx = mover.x + dx, nz = mover.z + dz;
-        int used = mover.scratchCount * 3;
+        int used = Math.min(FORMATION_SWEEP.length, Math.max(0, mover.scratchCount * 3));
         System.arraycopy(SWEEP, 0, FORMATION_SWEEP, 0, used);
         boolean shovedAll = true;
         for (var candidate : SHOVE_CANDIDATES) {

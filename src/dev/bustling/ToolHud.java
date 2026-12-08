@@ -50,8 +50,19 @@ public final class ToolHud {
     private static String group(CrowdData.Emitter emitter) {
         if (emitter == null || emitter.id == null || emitter.id.isBlank()) return tr("common.not_selected");
         if (NodeGeometry.inverted(emitter)) return tr("common.area_inverted_id", emitter.id);
-        return InfoPoints.isPoint(emitter) ? tr("point." + InfoPoints.type(emitter).key())
-                : DiffuserData.isDiffuser(emitter) ? tr("common.device") : emitter.id;
+        if (InfoPoints.isPoint(emitter)) return tr("point." + InfoPoints.type(emitter).key());
+        if (DiffuserData.isDiffuser(emitter)) return tr("common.device");
+        int total = WorldSystem.enabled ? WorldSystem.count(emitter) : emitter.count;
+        if (total <= 0) return emitter.id;
+        boolean combat = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        String pop = combat
+                ? tr("common.population_alive", CrowdRagdolls.aliveCount(emitter, total), total)
+                : tr("common.population", total);
+        if (combat && CrowdRagdolls.deadCount(emitter) > 0) {
+            Minecraft mc = Minecraft.getInstance();
+            return emitter.id + " · " + pop + " · " + tr("crowd.respawn_in", CrowdRagdolls.formatRespawnCountdown(mc.level));
+        }
+        return emitter.id + " · " + pop;
     }
 
     private static String status(Minecraft mc, ItemStack item) {

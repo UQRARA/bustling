@@ -30,7 +30,7 @@ final class LayoutSurface {
             var nodes = NodeGeometry.polygon(row);
             var surface = SURFACES.get(row);
             if (surface == null || surface.nodes != nodes) {
-                surface = new Surface(nodes, PolygonTool.triangulate(nodes));
+                surface = new Surface(nodes, triangulatePolygon(nodes));
                 SURFACES.put(row, surface);
             }
             for (int[] triangle : surface.triangles) {
@@ -85,6 +85,52 @@ final class LayoutSurface {
     }
 
     static float renderHeight(double[] point) { return (float)(point[1] + .04); }
+
+    private static List<int[]> triangulatePolygon(List<double[]> nodes) {
+        var triangles = new java.util.ArrayList<int[]>();
+        int count = nodes == null ? 0 : nodes.size();
+        if (count < 3) return triangles;
+        var indices = new java.util.ArrayList<Integer>(count);
+        double area2 = 0;
+        for (int i = 0; i < count; i++) {
+            indices.add(i);
+            double[] a = nodes.get(i), b = nodes.get((i + 1) % count);
+            area2 += a[0] * b[2] - b[0] * a[2];
+        }
+        double sign = area2 >= 0 ? 1.0 : -1.0;
+        while (indices.size() > 3) {
+            boolean clipped = false;
+            int m = indices.size();
+            for (int i = 0; i < m; i++) {
+                int i0 = indices.get((i + m - 1) % m);
+                int i1 = indices.get(i);
+                int i2 = indices.get((i + 1) % m);
+                double[] a = nodes.get(i0), b = nodes.get(i1), c = nodes.get(i2);
+                if (sign * cross(b[0] - a[0], b[2] - a[2], c[0] - b[0], c[2] - b[2]) <= 1e-9) continue;
+                boolean empty = true;
+                for (int j = 0; j < m; j++) {
+                    int idx = indices.get(j);
+                    if (idx == i0 || idx == i1 || idx == i2) continue;
+                    double[] p = nodes.get(idx);
+                    if (pointInTriangleXZ(p[0], p[2], a, b, c, sign)) { empty = false; break; }
+                }
+                if (!empty) continue;
+                triangles.add(new int[]{i0, i1, i2});
+                indices.remove(i);
+                clipped = true;
+                break;
+            }
+            if (!clipped) break;
+        }
+        if (indices.size() == 3) triangles.add(new int[]{indices.get(0), indices.get(1), indices.get(2)});
+        return triangles;
+    }
+
+    private static boolean pointInTriangleXZ(double px, double pz, double[] a, double[] b, double[] c, double sign) {
+        return sign * cross(b[0] - a[0], b[2] - a[2], px - a[0], pz - a[2]) >= -1e-9
+                && sign * cross(c[0] - b[0], c[2] - b[2], px - b[0], pz - b[2]) >= -1e-9
+                && sign * cross(a[0] - c[0], a[2] - c[2], px - c[0], pz - c[2]) >= -1e-9;
+    }
 
     private static double cross(double ax, double az, double bx, double bz) { return ax * bz - az * bx; }
 }

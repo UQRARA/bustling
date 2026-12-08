@@ -158,6 +158,11 @@ final class MapPlannerScreen extends UiScreen {
                 label.isEmpty(), false, press).accent(accent));
     }
 
+    UiButton toggleButton(int x, int y, int w, String label, int icon, UiButton.Press press) {
+        return addRenderableWidget(new UiButton(x, y, w, 17, label, icon, UiButton.Style.ROW,
+                false, true, press).accent(accent));
+    }
+
     void addOption(UiValue option) { addRenderableWidget(option); }
 
     void resetSidebarScroll() { sidebarScroll = 0; }
@@ -427,7 +432,7 @@ final class MapPlannerScreen extends UiScreen {
         var row = selectedGroup();
         if (row == null || !ClientCrowdStore.planningReady() || minecraft.level != world) return;
         operation.accept(row);
-        row.applyDensity();
+        if (!NodeGeometry.inverted(row)) row.applyDensity();
         CrowdData.save();
         refreshPreview();
     }
@@ -624,6 +629,15 @@ final class MapPlannerScreen extends UiScreen {
                 : preview != null && preview.branchAt != null ? tr(drawing() ? "planner.branch_draw" : "planner.branch_shared")
                 : mode == Mode.SELECT && draft != null && draft.original != null ? tr("planner.selected_tip")
                 : mode == Mode.SELECT ? tr("planner.controls") : tr("planner.draw_tip");
+        if (preview != null && !DiffuserData.isDiffuser(preview) && !InfoPoints.isPoint(preview) && !NodeGeometry.inverted(preview)) {
+            int total = WorldSystem.enabled ? WorldSystem.count(preview) : preview.count;
+            if (total > 0) {
+                String pop = WorldSystem.ragdollCombat
+                        ? tr("common.population_alive", CrowdRagdolls.aliveCount(preview, total), total)
+                        : tr("common.population", total);
+                text = pop + " · " + text;
+            }
+        }
         int y = py(panelH - 13);
         int w = panelW - 12;
         if (overMap(mx, my)) {

@@ -19,6 +19,7 @@ import org.joml.Vector3dc;
 
 /** Optional access to Sable's plot identity and coordinate transforms. */
 final class SablePlots {
+    static volatile java.util.function.Predicate<String> clientCompatDisabled = id -> false;
     private static final System.Logger LOGGER = System.getLogger("Bustling");
 
     record Frame(Vector3dc position, Vector3dc pivot, Quaterniondc rotation, Vector3dc scale, Matrix3dc axes) {
@@ -70,7 +71,7 @@ final class SablePlots {
 
     private SablePlots() {}
 
-    static boolean available() { return Api.INSTANCE != null; }
+    static boolean available() { return Api.INSTANCE != null && !clientCompatDisabled.test("sable"); }
     static boolean collisionAvailable() { return available() && Queries.INSTANCE != null; }
 
     static UUID plotAt(Level level, double x, double z) {
@@ -186,7 +187,8 @@ final class SablePlots {
         }
 
         private static Api find() {
-            if (!ModList.get().isLoaded("sable")) return null;
+            var mods = ModList.get();
+            if (mods == null || !mods.isLoaded("sable")) return null;
             try {
                 return new Api();
             } catch (ReflectiveOperationException | LinkageError failure) {

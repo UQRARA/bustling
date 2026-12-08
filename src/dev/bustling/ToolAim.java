@@ -32,9 +32,12 @@ public final class ToolAim {
             Player player = mc.player;
             String dimension = mc.level.dimension().location().toString();
             Vec3 solid = ClientOnly.raycast(player, REACH);
-            CrowdData.Emitter diffuser = DiffuserClient.target(dimension, player.getEyePosition(),
-                    player.getViewVector(1), solid);
             boolean deleting = selectionMode() == ToolConfig.Mode.DELETE;
+            boolean targetsDiffuser = deleting || ToolItems.isObject(player.getMainHandItem())
+                    || ToolItems.isCopy(player.getMainHandItem());
+            CrowdData.Emitter diffuser = targetsDiffuser
+                    ? DiffuserClient.target(dimension, player.getEyePosition(), player.getViewVector(1), solid)
+                    : null;
             Vec3 hit = deleting && diffuser != null ? solid : layoutRay(player, REACH);
             CrowdData.Emitter shape = diffuser == null ? shapeAt(dimension, hit, deleting) : null;
             preview = new Preview(hit, diffuser, shape);
@@ -111,7 +114,7 @@ public final class ToolAim {
     public static CrowdData.Emitter highlightShape(double[] point) {
         Minecraft mc = Minecraft.getInstance();
         if (!isDrawing(mc)) {
-            return mc.level == null || point == null || activeTool(mc) == ToolItems.Kind.POINT ? null
+            return mc.level == null || point == null || activeTool(mc) != ToolItems.Kind.COPY ? null
                     : shapeAt(mc.level.dimension().location().toString(), new Vec3(point[0], point[1], point[2]), false);
         }
         if (selectionMode() == ToolConfig.Mode.NODES) return NodeTool.highlight(mc);
@@ -120,7 +123,7 @@ public final class ToolAim {
 
     public static CrowdData.Emitter deletionHighlight() {
         Minecraft mc = Minecraft.getInstance();
-        return isDrawing(mc) ? current(mc).shape() : null;
+        return isDrawing(mc) && selectionMode() == ToolConfig.Mode.DELETE ? current(mc).shape() : null;
     }
 
     public static CrowdData.Emitter editingSelection() {

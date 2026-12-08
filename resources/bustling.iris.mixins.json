@@ -16,7 +16,8 @@
     "NodeMouseMixin",
     "NodeAttackMixin",
     "EditorMouseMixin",
-    "EditorKeyboardMixin"
+    "EditorKeyboardMixin",
+    "ClientExplosionMixin"
   ],
   "injectors": {
     "defaultRequire": 0

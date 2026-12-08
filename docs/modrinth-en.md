@@ -21,4 +21,4 @@ Requires **Minecraft Java Edition 1.21.1** and **NeoForge 21.1.x**. In multiplay
 
 **Optional integration.** With **Yes Steve Model 2.6.5** installed, available YSM models can be selected from the skin pack picker in the Object Editor.
 
-[Download Beta 26](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.26)
+[Download 0.18.0](https://github.com/UQRARA/bustling/releases/tag/v0.18.0)

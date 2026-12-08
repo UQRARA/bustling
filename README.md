@@ -4,7 +4,7 @@
 
 为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.21.1 · NeoForge 21.1.x**。
 
-[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 0.18.0](https://github.com/UQRARA/bustling/releases/tag/v0.18.0) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 
