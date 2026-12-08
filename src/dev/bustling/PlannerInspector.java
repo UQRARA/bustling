@@ -15,7 +15,7 @@ final class PlannerInspector {
     private final MapPlannerScreen screen;
     private final List<Field> fields = new ArrayList<>();
     private final int x, y, width;
-    private final UiButton geometry, objects, appearance, entities, ground, previous, next, device;
+    private final UiButton geometry, objects, appearance, entities, ground, previous, next, device, invertedBtn;
     private final UiValue weight;
     private boolean objectPage;
     private int modelIndex;
@@ -32,6 +32,8 @@ final class PlannerInspector {
                 .tip(tr("common.editor"));
         int row = y + 55;
         device = screen.button(x, y + FIRST_ROW, width, tr("common.device"), UiIcons.DIFFUSER, screen::openDeviceSettings);
+        invertedBtn = screen.toggleButton(x, y + 166, width, tr("common.area_inverted"), UiIcons.MODE_AREA, this::toggleInverted)
+                .tip(tr("tool.inverted_tip"));
         appearance = screen.button(x, y + FIRST_ROW, width, tr("edit.white"), UiIcons.APPEARANCE_SKIN, this::toggleAppearance);
         entities = screen.button(x, y + 62, width, tr("planner.entity_settings"), UiIcons.MODE_WALK, screen::openObjectSettings);
         ground = screen.button(x, y + 42, width, tr("edit.include"), UiIcons.GROUND,
@@ -76,6 +78,17 @@ final class PlannerInspector {
 
     void layoutPage() { page(false); }
 
+    private void toggleInverted() {
+        var row = screen.selectedGroup();
+        if (row == null || !ClientCrowdStore.planningReady() || row.isLine() || NodeGeometry.openBoundary(row)) return;
+        boolean next = !NodeGeometry.inverted(row);
+        screen.updateGroup(target -> AreaPlacement.setInverted(target, next));
+        if (next) objectPage = false;
+        ToolSounds.invertedMode(next);
+        ToolHud.notify(tr(next ? "notice.inverted_on" : "notice.inverted_off"));
+        screen.updateControls();
+    }
+
     private void toggleAppearance() {
         var row = screen.selectedGroup();
         if (row != null && ClientCrowdStore.planningReady()) {
@@ -109,6 +122,7 @@ final class PlannerInspector {
     void sync(boolean node) {
         var row = screen.selectedGroup();
         boolean inverted = row != null && !node && NodeGeometry.inverted(row);
+        boolean canInvert = row != null && !node && !row.isLine() && !DiffuserData.isDiffuser(row) && !NodeGeometry.openBoundary(row);
         boolean layoutSelected = row != null && !node && !DiffuserData.isDiffuser(row) && !inverted;
         boolean groupSelected = row != null && !node && !inverted;
         boolean objectControls = groupSelected && objectPage;
@@ -117,6 +131,9 @@ final class PlannerInspector {
         geometry.setSelected(!objectPage);
         objects.setSelected(objectPage);
         screen.placeSidebarWidget(device, y + FIRST_ROW, groupSelected && !objectPage && DiffuserData.isDiffuser(row));
+        screen.placeSidebarWidget(invertedBtn, inverted ? y + FIRST_ROW : y + 166, canInvert && (inverted || !objectPage));
+        invertedBtn.setSelected(inverted);
+        invertedBtn.active = ready;
         screen.placeSidebarWidget(appearance, y + FIRST_ROW, objectControls);
         screen.placeSidebarWidget(ground, y + 42, objectControls);
         screen.placeSidebarWidget(entities, y + 62, objectControls);
@@ -141,7 +158,8 @@ final class PlannerInspector {
     void draw(GuiGraphics g) {
         var row = screen.selectedGroup();
         if (row != null && NodeGeometry.inverted(row) && !geometry.visible) {
-            UiKit.text(g, screen.fit(tr("edit.inverted_locked"), width), x, y + 6, UiTheme.muted);
+            int hintY = invertedBtn.visible ? invertedBtn.getY() + 23 : y + 6;
+            UiKit.text(g, screen.fit(tr("edit.inverted_locked"), width), x, hintY, UiTheme.muted);
             return;
         }
         if (previous.visible || weight.visible) {

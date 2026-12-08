@@ -79,7 +79,7 @@ final class XaeroPlannerSource {
         this.tick = now;
         tiles.clear();
         requested.values().removeIf(time -> time <= now);
-        if (api != null) {
+        if (api != null && !WorldSystem.isCompatDisabled("xaeroworldmap")) {
             try {
                 Object session = api.currentSession.invoke(null);
                 if (session != null && Boolean.TRUE.equals(api.usable.invoke(session))) {

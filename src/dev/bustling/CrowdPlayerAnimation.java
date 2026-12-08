@@ -117,11 +117,44 @@ final class CrowdPlayerAnimation {
                 - breath * .024f * idleScale * sittingIdle;
         float idleArmSpread = ((child ? .045f : .022f) + .035f * (.5f + .5f * breath)) * idleScale * idleWeight + .03f * gesture;
 
-        model.rightArm.xRot = (armSwing - .20f * run) * onFoot + idleArmR - .14f * seat - (.44f - .06f * sway * walk) * ride
-                + (breastStroke + swimStroke) * water + (.05f + .018f * breath) * sleep;
-        model.leftArm.xRot = (-armSwing - .20f * run) * onFoot + idleArmL - .14f * seat - (.44f + .06f * sway * walk) * ride
-                + (breastStroke - swimStroke) * water + (.05f - .014f * breath) * sleep;
-        model.rightArm.zRot = ((inFormation ? .035f : child ? .095f : .052f) + (child ? .055f : .030f) * walk + .018f * sway * walk) * onFoot
+        float strikeSwing = row == null ? 0f : CrowdNavigation.aggroSwing(row, ghost.idx());
+        boolean holdingGun = row != null && CrowdNavigation.isHoldingGun(row, ghost.idx());
+        boolean reloadingGun = holdingGun && CrowdNavigation.isReloadingGun(row, ghost.idx());
+        boolean aimingGun = holdingGun && !reloadingGun && CrowdNavigation.isAimingGun(row, ghost.idx());
+        float originalArmRY = model.rightArm.yRot;
+        float originalArmLY = model.leftArm.yRot;
+
+        if (aimingGun) {
+            float recoil = strikeSwing > 0f ? -0.22f * (float)Math.sin(strikeSwing * Math.PI) : 0f;
+            model.rightArm.xRot = -1.52f + recoil;
+            model.leftArm.xRot = -1.42f + recoil * 0.5f;
+            model.rightArm.yRot = -0.10f;
+            model.leftArm.yRot = 0.46f;
+        } else if (reloadingGun) {
+            float cyc = (float)Math.sin(time * 9.5 + phase);
+            model.rightArm.xRot = -0.98f;
+            model.rightArm.yRot = -0.45f;
+            model.leftArm.xRot = -1.18f + 0.25f * cyc;
+            model.leftArm.yRot = 0.65f;
+        } else if (holdingGun) {
+            float walkCarry = armSwing * 0.16f * onFoot;
+            model.rightArm.xRot = -0.78f + walkCarry + idleArmR * 0.35f;
+            model.leftArm.xRot = -0.88f + walkCarry + idleArmL * 0.35f;
+            model.rightArm.yRot = -0.25f;
+            model.leftArm.yRot = 0.58f;
+        } else if (strikeSwing > 0f) {
+            float s = 1f - strikeSwing;
+            model.rightArm.xRot = -2.25f + 2.35f * s;
+            model.rightArm.yRot = -0.25f + 0.35f * s;
+            model.leftArm.xRot = -0.55f * (float)Math.sin(strikeSwing * Math.PI);
+        } else {
+            model.rightArm.xRot = (armSwing - .20f * run) * onFoot + idleArmR - .14f * seat - (.44f - .06f * sway * walk) * ride
+                    + (breastStroke + swimStroke) * water + (.05f + .018f * breath) * sleep;
+            model.leftArm.xRot = (-armSwing - .20f * run) * onFoot + idleArmL - .14f * seat - (.44f + .06f * sway * walk) * ride
+                    + (breastStroke - swimStroke) * water + (.05f - .014f * breath) * sleep;
+        }
+        model.rightArm.zRot = (!holdingGun && strikeSwing > 0f) ? 0.18f
+                : ((inFormation ? .035f : child ? .095f : .052f) + (child ? .055f : .030f) * walk + .018f * sway * walk) * onFoot
                 + idleArmSpread + .07f * legSeat + (.14f + .14f * swim) * water + .045f * sleep;
         model.leftArm.zRot = -model.rightArm.zRot + .025f * gesture;
         model.rightLeg.xRot = -legSwing * onFoot + swayIdle * .055f * idleScale * idleWeight - 1.414f * legSeat + .32f * stride * swim * water + .02f * sleep;
@@ -171,6 +204,8 @@ final class CrowdPlayerAnimation {
             model.hat.xRot = originalHatX;
             model.hat.yRot = originalHatY;
             model.hat.zRot = originalHatZ;
+            model.rightArm.yRot = originalArmRY;
+            model.leftArm.yRot = originalArmLY;
             pose.popPose();
         }
         // Render mount after the player's VertexConsumer finishes so BufferSource doesn't flush it early.

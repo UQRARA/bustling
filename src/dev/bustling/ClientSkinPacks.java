@@ -73,6 +73,14 @@ public final class ClientSkinPacks {
         return revision;
     }
 
+    static int loadedSkinCount() {
+        int n = 0;
+        for (var p : LOCAL.values()) n += p.skins().size();
+        for (var p : SERVER.values()) n += p.skins().size();
+        for (var p : EXAMPLES.values()) n += p.skins().size();
+        return n;
+    }
+
     static boolean loading() {
         return loading;
     }

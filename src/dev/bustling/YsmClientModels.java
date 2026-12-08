@@ -15,6 +15,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Marker;
@@ -56,7 +57,8 @@ public final class YsmClientModels {
     }
 
     private static final class CrowdPlayer extends RemotePlayer {
-        boolean floating, sitting;
+        boolean floating, sitting, hadGunSynced, wasAiming, wasFiring, wasReloading, wasSwinging;
+        long lastSwingUntil = Long.MIN_VALUE;
         double strideCadence = 1;
 
         CrowdPlayer(ClientLevel level) {
@@ -122,7 +124,7 @@ public final class YsmClientModels {
     }
 
     static List<Model> models() {
-        return List.copyOf(models.values());
+        return WorldSystem.isCompatDisabled("yes_steve_model") ? List.of() : List.copyOf(models.values());
     }
 
     static ClientSkinPacks.Listing firstListing() {
@@ -237,6 +239,7 @@ public final class YsmClientModels {
     /** Entry point for the existing entity rendering path. The proxy is never added to the world. */
     public static Entity instance(String group, int index, String row, String nbt) {
         if (!isModelRow(row)) return MobMotion.instance(group, index, row, nbt);
+        if (WorldSystem.isCompatDisabled("yes_steve_model")) return null;
         Model model = models.get(row);
         if (api == null || model == null || level == null || level != Minecraft.getInstance().level) return null;
         ProxyKey key = new ProxyKey(group, index);
@@ -272,6 +275,57 @@ public final class YsmClientModels {
             if (player.onGround() != grounded) player.setOnGround(grounded);
             Pose pose = sitting ? Pose.SITTING : swimming ? Pose.SWIMMING : Pose.STANDING;
             if (player.getPose() != pose) player.setPose(pose);
+            boolean hasGun = emitter != null && CrowdEquipmentRender.hasTaczGun(emitter, ghost.idx());
+            if (hasGun) {
+                // YSM cancels TaCZ parallel arm poses when living.swinging is active
+                player.swinging = false;
+                player.swingTime = 0;
+                player.attackAnim = 0f;
+                player.oAttackAnim = 0f;
+                boolean aiming = CrowdNavigation.isAimingGun(emitter, ghost.idx());
+                boolean firing = CrowdNavigation.isFiringGun(emitter, ghost.idx());
+                boolean reloading = CrowdNavigation.isReloadingGun(emitter, ghost.idx());
+                long reloadTicks = CrowdNavigation.reloadRemainingTicks(emitter, ghost.idx());
+                TaczEquipment.syncCrowdPlayerState(player, true, aiming, firing, reloading, reloadTicks);
+                if (!player.hadGunSynced || player.wasAiming != aiming
+                        || (!player.wasFiring && firing) || (!player.wasReloading && reloading)) {
+                    triggerParallelGunRefresh(player);
+                }
+                player.hadGunSynced = true;
+                player.wasAiming = aiming;
+                player.wasFiring = firing;
+                player.wasReloading = reloading;
+            } else {
+                if (player.hadGunSynced) {
+                    TaczEquipment.syncCrowdPlayerState(player, false, false, false, false, 0L);
+                    triggerParallelGunRefresh(player);
+                    player.hadGunSynced = false;
+                    player.wasAiming = false;
+                    player.wasFiring = false;
+                    player.wasReloading = false;
+                }
+                float strike = emitter == null ? 0f : CrowdNavigation.aggroSwing(emitter, ghost.idx());
+                long swingWindow = emitter == null ? Long.MIN_VALUE : CrowdNavigation.swingUntil(emitter, ghost.idx());
+                if (strike > 0f) {
+                    float prog = 1f - strike;
+                    boolean freshSwing = !player.wasSwinging || player.lastSwingUntil != swingWindow;
+                    player.swinging = true;
+                    player.swingingArm = InteractionHand.MAIN_HAND;
+                    player.oAttackAnim = Math.max(0f, prog - 0.08f);
+                    player.attackAnim = prog;
+                    // YSM resets its swing controller strictly when swingTime == 0; set 0 once on swing start.
+                    player.swingTime = freshSwing ? 0 : Math.clamp(Math.round(prog * 6f), 1, 5);
+                    player.wasSwinging = true;
+                    player.lastSwingUntil = swingWindow;
+                } else {
+                    player.swinging = false;
+                    player.attackAnim = 0f;
+                    player.oAttackAnim = 0f;
+                    player.swingTime = 0;
+                    player.wasSwinging = false;
+                    player.lastSwingUntil = Long.MIN_VALUE;
+                }
+            }
         }
         if (inWater) {
             // The underlying entity clock reads positive intensity to advance locomotion.
@@ -287,13 +341,21 @@ public final class YsmClientModels {
         if (entity.isSprinting() != sprinting) entity.setSprinting(sprinting);
     }
 
+    private static void triggerParallelGunRefresh(Player player) {
+        if (api == null || api.forceParallelRefresh() == null) return;
+        try {
+            Object attachment = ((Optional<?>) api.attachment().invoke(null, player)).orElse(null);
+            if (attachment != null) api.forceParallelRefresh().invoke(attachment, Boolean.TRUE);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+    }
+
     static void hideNameTag(RenderNameTagEvent event) {
         if (event.getEntity() instanceof CrowdPlayer) event.setCanRender(TriState.FALSE);
     }
 
     private record Bindings(Method catalog, Method metadata, Method restricted, Method permissions,
                             Method allowedModelIds, Method displayName, Method modelProperties, Method defaultTexture,
-                            Method attachment, Method select) {
+                            Method attachment, Method select, Method forceParallelRefresh) {
         static Bindings load() throws ReflectiveOperationException {
             // YSM 2.6.5's model picker and NeoForge player-render layer use these same methods.
             String primary = "oOo0OO0O0o000OO0O000oo0o";
@@ -304,13 +366,18 @@ public final class YsmClientModels {
             var attachment = YsmSupport.type("OoooO0OO0000O00oo0Oo00OO");
             Method data = container.getMethod("OoooO0OO0000O00oo0Oo00OO");
             Method properties = container.getMethod(primary);
+            Method forceRefresh = null;
+            try {
+                forceRefresh = attachment.getMethod("OO000o0ooOooooOOOOO0Ooo0", boolean.class);
+            } catch (ReflectiveOperationException ignored) {}
             return new Bindings(library.getMethod(secondary), data, data.getReturnType().getMethod(secondary),
                     permissions.getMethod(primary, Player.class),
                     permissions.getMethod(primary),
                     container.getMethod(primary, String.class), properties,
                     properties.getReturnType().getMethod("ooOooOO0oO00o00o0o0oOOoO"),
                     attachment.getMethod(secondary, Player.class),
-                    attachment.getMethod(primary, String.class, String.class));
+                    attachment.getMethod(primary, String.class, String.class),
+                    forceRefresh);
         }
     }
 }

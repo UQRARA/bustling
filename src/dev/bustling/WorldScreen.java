@@ -2,12 +2,15 @@ package dev.bustling;
 
 import static dev.bustling.Texts.tr;
 
+import com.mojang.math.Axis;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 
 /** Client-only crowd controls, organized into Core & Range and Visuals & AI tabs. */
 public final class WorldScreen extends UiScreen {
@@ -20,13 +23,16 @@ public final class WorldScreen extends UiScreen {
     private UiButton coreTab, visualsTab;
     private UiButton systemButton, shadowButton, activityButton, originalButton, avoidButton, pushButton;
     private UiButton environmentButton, environmentConfigButton, footstepsButton, equipmentButton;
+    private UiButton ragdollButton, serverComputeButton;
     private UiValue radiusValue, visibleRadiusValue, totalValue, standingValue, budgetValue, pushRadiusValue;
 
     private int columnWidth, rightColumn, fieldWidth, compactFieldWidth;
-    private int row1Y, row2Y, row3Y, row4Y, rowHeight;
+    private int row1Y, row2Y, row3Y, row4Y, row5Y, rowHeight;
     private int secondRuleY, presetY, presetNameX, statusY, plannerX;
     private int displayedEnvironmentPercent;
     private boolean showFooter;
+    private float leverPos = WorldSystem.enabled ? 1f : 0f;
+    private long lastOverlayMs;
 
     public WorldScreen() { this(null); }
     public WorldScreen(Screen parent) { super(tr("common.settings")); this.parent = parent; }
@@ -57,6 +63,38 @@ public final class WorldScreen extends UiScreen {
     }
 
     @Override public boolean mouseClicked(double x, double y, int button) {
+        if (button == 0) {
+            int hitGear = hitLeftGear(x, y);
+            if (hitGear == 0) {
+                switchPage(0);
+                ToolSounds.gear();
+                return true;
+            }
+            if (hitGear == 1) {
+                switchPage(1);
+                ToolSounds.gear();
+                return true;
+            }
+            if (hitGear == 2) {
+                cancelFocusedValue();
+                ToolSounds.gear();
+                minecraft.setScreen(new ModSupportScreen(this));
+                return true;
+            }
+            if (overRightLever(x, y)) {
+                cancelFocusedValue();
+                WorldSystem.setEnabled(!WorldSystem.enabled);
+                syncLocks();
+                ToolSounds.gear();
+                return true;
+            }
+        }
+        if (button == 1 && overRightLever(x, y)) {
+            cancelFocusedValue();
+            ModPerfHud.toggle();
+            ToolSounds.gear();
+            return true;
+        }
         if (button == 1 && environmentButton != null && environmentButton.visible
                 && x >= environmentButton.getX() && x < environmentButton.getX() + environmentButton.getWidth()
                 && y >= environmentButton.getY() && y < environmentButton.getY() + environmentButton.getHeight()) {
@@ -65,6 +103,49 @@ public final class WorldScreen extends UiScreen {
             return true;
         }
         return super.mouseClicked(x, y, button);
+    }
+
+    private static final ResourceLocation TEX_HARDWARE = ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/world_hardware.png");
+
+    private int leftGearEdgeX() {
+        return Math.max(16, left);
+    }
+
+    private int leftGearY(int idx) {
+        return switch (idx) {
+            case 0 -> top + 46;
+            case 1 -> top + 78;
+            default -> top + 110;
+        };
+    }
+
+    private int leftGearSize(int idx) {
+        return idx == 1 ? 32 : 24;
+    }
+
+    private int hitLeftGear(double mx, double my) {
+        int edgeX = leftGearEdgeX();
+        for (int i = 0; i < 3; i++) {
+            int half = leftGearSize(i) / 2;
+            int cy = leftGearY(i);
+            if (mx >= edgeX - half - 2 && mx <= edgeX + 2 && my >= cy - half && my <= cy + half) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int rightLeverEdgeX() {
+        return Math.min(width - 22, left + panelW - 1);
+    }
+
+    private int rightLeverPivotY() {
+        return top + 82;
+    }
+
+    private boolean overRightLever(double mx, double my) {
+        int rx = rightLeverEdgeX(), py = rightLeverPivotY();
+        return mx >= rx - 2 && mx <= rx + 20 && my >= py - 26 && my <= py + 26;
     }
 
     @Override protected void buildWidgets() {
@@ -88,13 +169,14 @@ public final class WorldScreen extends UiScreen {
         secondRuleY = panelH - 42;
         int bodyTop = tabY + tabH + (compact ? 4 : 6);
         int bodyBottom = showFooter ? secondRuleY - 4 : panelH - 8;
-        int rowPitch = Math.clamp((bodyBottom - bodyTop) / 4, 15, 28);
-        rowHeight = Math.min(18, Math.max(14, rowPitch - 2));
-        int rowsSpan = 3 * rowPitch + rowHeight;
-        row1Y = bodyTop + Math.max(0, (bodyBottom - bodyTop - rowsSpan) / 3);
+        int rowPitch = Math.clamp((bodyBottom - bodyTop) / 5, 13, 24);
+        rowHeight = Math.min(18, Math.max(12, rowPitch - 2));
+        int rowsSpan = 4 * rowPitch + rowHeight;
+        row1Y = bodyTop + Math.max(0, (bodyBottom - bodyTop - rowsSpan) / 2);
         row2Y = row1Y + rowPitch;
         row3Y = row2Y + rowPitch;
         row4Y = row3Y + rowPitch;
+        row5Y = row4Y + rowPitch;
 
         // Tab 0: Core switches, caps, simulation ranges, CPU budget
         systemButton = row(PAD, row1Y, columnWidth, narrow ? tr("world.system_short") : tr("world.system"),
@@ -149,6 +231,11 @@ public final class WorldScreen extends UiScreen {
                 tr("world.environment_config"), UiIcons.PARAM_DENSITY, UiButton.Style.BUTTON,
                 () -> { cancelFocusedValue(); minecraft.setScreen(new WorldEnvironmentScreen(this)); })
                 .accent(accent).tip(tr("world.environment_config_tip")));
+
+        ragdollButton = row(PAD, row5Y, columnWidth, tr("world.ragdoll"),
+                UiIcons.WORLD_BEHAVIOR, this::confirmToggleRagdoll, tr("world.ragdoll_tip"));
+        serverComputeButton = row(rightColumn, row5Y, columnWidth, tr("world.server_compute"),
+                UiIcons.WORLD_CPU, this::confirmToggleServerCompute, tr("world.server_compute_tip"));
 
         // Shared footer: presets + map planner entry + status summary
         int plannerSize = showFooter ? Math.min(28, Math.max(22, panelH - secondRuleY - 12)) : 22;
@@ -207,13 +294,44 @@ public final class WorldScreen extends UiScreen {
         pushRadiusValue.visible = !core;
         environmentButton.visible = !core;
         environmentConfigButton.visible = !core;
+        ragdollButton.visible = !core;
+        serverComputeButton.visible = !core;
+    }
+
+    private void confirmToggleRagdoll() {
+        cancelFocusedValue();
+        if (WorldSystem.ragdollCombat) {
+            WorldSystem.setRagdollCombat(false);
+            syncLocks();
+            return;
+        }
+        minecraft.setScreen(new TwoStepConfirmScreen(this, TwoStepConfirmScreen.Mode.RAGDOLL, () -> {
+            WorldSystem.setRagdollCombat(true);
+            syncLocks();
+        }));
+    }
+
+    private void confirmToggleServerCompute() {
+        if (serverComputeButton != null && !serverComputeButton.active) return;
+        cancelFocusedValue();
+        if (WorldSystem.serverComputeActive) {
+            if (minecraft.player != null && minecraft.player.connection != null) {
+                minecraft.player.connection.sendCommand("bustling servercompute off");
+            }
+            return;
+        }
+        minecraft.setScreen(new TwoStepConfirmScreen(this, TwoStepConfirmScreen.Mode.SERVER_COMPUTE, () -> {
+            if (minecraft.player != null && minecraft.player.connection != null) {
+                minecraft.player.connection.sendCommand("bustling servercompute on");
+            }
+        }));
     }
 
     private void syncLocks() {
         if (radiusValue == null) return;
         boolean locked = WorldSystem.performancePreset() != null;
         String presetReason = tr("world.preset_lock");
-        systemButton.lock(locked, presetReason);
+        systemButton.lock(false, presetReason);
         shadowButton.lock(locked, presetReason);
         activityButton.lock(locked, presetReason);
         originalButton.lock(locked, presetReason);
@@ -228,6 +346,9 @@ public final class WorldScreen extends UiScreen {
         String countReason = locked ? presetReason : tr("world.original_locked");
         totalValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
         standingValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
+        if (serverComputeButton != null) {
+            serverComputeButton.lock(true, tr("world.server_compute_locked"));
+        }
     }
 
     private UiButton row(int x, int y, int w, String label, int icon, UiButton.Press press, String tip) {
@@ -264,6 +385,8 @@ public final class WorldScreen extends UiScreen {
         environmentButton.setSelected(WorldSystem.environmentEnabled);
         footstepsButton.setSelected(WorldSystem.footsteps);
         equipmentButton.setSelected(WorldSystem.showEquipment);
+        ragdollButton.setSelected(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive);
+        serverComputeButton.setSelected(WorldSystem.serverComputeActive);
         int percent = WorldSystem.enabled && WorldSystem.environmentEnabled ? WorldSystem.environmentPercent() : -1;
         if (percent != displayedEnvironmentPercent) {
             displayedEnvironmentPercent = percent;
@@ -304,6 +427,99 @@ public final class WorldScreen extends UiScreen {
             state = UiKit.ellipsis(font, state, stateMaxW);
             UiKit.text(gg, state, px(PAD), py(statusY), WorldSystem.enabled ? UiTheme.muted : UiTheme.dim);
             UiKit.textRight(gg, budget, px(rightLimit), py(statusY), UiTheme.dim);
+        }
+    }
+
+    @Override protected void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
+        long nowMs = Util.getMillis();
+        if (lastOverlayMs == 0) lastOverlayMs = nowMs;
+        float dt = Math.clamp((nowMs - lastOverlayMs) / 1000f, 0f, 0.1f);
+        lastOverlayMs = nowMs;
+
+        // ---- Left Edge: 3 continuously rotating BB-matched bronze gears (Small / LARGE / Small) ----
+        int leftX = leftGearEdgeX();
+        int hoveredGear = hitLeftGear(mouseX, mouseY);
+        int activeCompat = ModSupportScreen.loadedCount();
+
+        // Subtle recessed seam & copper rivets along left panel border
+        UiKit.fillA(gg, leftX + 1, top + 34, 2, 92, 0x1e242e, 235);
+        UiKit.fillA(gg, leftX + 2, top + 36, 2, 2, 0xc7a57f, 220);
+        UiKit.fillA(gg, leftX + 2, top + 122, 2, 2, 0xc7a57f, 220);
+
+        double sec = (nowMs % 360_000L) / 1000.0;
+        gg.enableScissor(0, 0, leftX + 1, height);
+        for (int i = 0; i < 3; i++) {
+            boolean over = hoveredGear == i;
+            boolean large = (i == 1);
+            int size = leftGearSize(i);
+            int u = large ? 0 : 32;
+            int cy = leftGearY(i);
+            int cx = leftX - (over ? 2 : 0);
+
+            float dir = (i == 1) ? -1.0f : 1.0f;
+            float spd = (large ? 0.65f : 0.95f) * (over ? 1.5f : 1.0f);
+            float angle = (float) (sec * spd * dir);
+
+            if (over) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
+            gg.pose().pushPose();
+            gg.pose().translate(cx, cy, 0f);
+            gg.pose().mulPose(Axis.ZP.rotation(angle));
+            gg.blit(TEX_HARDWARE, -size / 2, -size / 2, u, 0, size, size, 128, 64);
+            gg.pose().popPose();
+            if (over) gg.setColor(1f, 1f, 1f, 1f);
+
+            // Center status jewel matching BB indicator lights
+            int cCore = switch (i) {
+                case 0 -> (page == 0 ? 0xff75f3a2 : 0xff495969);
+                case 1 -> (page == 1 ? 0xff6fbaff : 0xff495969);
+                default -> (activeCompat > 0 ? 0xff75f3a2 : 0xff6fbaff);
+            };
+            gg.fill(cx - 2, cy - 1, cx, cy + 1, cCore);
+        }
+        gg.disableScissor();
+        gg.fill(leftX, top + 33, leftX + 1, top + 127, 0xff171b22);
+
+        // ---- Right Edge: Pull-down / Push-up Lever Handle matching client_settings.bbmodel ----
+        float targetLever = WorldSystem.enabled ? 1f : 0f;
+        if (Math.abs(leverPos - targetLever) > 0.005f) {
+            leverPos += (targetLever - leverPos) * Math.min(1f, dt * 14f);
+        } else {
+            leverPos = targetLever;
+        }
+
+        int rightX = rightLeverEdgeX();
+        int pivotY = rightLeverPivotY();
+        boolean overLever = overRightLever(mouseX, mouseY);
+
+        // Rail housing & pivot mount from world_hardware.png (64,0 16x48)
+        gg.blit(TEX_HARDWARE, rightX - 1, pivotY - 24, 64, 0, 16, 48, 128, 64);
+        // Top lamp (OFF = red) & bottom lamp (ON = green)
+        gg.fill(rightX, pivotY - 22, rightX + 5, pivotY - 16, 0xff171b22);
+        gg.fill(rightX + 1, pivotY - 21, rightX + 4, pivotY - 17, !WorldSystem.enabled ? 0xffff716b : 0xff4b2626);
+        gg.fill(rightX, pivotY + 16, rightX + 5, pivotY + 22, 0xff171b22);
+        gg.fill(rightX + 1, pivotY + 17, rightX + 4, pivotY + 21, WorldSystem.enabled ? 0xff75f3a2 : 0xff224a32);
+
+        // Pivoting iron arm + wooden/bronze cylindrical grip block (-38 deg OFF -> +38 deg ON)
+        float armAngle = (leverPos * 2f - 1f) * 0.66f;
+        if (overLever) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
+        gg.pose().pushPose();
+        gg.pose().translate(rightX + 4f, pivotY, 0f);
+        gg.pose().mulPose(Axis.ZP.rotation(armAngle));
+        gg.blit(TEX_HARDWARE, -3, -16, 80, 0, 22, 32, 128, 64);
+        gg.pose().popPose();
+        gg.setColor(1f, 1f, 1f, 1f);
+
+        if (hoveredGear >= 0) {
+            gg.flush();
+            String tip = switch (hoveredGear) {
+                case 0 -> tr("world.tab_core");
+                case 1 -> tr("world.tab_visuals");
+                default -> tr("world.support_bookmark_tip");
+            };
+            UiKit.tooltip(gg, tip, mouseX, mouseY);
+        } else if (overLever) {
+            gg.flush();
+            UiKit.tooltip(gg, tr(WorldSystem.enabled ? "world.lever_on_tip" : "world.lever_off_tip"), mouseX, mouseY);
         }
     }
 

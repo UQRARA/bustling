@@ -40,6 +40,10 @@ final class CreateObstacles {
 
     static void begin(ClientLevel level, Vec3 camera, long tick) {
         active.clear();
+        if (WorldSystem.isCompatDisabled("create")) {
+            CreateObstacles.level = null;
+            return;
+        }
         if (installed == null) {
             installed = ModList.get().isLoaded("create");
             if (installed) {

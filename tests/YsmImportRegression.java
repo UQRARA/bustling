@@ -18,8 +18,13 @@ public final class YsmImportRegression {
         Files.writeString(regular.resolve("pack.json"), "unrelated skin pack");
         Files.writeString(model.resolve("ysm.json"), "model index");
         Files.writeString(model.resolve("geometry.json"), "model geometry");
-        Files.createSymbolicLink(model.resolve("external.png"), manual.resolve("ysm.json"));
-        Files.createSymbolicLink(root.resolve("external.ysm"), manual.resolve("ysm.json"));
+        boolean symlinksSupported = true;
+        try {
+            Files.createSymbolicLink(model.resolve("external.png"), manual.resolve("ysm.json"));
+            Files.createSymbolicLink(root.resolve("external.ysm"), manual.resolve("ysm.json"));
+        } catch (IOException | UnsupportedOperationException denied) {
+            symlinksSupported = false;
+        }
         Files.writeString(root.resolve("root.ysm"), "raw pack");
         Files.writeString(nested.resolve("packed.zip"), "zip pack");
 
@@ -37,8 +42,10 @@ public final class YsmImportRegression {
         check(YsmModelImports.stageModels(root, custom) == 3, "found folder, zip and root .ysm");
         check(Files.mismatch(root.resolve("root.ysm"), generated.resolve("root.ysm")) == -1, "copied pack verbatim");
         check(Files.isRegularFile(generated.resolve("model/geometry.json")), "copied model geometry");
-        check(!Files.exists(generated.resolve("model/external.png")), "ignored symlink inside model");
-        check(!Files.exists(generated.resolve("external.ysm")), "ignored symlink to pack");
+        if (symlinksSupported) {
+            check(!Files.exists(generated.resolve("model/external.png")), "ignored symlink inside model");
+            check(!Files.exists(generated.resolve("external.ysm")), "ignored symlink to pack");
+        }
         check(!Files.exists(generated.resolve("example")), "kept regular pack separate");
 
         Files.writeString(root.resolve("root.ysm"), "updated");

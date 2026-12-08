@@ -1122,7 +1122,11 @@ public final class EditScreen extends UiScreen {
             UiKit.text(gg, tr("team.size"), px(PAD + third + GAP), groupSize.getY() + 5, UiTheme.muted);
             UiKit.text(gg, tr("tool.spacing"), px(panelW - PAD - third), groupSpacing.getY() + 5, UiTheme.muted);
         } else if (page == 0) {
-            String header = has ? tr("common.population", CrowdRoster.regularCount(emitter)) : tr("common.no_group");
+            int total = has && WorldSystem.enabled && !NodeGeometry.inverted(emitter) ? WorldSystem.count(emitter) : 0;
+            String header = !has ? tr("common.no_group")
+                    : WorldSystem.ragdollCombat && total > 0
+                    ? tr("common.population_alive", CrowdRagdolls.aliveCount(emitter, total), total)
+                    : tr("common.population", CrowdRoster.regularCount(emitter));
             UiKit.text(gg, header, px(PAD), summaryY, UiTheme.muted);
             UiKit.textRight(gg, "%", colRight, summaryY, UiTheme.dim);
             if (!entityLocked() && !boundRows.isEmpty()) {

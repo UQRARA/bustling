@@ -33,18 +33,7 @@ final class AreaPlacement {
         row.polygon = draft.stream().map(double[]::clone).toList();
         LayoutSurface.bounds(row);
         if (ToolConfig.invertedArea) {
-            row.inverted = Boolean.TRUE;
-            row.enabled = true;
-            row.count = 0;
-            row.density = 0;
-            row.ground = false;
-            row.stepHeight = 0;
-            row.appearance = null;
-            row.mobs = List.of();
-            row.skins = List.of();
-            row.groundBlocks = List.of();
-            row.teams = List.of();
-            row.equipment = null;
+            applyInvertedDefaults(row);
         } else {
             SelectionTool.applyToolSettings(row);
             row.stepHeight = PathSettings.get();
@@ -62,6 +51,35 @@ final class AreaPlacement {
         ToolHud.notify(ToolConfig.invertedArea
                 ? Texts.tr("notice.inverted_area_created")
                 : Texts.tr("notice.area_created", row.count));
+    }
+
+    /** Clears editable area fields so the zone acts solely as an exclusion boundary. */
+    static void applyInvertedDefaults(CrowdData.Emitter row) {
+        row.inverted = Boolean.TRUE;
+        row.enabled = true;
+        row.count = 0;
+        row.density = 0;
+        row.ground = false;
+        row.stepHeight = 0;
+        row.appearance = null;
+        row.mobs = List.of();
+        row.skins = List.of();
+        row.groundBlocks = List.of();
+        row.teams = List.of();
+        row.equipment = null;
+    }
+
+    /** Converts a closed area between standard emitter behavior and inverted avoidance. */
+    static void setInverted(CrowdData.Emitter row, boolean inverted) {
+        if (row == null || row.isLine() || NodeGeometry.openBoundary(row)) return;
+        if (inverted) {
+            applyInvertedDefaults(row);
+        } else {
+            row.inverted = null;
+            SelectionTool.applyToolSettings(row);
+            row.stepHeight = PathSettings.get();
+            row.applyDensity();
+        }
     }
 
     static void drawDraft(VertexConsumer vertices, Matrix4f matrix, Vec3 camera, double[] hit) {

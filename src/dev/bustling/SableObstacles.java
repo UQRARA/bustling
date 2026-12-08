@@ -79,6 +79,39 @@ final class SableObstacles {
         return nearby(owner, space, around) ? NEARBY.get(id) : null;
     }
 
+    record CollisionHit(SablePlots.Structure obstacle, Vec3 impactVelocity, double speedPerTick) {}
+
+    static CollisionHit highSpeedHit(UUID owner, SablePlots.Frame space, AABB actorBox, double minSpeedPerTick) {
+        if (level == null || actorBox == null) return null;
+        AABB search = space == null ? actorBox.inflate(1.1) : space.worldBounds(actorBox.inflate(1.1));
+        if (!collect(owner, search)) return null;
+        var body = new Box(actorBox, space);
+        for (var obstacle : NEARBY.values()) {
+            double spd = speed(obstacle);
+            if (spd < minSpeedPerTick) continue;
+            var frame = obstacle.frame();
+            AABB probe = frame.plotBounds(search.inflate(0.6));
+            AABB cells = new AABB(Mth.floor(probe.minX), Mth.floor(probe.minY), Mth.floor(probe.minZ),
+                    Math.ceil(probe.maxX), Math.ceil(probe.maxY), Math.ceil(probe.maxZ));
+            Vec3 motion = obstacle.motion();
+            for (AABB shape : SHAPES.computeIfAbsent(cells, SableObstacles::readShapes)) {
+                if (!shape.intersects(probe)) continue;
+                var part = new Box(shape, frame);
+                if (collides(body, motion.scale(-1.0), part) || shape.intersects(frame.plotBounds(actorBox.inflate(0.12)))) {
+                    Vec3 out = body.center.subtract(part.center);
+                    out = new Vec3(out.x, 0, out.z);
+                    if (out.lengthSqr() < 1e-4) out = new Vec3(1, 0, 0);
+                    else out = out.normalize();
+                    Vec3 vel = motion.lengthSqr() >= 1e-4
+                            ? motion.scale(20.0).add(out.scale(Math.max(1.5, obstacle.edgeSpeed() * 14.0)))
+                            : out.scale(Math.max(4.0, spd * 20.0));
+                    return new CollisionHit(obstacle, vel, spd);
+                }
+            }
+        }
+        return null;
+    }
+
     record Approach(SablePlots.Structure obstacle, double heading, double urgency) {}
 
     static double clearance(SablePlots.Structure obstacle) {

@@ -51,6 +51,33 @@ final class CrowdEquipmentRender {
         playerLayers = null;
     }
 
+    /** Returns true when this walker carries a TaCZ firearm in MAINHAND. */
+    static boolean hasTaczGun(CrowdData.Emitter row, int member) {
+        if (row == null || !WorldSystem.showEquipment || WorldSystem.isCompatDisabled("tacz")) return false;
+        var group = CrowdRoster.equipment(row, member);
+        if (row.equipment == null && group == null) return false;
+        var choices = CrowdLoadouts.row(group, CrowdLoadouts.Slot.MAINHAND);
+        if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, CrowdLoadouts.Slot.MAINHAND);
+        var choice = CrowdLoadouts.pick(choices, row.id, member, CrowdLoadouts.Slot.MAINHAND);
+        if (choice == null || choice.empty()) return false;
+        if (choice.gun() != null || choice.item().startsWith("tacz:")) return true;
+        var stack = item(choice);
+        return stack != null && TaczEquipment.isGunItem(stack);
+    }
+
+    /** Returns the rebuilt ItemStack in MAINHAND for a walker, or EMPTY. */
+    static ItemStack mainHandStack(CrowdData.Emitter row, int member) {
+        if (row == null || !WorldSystem.showEquipment) return ItemStack.EMPTY;
+        var group = CrowdRoster.equipment(row, member);
+        if (row.equipment == null && group == null) return ItemStack.EMPTY;
+        var choices = CrowdLoadouts.row(group, CrowdLoadouts.Slot.MAINHAND);
+        if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, CrowdLoadouts.Slot.MAINHAND);
+        var choice = CrowdLoadouts.pick(choices, row.id, member, CrowdLoadouts.Slot.MAINHAND);
+        if (choice == null || choice.empty()) return ItemStack.EMPTY;
+        var stack = item(choice);
+        return stack == null ? ItemStack.EMPTY : stack;
+    }
+
     static ItemStack item(String id) {
         if (CrowdLoadouts.EMPTY.equals(id)) return ItemStack.EMPTY;
         var cached = ITEMS.get(id);
@@ -177,6 +204,7 @@ final class CrowdEquipmentRender {
             return;
         }
         var previous = show && row.equipment == null && group == null ? null : takeScratch();
+        boolean keepEquipped = show && YsmClientModels.isCrowdPlayer(living);
         try {
             if (previous != null) {
                 if (show) equip(living, row, group, ghost.idx(), previous);
@@ -187,7 +215,14 @@ final class CrowdEquipmentRender {
             CrowdMounts.withMountedVehicle(living, mountEntity, () ->
                     renderWithHeadPose(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light, row, ghost));
         } finally {
-            if (previous != null) restore(living, previous);
+            if (previous != null) {
+                if (keepEquipped) {
+                    Arrays.fill(previous, null);
+                    SCRATCH.addFirst(previous);
+                } else {
+                    restore(living, previous);
+                }
+            }
         }
     }
 
