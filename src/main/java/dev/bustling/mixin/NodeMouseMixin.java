@@ -1,6 +1,6 @@
 package dev.bustling.mixin;
 
-import com.mojang.blaze3d.Blaze3D;
+import dev.bustling.InfoPointTool;
 import dev.bustling.NodeTool;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -17,23 +17,23 @@ abstract class NodeMouseMixin {
     @Shadow @Final private Minecraft minecraft;
     @Shadow private double accumulatedDX;
     @Shadow private double accumulatedDY;
-    @Shadow private double lastMouseEventTime;
     @Unique private boolean bustling$mouseMoved;
 
-    @Inject(method = "turnPlayer()V", at = @At("HEAD"), cancellable = true, require = 1)
-    private void bustling$adjustNode(CallbackInfo callback) {
+    @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true, require = 1)
+    private void bustling$adjustNode(double time, CallbackInfo callback) {
         bustling$mouseMoved = accumulatedDX != 0 || accumulatedDY != 0;
+        InfoPointTool.drag(minecraft);
         if (NodeTool.drag(minecraft, accumulatedDX)) {
-            accumulatedDX = 0;
-            accumulatedDY = 0;
-            lastMouseEventTime = Blaze3D.getTime();
             bustling$mouseMoved = false;
             callback.cancel();
         }
     }
 
-    @Inject(method = "turnPlayer()V", at = @At("RETURN"), require = 1)
-    private void bustling$moveNode(CallbackInfo callback) {
-        if (bustling$mouseMoved) NodeTool.afterTurn(minecraft);
+    @Inject(method = "turnPlayer", at = @At("RETURN"), require = 1)
+    private void bustling$moveNode(double time, CallbackInfo callback) {
+        if (bustling$mouseMoved) {
+            NodeTool.afterTurn(minecraft);
+            InfoPointTool.afterTurn(minecraft);
+        }
     }
 }

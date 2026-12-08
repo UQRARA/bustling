@@ -20,6 +20,7 @@ public final class ToolConfig {
     public static double groundMin = 5.0;
     public static double groundMax = 10.0;
     public static boolean avoid = true;
+    public static boolean invertedArea = false;
     public static boolean pushEnabled = true;
     public static double pushRadius = 6.0;
     public static int slowLevel = 0;
@@ -64,6 +65,7 @@ public final class ToolConfig {
             groundMin = root.groundMin;
             groundMax = root.groundMax;
             avoid = root.avoid;
+            invertedArea = root.invertedArea;
         }
         catch (Exception exception) {
             Bustling.LOGGER.error("[Bustling] Could not load tool settings: {}", exception.toString());
@@ -91,6 +93,7 @@ public final class ToolConfig {
             root.groundMin = groundMin;
             root.groundMax = groundMax;
             root.avoid = avoid;
+            root.invertedArea = invertedArea;
             Files.writeString(path, GSON.toJson(root), StandardCharsets.UTF_8);
         }
         catch (Exception exception) {
@@ -118,6 +121,7 @@ public final class ToolConfig {
         public double groundMin = 5.0;
         public double groundMax = 10.0;
         public boolean avoid = true;
+        public boolean invertedArea = false;
     }
 
     static void readSpeed(CrowdData.Emitter row) {

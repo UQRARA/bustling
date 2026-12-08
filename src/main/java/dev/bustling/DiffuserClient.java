@@ -44,7 +44,7 @@ public final class DiffuserClient {
     public static boolean openTarget(Player player) {
         Minecraft mc = Minecraft.getInstance();
         if (player == null || mc.level == null || WorldHooks.openDiffuser == null
-                || !ToolItems.isDrawingTool(player.getMainHandItem())) return false;
+                || !ToolItems.isObject(player.getMainHandItem())) return false;
         String dimension = mc.level.dimension().location().toString();
         Vec3 eye = player.getEyePosition();
         Vec3 direction = player.getViewVector(1);
@@ -106,7 +106,7 @@ public final class DiffuserClient {
         boolean drawingRegion = ToolItems.isRegion(mc.player.getMainHandItem());
         boolean deleting = drawingRegion && ToolConfig.mode == ToolConfig.Mode.DELETE;
         CrowdData.Emitter hovered = null;
-        if (ToolItems.isDrawingTool(mc.player.getMainHandItem()) || ToolItems.isCopy(mc.player.getMainHandItem())) {
+        if (ToolItems.isObject(mc.player.getMainHandItem()) || ToolItems.isCopy(mc.player.getMainHandItem()) || deleting) {
             hovered = ToolAim.fixedSelectionMode() ? EditTool.selected() : ToolAim.current(mc).diffuser();
         }
         Ring highlighted = deleting ? Ring.DELETE : Ring.TARGET;

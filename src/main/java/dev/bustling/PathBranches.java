@@ -22,6 +22,34 @@ final class PathBranches {
     private static final Map<CrowdData.Emitter, CrowdData.Emitter> OWNERS = new IdentityHashMap<>();
     private static final Map<CrowdData.Emitter, Network> NETWORKS = new IdentityHashMap<>();
     private static long revision = Long.MIN_VALUE;
+    static volatile java.util.function.LongSupplier clientRevision = () -> 0L;
+    private static final ThreadLocal<List<CrowdData.Emitter>> SERVER_EMITTERS = new ThreadLocal<>();
+    private static final Map<CrowdData.Emitter, CrowdData.Emitter> SERVER_OWNERS = new IdentityHashMap<>();
+    private static final Map<CrowdData.Emitter, Network> SERVER_NETWORKS = new IdentityHashMap<>();
+    private static long serverRevision = Long.MIN_VALUE;
+
+    static boolean inServerScope() { return SERVER_EMITTERS.get() != null; }
+
+    static List<CrowdData.Emitter> activeEmitters() {
+        var server = SERVER_EMITTERS.get();
+        return server != null ? server : CrowdData.EMITTERS;
+    }
+
+    static long activeRevision() {
+        return inServerScope() ? serverRevision : clientRevision.getAsLong();
+    }
+
+    static void enterServerScope(List<CrowdData.Emitter> rows, long rev) {
+        SERVER_EMITTERS.set(rows == null ? List.of() : rows);
+        if (serverRevision != rev) {
+            serverRevision = rev;
+            SERVER_OWNERS.clear();
+            SERVER_NETWORKS.clear();
+            refreshInto(rows == null ? List.of() : rows, SERVER_OWNERS, SERVER_NETWORKS);
+        }
+    }
+
+    static void exitServerScope() { SERVER_EMITTERS.remove(); }
 
     private PathBranches() {}
 
@@ -51,7 +79,7 @@ final class PathBranches {
             var owner = root(known, parent.original);
             if (owner == null || owner != root(known, child.original)) return null;
             String junction = mark(parent, parentNode);
-            if (junction.equals(child.branchAt) || PlannerTopology.same(point, child.nodes.get(0))) return null;
+            if (junction.equals(child.branchAt) || PlannerTopology.same(point, ForgeJdk.first(child.nodes))) return null;
             child.branchEndAt = null;
             if (!PlannerTopology.same(point, ForgeJdk.last(child.nodes)) && !child.add(child.nodes.size(), point.clone())) return null;
             child.nodes.set(child.nodes.size() - 1, point.clone());
@@ -62,7 +90,7 @@ final class PathBranches {
 
         // Preserve the selected end, adding a connector only if the two nodes are apart.
         if (childNode != 0) PlannerTopology.arc(child, child.nodes.size() - 1, child.nodes.size(), true).apply(child, false);
-        if (!PlannerTopology.same(point, child.nodes.get(0)) && !child.add(0, point.clone())) return null;
+        if (!PlannerTopology.same(point, ForgeJdk.first(child.nodes)) && !child.add(0, point.clone())) return null;
         child.nodes.set(0, point.clone());
         if (child.nodes.size() < 2 || NodeGeometry.pathLength(child.preview()) < .05) return null;
         child.branchAt = mark(parent, parentNode);
@@ -207,7 +235,7 @@ final class PathBranches {
                         done.add(branch);
                         continue;
                     }
-                    if (!Arrays.equals(branch.path.get(0), point)) {
+                    if (!Arrays.equals(ForgeJdk.first(branch.path), point)) {
                         var path = new ArrayList<>(branch.path);
                         path.set(0, point.clone());
                         branch.path = path;
@@ -244,7 +272,7 @@ final class PathBranches {
         }
         var point = NodeGeometry.controls(end.road).get(end.node);
         int last = branch.path.size() - 1;
-        if (PlannerTopology.same(point, branch.path.get(0)) || PlannerTopology.same(point, branch.path.get(last - 1))) {
+        if (PlannerTopology.same(point, ForgeJdk.first(branch.path)) || PlannerTopology.same(point, branch.path.get(last - 1))) {
             branch.branchEndAt = null;
             return;
         }
@@ -259,26 +287,41 @@ final class PathBranches {
     static CrowdData.Emitter owner(CrowdData.Emitter row) {
         if (row == null || !row.isLine() || row.branchAt == null) return row;
         refresh();
-        return OWNERS.getOrDefault(row, row);
+        var owners = inServerScope() ? SERVER_OWNERS : OWNERS;
+        return owners.getOrDefault(row, row);
     }
 
     static List<CrowdData.Emitter> roads(CrowdData.Emitter row) {
+        if (row == null) return List.of();
         var network = network(row);
         return network == null ? List.of(row) : network.rows;
     }
 
+    private static long serverRoadSignature(CrowdData.Emitter row) {
+        long h = 31L * row.id.hashCode() + (row.isLine() ? 1L : 0L);
+        h = 31L * h + Double.doubleToLongBits(row.width);
+        h = 31L * h + Double.doubleToLongBits(row.size);
+        if (row.path != null) for (double[] p : row.path) h = 31L * h + Arrays.hashCode(p);
+        if (row.polygon != null) for (double[] p : row.polygon) h = 31L * h + Arrays.hashCode(p);
+        return h;
+    }
+
     static int population(CrowdData.Emitter row) {
+        if (row == null) return 0;
         if (!row.isLine()) return Math.max(0, row.count);
         refresh();
-        if (OWNERS.containsKey(row)) return 0;
-        var network = NETWORKS.get(row);
+        var owners = inServerScope() ? SERVER_OWNERS : OWNERS;
+        var networks = inServerScope() ? SERVER_NETWORKS : NETWORKS;
+        if (owners.containsKey(row)) return 0;
+        var network = networks.get(row);
         return network == null ? Math.max(0, row.count) : network.population();
     }
 
     private static Network network(CrowdData.Emitter row) {
-        if (!row.isLine()) return null;
+        if (row == null || !row.isLine()) return null;
         refresh();
-        return NETWORKS.get(row);
+        var networks = inServerScope() ? SERVER_NETWORKS : NETWORKS;
+        return networks.get(row);
     }
 
     static void invalidate() {
@@ -288,25 +331,32 @@ final class PathBranches {
     }
 
     private static void refresh() {
-        long current = WorldSystem.allocationRevision();
+        if (inServerScope()) return;
+        long current = clientRevision.getAsLong();
         if (current == revision) return;
         revision = current;
         OWNERS.clear();
         NETWORKS.clear();
-        var anchors = anchors(CrowdData.EMITTERS);
+        refreshInto(CrowdData.EMITTERS, OWNERS, NETWORKS);
+    }
+
+    private static void refreshInto(List<CrowdData.Emitter> source,
+                                    Map<CrowdData.Emitter, CrowdData.Emitter> ownersOut,
+                                    Map<CrowdData.Emitter, Network> networksOut) {
+        var anchors = anchors(source);
         if (anchors.isEmpty()) return;
         var layouts = new LinkedHashMap<CrowdData.Emitter, List<CrowdData.Emitter>>();
-        for (var row : CrowdData.EMITTERS) {
+        for (var row : source) {
             if (row == null || row.branchAt == null || !valid(row)) continue;
             var root = root(anchors, row);
             if (root == null || root == row) continue;
             var attachment = parent(anchors, row);
             if (attachment == null || !PlannerTopology.same(
-                    row.path.get(0), NodeGeometry.controls(attachment.road).get(attachment.node))) continue;
-            OWNERS.put(row, root);
+                    ForgeJdk.first(row.path), NodeGeometry.controls(attachment.road).get(attachment.node))) continue;
+            ownersOut.put(row, root);
             layouts.computeIfAbsent(root, ignored -> new ArrayList<>()).add(row);
         }
-        layouts.forEach((main, branches) -> NETWORKS.put(main, new Network(main, branches, anchors)));
+        layouts.forEach((main, branches) -> networksOut.put(main, new Network(main, branches, anchors)));
     }
 
     private static final class Road {
@@ -403,7 +453,7 @@ final class PathBranches {
                 lanes.put(row, road);
                 return road;
             }).toList();
-            main = roads.get(0);
+            main = ForgeJdk.first(roads);
             spawnWeights = new double[roads.size()];
             double weight = 0;
             for (int i = 0; i < roads.size(); i++) {
@@ -412,11 +462,12 @@ final class PathBranches {
             }
             var junctions = new HashMap<String, Hub>();
             long hash = 0;
+            boolean server = inServerScope();
             for (Road road : roads) {
-                hash = hash * 31 + CrowdFlow.signature(road.row);
+                hash = hash * 31 + (server ? serverRoadSignature(road.row) : CrowdFlow.signature(road.row));
                 if (road == main) continue;
                 hash = hash * 31 + road.row.branchAt.hashCode();
-                connect(junctions, lanes, road, road.row.branchAt, parent(anchors, road.row), 0, road.points.get(0));
+                connect(junctions, lanes, road, road.row.branchAt, parent(anchors, road.row), 0, ForgeJdk.first(road.points));
                 if (road.row.branchEndAt != null) {
                     hash = hash * 31 + road.row.branchEndAt.hashCode();
                     connect(junctions, lanes, road, road.row.branchEndAt, anchors.get(new Key(road.row.dim, road.row.branchEndAt)),
@@ -537,14 +588,14 @@ final class PathBranches {
             }
             sample -= road.length * share;
         }
-        var roads = flow.branchRoute.network.roads;
-        var last = roads.get(roads.size() - 1);
+        var last = ForgeJdk.last(flow.branchRoute.network.roads);
         flow.branchRoute.road = last;
         flow.progress = last.length;
         return last.row;
     }
 
     static void reverse(CrowdFlow.State flow) {
+        if (flow == null) return;
         flow.direction = -flow.direction;
         var route = flow.branchRoute;
         if (route != null) {
@@ -566,10 +617,12 @@ final class PathBranches {
     }
 
     static double[] at(CrowdData.Emitter row, CrowdFlow.State flow, double progress) {
+        if (flow == null) return new double[]{0, 0, 0};
         return CrowdFlow.at(flow.branchRoute == null ? row : flow.branchRoute.road.row, flow, progress);
     }
 
     static void attach(CrowdData.Emitter row, CrowdFlow.State flow, double x, double y, double z) {
+        if (row == null || flow == null) return;
         var route = flow.branchRoute;
         if (route != null) {
             Near near = route.network.nearest(x, y, z);
@@ -586,16 +639,19 @@ final class PathBranches {
     }
 
     static void moved(CrowdData.Emitter row, CrowdFlow.State flow, double x, double z, double distance) {
+        if (row == null || flow == null) return;
         CrowdFlow.moved(flow.branchRoute == null ? row : flow.branchRoute.road.row, flow, x, z, distance);
     }
 
     static double bendSpeed(CrowdData.Emitter row, CrowdFlow.State flow, double speed) {
+        if (row == null || flow == null) return speed;
         var route = flow.branchRoute;
         double atBend = NodeGeometry.bendSpeed(route == null ? row : route.road.row, flow.progress, speed);
         return turning(flow) ? atBend * .86 : atBend;
     }
 
     static boolean turning(CrowdFlow.State flow) {
+        if (flow == null) return false;
         var route = flow.branchRoute;
         return route != null && (route.pending != null || route.recent != null && route.turning);
     }
@@ -697,11 +753,13 @@ final class PathBranches {
     }
 
     static boolean inside(CrowdData.Emitter row, double x, double z, double radius) {
+        if (row == null) return false;
         var network = network(row);
         return network == null ? CrowdBounds.inside(row, x, z, radius) : network.inside(x, z, radius);
     }
 
     static boolean segment(CrowdData.Emitter row, double x, double z, double nextX, double nextZ, double radius) {
+        if (row == null) return false;
         var network = network(row);
         if (network == null) return CrowdBounds.segment(row, x, z, nextX, nextZ, radius);
         int steps = Math.max(1, (int)Math.ceil(Math.hypot(nextX - x, nextZ - z) / .24));
@@ -713,10 +771,11 @@ final class PathBranches {
     }
 
     static double shoulderWidth(CrowdData.Emitter row) {
-        return row.isLine() ? Math.max(.5, row.width) / 5 : 0;
+        return row != null && row.isLine() ? Math.max(.5, row.width) / 5 : 0;
     }
 
     static boolean insideTravelArea(CrowdData.Emitter row, double x, double z, double radius) {
+        if (row == null) return false;
         if (inside(row, x, z, radius)) return true;
         if (!row.isLine()) return false;
         var network = network(row);
@@ -759,6 +818,7 @@ final class PathBranches {
     }
 
     static double[] project(CrowdData.Emitter row, double x, double z, double radius) {
+        if (row == null) return null;
         var network = network(row);
         if (network == null) return CrowdBounds.project(row, x, z, radius);
         if (network.inside(x, z, radius)) return new double[]{x, z};

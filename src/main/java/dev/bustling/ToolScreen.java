@@ -16,7 +16,7 @@ public final class ToolScreen extends UiScreen {
     private static final int ROW_HEIGHT = 18;
     private final List<UiValue> fields = new ArrayList<>();
     private final UiButton[] modes = new UiButton[3];
-    private UiButton ground;
+    private UiButton ground, inverted;
     private int column, right, fieldWidth, rows, pitch, footerRule;
 
     public ToolScreen() { super(tr("tool.region_title")); }
@@ -27,9 +27,13 @@ public final class ToolScreen extends UiScreen {
     @Override protected int accentColor() { return ToolModeUi.accent(); }
     @Override protected int titleIcon() { return ToolModeUi.icon(ToolConfig.mode); }
     @Override protected String backgroundMode() { return ToolModeUi.backdrop(); }
-    @Override protected boolean canReset() { return ToolConfig.settingsMode() != ToolConfig.Mode.DELETE; }
+    private static boolean invertedSelected() {
+        var row = selection();
+        return row != null ? NodeGeometry.inverted(row) : (ToolConfig.mode == ToolConfig.Mode.AREA && ToolConfig.invertedArea);
+    }
+    @Override protected boolean canReset() { return ToolConfig.settingsMode() != ToolConfig.Mode.DELETE && !invertedSelected(); }
     @Override protected String resetTip() { return tr("tool.reset"); }
-    @Override protected String resetLockReason() { return ToolModeUi.lockReason(); }
+    @Override protected String resetLockReason() { return invertedSelected() ? tr("edit.inverted_locked") : ToolModeUi.lockReason(); }
 
     private static CrowdData.Emitter selection() {
         var row = EditTool.selected();
@@ -98,7 +102,28 @@ public final class ToolScreen extends UiScreen {
                     ToolConfig.ground = !ToolConfig.ground;
                     apply(row -> row.ground = ToolConfig.ground);
                 }).accent(accent).tip(tr("tool.ground_tip")));
+        inverted = addRenderableWidget(new UiButton(px(right), py(rowY(3)), column, ROW_HEIGHT,
+                tr("common.area_inverted"), UiIcons.MODE_AREA, UiButton.Style.ROW, false, true, this::toggleInverted)
+                .accent(accent).tip(tr("tool.inverted_tip")));
         syncLocks();
+    }
+
+    private void toggleInverted() {
+        var row = selection();
+        if (row != null) {
+            if (row.isLine() || NodeGeometry.openBoundary(row)) return;
+            boolean next = !NodeGeometry.inverted(row);
+            apply(target -> AreaPlacement.setInverted(target, next));
+            ToolSounds.invertedMode(next);
+            ToolHud.notify(tr(next ? "notice.inverted_on" : "notice.inverted_off"));
+            return;
+        }
+        if (ToolConfig.mode != ToolConfig.Mode.AREA) return;
+        ToolConfig.invertedArea = !ToolConfig.invertedArea;
+        ToolConfig.save();
+        ToolSounds.invertedMode(ToolConfig.invertedArea);
+        ToolHud.flash();
+        ToolHud.notify(tr(ToolConfig.invertedArea ? "notice.inverted_on" : "notice.inverted_off"));
     }
 
     private int rowY(int index) { return rows + index * pitch; }
@@ -111,7 +136,7 @@ public final class ToolScreen extends UiScreen {
     }
 
     private static void apply(Consumer<CrowdData.Emitter> update) {
-        if (ToolConfig.settingsMode() == ToolConfig.Mode.DELETE) return;
+        if (ToolConfig.settingsMode() == ToolConfig.Mode.DELETE || invertedSelected()) return;
         ToolConfig.save();
         var row = selection();
         if (row != null) {
@@ -131,8 +156,12 @@ public final class ToolScreen extends UiScreen {
 
     private void syncLocks() {
         boolean locked = !canReset();
-        for (var value : fields) value.lock(locked, ToolModeUi.lockReason());
-        ground.lock(locked, ToolModeUi.lockReason());
+        String reason = resetLockReason();
+        for (var value : fields) value.lock(locked, reason);
+        ground.lock(locked, reason);
+        var row = selection();
+        boolean canInvert = row != null ? (!row.isLine() && !NodeGeometry.openBoundary(row)) : ToolConfig.mode == ToolConfig.Mode.AREA;
+        inverted.lock(!canInvert, tr("tool.inverted_area_only"));
     }
 
     @Override protected void drawContent(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
@@ -140,6 +169,7 @@ public final class ToolScreen extends UiScreen {
         for (int i = 0; i < modes.length; i++) modes[i].setSelected(ToolConfig.mode == choices[i]);
         syncLocks();
         ground.setSelected(ToolConfig.ground);
+        inverted.setSelected(invertedSelected());
         UiKit.rule(graphics, px(PAD), py(Math.min(51, rows - 3)), panelW - PAD * 2);
         if (panelH >= 158) UiKit.rule(graphics, px(PAD), py(footerRule), panelW - PAD * 2);
         int color = canReset() ? UiTheme.muted : UiTheme.dim;
@@ -164,7 +194,10 @@ public final class ToolScreen extends UiScreen {
             UiKit.text(graphics, tr("common.no_group"), px(PAD), y, UiTheme.dim);
             return;
         }
-        String population = tr("common.population", row.count);
+        int total = WorldSystem.enabled && !NodeGeometry.inverted(row) ? WorldSystem.count(row) : row.count;
+        String population = WorldSystem.ragdollCombat && !NodeGeometry.inverted(row) && total > 0
+                ? tr("common.population_alive", CrowdRagdolls.aliveCount(row, total), total)
+                : tr("common.population", total);
         int edge = px(panelW - PAD);
         UiKit.icon(graphics, 24, edge - Minecraft.getInstance().font.width(population) - 16, y, UiTheme.dim);
         UiKit.textRight(graphics, population, edge, y, UiTheme.dim);

@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.state.properties.Half;
 final class CrowdSeat {
     private static final int MAX_BLOCKS = 64;
     static final float SITTING = -3;
+    static final float SLEEPING = -4;
     enum Height {
         HALF(.5), FULL(1);
         final double blocks;

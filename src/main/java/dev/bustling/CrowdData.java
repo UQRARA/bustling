@@ -221,8 +221,17 @@ public final class CrowdData {
       public Double pointWeight;
       public Double pointRadius;
       public Integer pointStay;
+      public Double pointYaw;
+      public String spawnTarget;
+      public Integer spawnCount;
+      public String spawnMode;
+      public String waypointChain;
+      public Integer waypointOrder;
+      public Boolean waypointClosed;
       public CrowdLoadouts.Profile equipment;
       public List<CrowdTeams.Team> teams;
+      public Map<String, String> objectSizes;
+      public Boolean inverted;
 
       public Emitter() {
          this.stepHeight = 1.0;

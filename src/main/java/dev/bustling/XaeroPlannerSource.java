@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.state.BlockState;
 /** Optional bridge to Xaero's decoded World Map cache. The cache's own loader handles region format versions. */
 final class XaeroPlannerSource {
     private static final int SURFACE = Integer.MAX_VALUE;
-    private static final int MAX_REQUESTS_PER_PASS = 4;
+    private static final int MAX_REQUESTS_PER_PASS = 16;
     private static final int EXPIRY_TICKS = 100;
     record Column(BlockState state, int y, int overlayY) {}
     private record Tile(Object blocks, Object texture) {}
@@ -60,6 +60,7 @@ final class XaeroPlannerSource {
     private Scope scope;
     private int requests;
     private int tick;
+    private int loadedSerial;
 
     XaeroPlannerSource() {
         try {
@@ -75,10 +76,10 @@ final class XaeroPlannerSource {
         Scope old = scope;
         scope = null;
         requests = 0;
-        tick = now;
+        this.tick = now;
         tiles.clear();
         requested.values().removeIf(time -> time <= now);
-        if (api != null) {
+        if (api != null && !WorldSystem.isCompatDisabled("xaeroworldmap")) {
             try {
                 Object session = api.currentSession.invoke(null);
                 if (session != null && Boolean.TRUE.equals(api.usable.invoke(session))) {
@@ -99,6 +100,8 @@ final class XaeroPlannerSource {
         return true;
     }
 
+    int serial() { return loadedSerial; }
+
     Column column(int x, int z) {
         if (scope == null) return null;
         int tileX = x >> 4, tileZ = z >> 4;
@@ -108,7 +111,7 @@ final class XaeroPlannerSource {
             if (tiles.containsKey(tileKey)) tile = tiles.get(tileKey);
             else {
                 tile = tile(tileX, tileZ);
-                if (tiles.size() < 2048) tiles.put(tileKey, tile);
+                if (tiles.size() < 16384) tiles.put(tileKey, tile);
             }
             if (tile == null) return null;
             if (tile.blocks != null) {
@@ -145,6 +148,7 @@ final class XaeroPlannerSource {
             }
         }
         if (region == null || !Boolean.TRUE.equals(api.loaded.invoke(region))) return null;
+        if (requested.remove(regionKey) != null) loadedSerial++;
         Object chunk = api.chunk.invoke(region, chunkX & 7, chunkZ & 7);
         if (chunk == null) return null;
         Object tile = api.tile.invoke(chunk, tileX & 3, tileZ & 3);

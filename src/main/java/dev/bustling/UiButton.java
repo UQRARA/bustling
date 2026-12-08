@@ -6,172 +6,163 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
 public class UiButton extends AbstractWidget {
-   private final UiButton.Style style;
-   private final int initialIcon;
-   private final boolean iconOnly;
-   private final boolean showLed;
-   private final UiButton.Press onPress;
-   private boolean selected;
-   private int accent;
-   private String tooltip;
-   private String disabledTip;
-   private int mutableIcon;
+    public enum Style { BUTTON, TAB, ROW }
+    public interface Press { void run(); }
 
-   public UiButton(int var1, int var2, int var3, int var4, String var5, int var6, UiButton.Style var7, UiButton.Press var8) {
-      this(var1, var2, var3, var4, var5, var6, var7, false, false, var8);
-   }
+    private final Style style;
+    private final int initialIcon;
+    private final boolean iconOnly;
+    private final boolean showLed;
+    private final Press onPress;
+    private boolean selected;
+    private int accent;
+    private String tooltip;
+    private String disabledTip;
+    private int mutableIcon;
 
-   public UiButton(int var1, int var2, int var3, int var4, String var5, int var6, UiButton.Style var7, boolean var8, boolean var9, UiButton.Press var10) {
-      super(var1, var2, var3, var4, Component.literal(var5 == null ? "" : var5));
-      this.style = var7;
-      this.initialIcon = var6;
-      this.mutableIcon = var6;
-      this.iconOnly = var8;
-      this.showLed = var9;
-      this.onPress = var10;
-      this.accent = UiTheme.area;
-   }
+    public UiButton(int x, int y, int w, int h, String label, int icon, Style style, Press onPress) {
+        this(x, y, w, h, label, icon, style, false, false, onPress);
+    }
 
-   public UiButton accent(int var1) {
-      this.accent = var1;
-      return this;
-   }
+    public UiButton(int x, int y, int w, int h, String label, int icon, Style style,
+                    boolean iconOnly, boolean showLed, Press onPress) {
+        super(x, y, w, h, Component.literal(label == null ? "" : label));
+        this.style = style;
+        this.initialIcon = icon;
+        this.mutableIcon = icon;
+        this.iconOnly = iconOnly;
+        this.showLed = showLed;
+        this.onPress = onPress;
+        this.accent = UiTheme.area;
+    }
 
-   public UiButton tip(String var1) {
-      this.tooltip = var1;
-      return this;
-   }
+    public UiButton accent(int accent) {
+        this.accent = accent;
+        return this;
+    }
 
-   public String tip() {
-      return !this.active && this.disabledTip != null ? this.disabledTip : this.tooltip;
-   }
+    public UiButton tip(String tip) {
+        this.tooltip = tip;
+        return this;
+    }
 
-   public UiButton lock(boolean var1, String var2) {
-      this.active = !var1;
-      this.disabledTip = var1 ? var2 : null;
-      return this;
-   }
+    public String tip() {
+        return !this.active && this.disabledTip != null ? this.disabledTip : this.tooltip;
+    }
 
-   public boolean isSelected() {
-      return this.selected;
-   }
+    public UiButton lock(boolean locked, String reason) {
+        this.active = !locked;
+        this.disabledTip = locked ? reason : null;
+        return this;
+    }
 
-   public UiButton setSelected(boolean var1) {
-      this.selected = var1;
-      return this;
-   }
+    public boolean isSelected() {
+        return this.selected;
+    }
 
-   public void setLabel(String var1) {
-      this.setMessage(Component.literal(var1));
-   }
+    public UiButton setSelected(boolean selected) {
+        this.selected = selected;
+        return this;
+    }
 
-   public void setIcon(int var1) {
-      this.mutableIcon = var1;
-   }
+    public void setLabel(String label) {
+        this.setMessage(Component.literal(label == null ? "" : label));
+    }
 
-   private int currentIcon() {
-      return this.mutableIcon >= 0 ? this.mutableIcon : this.initialIcon;
-   }
+    public void setIcon(int icon) {
+        this.mutableIcon = icon;
+    }
 
-   protected void renderWidget(GuiGraphics var1, int var2, int var3, float var4) {
-      String var5 = this.getMessage().getString();
-      int var6 = this.currentIcon();
-      switch (this.style) {
-         case TAB:
-            UiKit.tab(var1, this.getX(), this.getY(), this.width, this.height, this.selected, this.isHoveredOrFocused(), this.accent, var6, var5);
-            break;
-         case ROW:
-            UiKit.fillA(var1, this.getX() - 2, this.getY(), this.width + 4, this.height, UiTheme.card, 46);
-            UiKit.fillA(var1, this.getX() - 2, this.getY(), this.width + 4, 1, UiTheme.bevel, 46);
-            UiKit.fillA(var1, this.getX() - 2, this.getY() + this.height - 1, this.width + 4, 1, UiTheme.shade, 110);
-            if (this.active && this.isHoveredOrFocused()) {
-               UiKit.fillA(var1, this.getX() - 2, this.getY(), this.width + 4, this.height, UiTheme.hover, 62);
+    private int currentIcon() {
+        return this.mutableIcon >= 0 ? this.mutableIcon : this.initialIcon;
+    }
+
+    @Override
+    protected void renderWidget(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
+        String label = this.getMessage().getString();
+        int icon = currentIcon();
+        int x = this.getX(), y = this.getY();
+        switch (this.style) {
+            case TAB -> UiKit.tab(gg, x, y, this.width, this.height, this.selected,
+                    this.isHoveredOrFocused(), this.accent, icon, label, !this.active);
+            case ROW -> renderRow(gg, x, y, label, icon);
+            case BUTTON -> {
+                UiKit.BtnState state = !this.active ? UiKit.BtnState.DISABLED
+                        : this.selected ? UiKit.BtnState.ACTIVE
+                        : this.isHoveredOrFocused() ? UiKit.BtnState.HOVER : UiKit.BtnState.NORMAL;
+                int rightReserve = this.showLed && this.active ? 10 : 0;
+                UiKit.button(gg, x, y, this.width, this.height, state, this.accent, icon, label, this.iconOnly, rightReserve);
+                if (this.showLed && this.active) {
+                    UiKit.led(gg, x + this.width - 10, y + (this.height - 6) / 2, this.selected, this.accent);
+                }
             }
-
-            if (this.active && this.selected) {
-               UiKit.fillA(var1, this.getX() - 2, this.getY(), 2, this.height, this.accent, 200);
-               UiKit.fillA(var1, this.getX() - 2, this.getY(), this.width + 4, this.height, this.accent, 16);
+        }
+        if (!this.active) {
+            UiKit.fillA(gg, x + 1, y + 1, this.width - 2, this.height - 2, UiTheme.shade, 85);
+            if (this.style == Style.TAB) {
+                UiKit.lock(gg, x + this.width - 10, y + (this.height - 6) / 2, UiTheme.dim);
             }
+        }
+    }
 
-            if (!this.active) {
-               UiKit.lock(var1, this.getX() + 5, this.getY() + (this.height - 6) / 2, UiTheme.dim);
-            } else if (var6 >= 0) {
-               UiKit.icon(
-                  var1, var6, this.getX() + 2, this.getY() + (this.height - 12) / 2, !this.active ? UiTheme.dim : (this.selected ? this.accent : UiTheme.muted)
-               );
+    private void renderRow(GuiGraphics gg, int x, int y, String label, int icon) {
+        UiKit.fillA(gg, x - 2, y, this.width + 4, this.height, UiTheme.card, 46);
+        UiKit.fillA(gg, x - 2, y, this.width + 4, 1, UiTheme.bevel, 46);
+        UiKit.fillA(gg, x - 2, y + this.height - 1, this.width + 4, 1, UiTheme.shade, 110);
+        if (this.active && this.isHoveredOrFocused()) {
+            UiKit.fillA(gg, x - 2, y, this.width + 4, this.height, UiTheme.hover, 62);
+        }
+        if (this.active && this.selected) {
+            UiKit.fillA(gg, x - 2, y, 2, this.height, this.accent, 200);
+            UiKit.fillA(gg, x - 2, y, this.width + 4, this.height, this.accent, 16);
+        }
+        int iconColor = !this.active ? UiTheme.dim : (this.selected ? this.accent : UiTheme.muted);
+        if (!this.active) {
+            UiKit.lock(gg, x + 5, y + (this.height - 6) / 2, UiTheme.dim);
+        } else if (icon >= 0) {
+            UiKit.icon(gg, icon, x + 2, y + (this.height - 12) / 2, iconColor);
+        }
+        if (!label.isEmpty()) {
+            int textStart = !this.active || icon >= 0 ? 17 : 4;
+            int rightMargin = this.showLed && this.active ? 12 : 3;
+            int maxW = Math.max(0, this.width - textStart - rightMargin);
+            String drawn = UiKit.ellipsis(Minecraft.getInstance().font, label, maxW);
+            if (!drawn.isEmpty()) {
+                UiKit.text(gg, drawn, x + textStart, y + (this.height - UiKit.FONT_H) / 2,
+                        this.active ? UiTheme.muted : UiTheme.dim);
             }
+        }
+        if (this.showLed && this.active) {
+            UiKit.led(gg, x + this.width - 10, y + (this.height - 6) / 2, this.selected, this.accent);
+        }
+    }
 
-            if (!var5.isEmpty()) {
-               int var9 = this.width - 18 - (this.showLed ? 12 : 3);
-               var5 = UiKit.ellipsis(Minecraft.getInstance().font, var5, var9);
-               UiKit.text(var1, var5, this.getX() + 18, this.getY() + (this.height - 8) / 2, this.active ? UiTheme.muted : UiTheme.dim);
-            }
+    @Override
+    public void onClick(double mouseX, double mouseY) {
+        if (this.active && this.visible && this.onPress != null) {
+            this.onPress.run();
+        }
+    }
 
-            if (this.showLed && this.active) {
-               UiKit.led(var1, this.getX() + this.width - 10, this.getY() + (this.height - 6) / 2, this.selected, this.accent);
-            }
-            break;
-         default:
-            UiKit.BtnState var7;
-            if (!this.active) {
-               var7 = UiKit.BtnState.DISABLED;
-            } else if (this.selected) {
-               var7 = UiKit.BtnState.ACTIVE;
-            } else if (this.isHoveredOrFocused()) {
-               var7 = UiKit.BtnState.HOVER;
-            } else {
-               var7 = UiKit.BtnState.NORMAL;
-            }
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (!this.active || !this.visible || !this.isFocused()) return false;
+        if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER || keyCode == GLFW.GLFW_KEY_SPACE) {
+            this.onClick(this.getX(), this.getY());
+            return true;
+        }
+        return false;
+    }
 
-            UiKit.button(var1, this.getX(), this.getY(), this.width, this.height, var7, this.accent, var6, var5, this.iconOnly);
-            if (this.showLed && this.active) {
-               UiKit.led(var1, this.getX() + this.width - 10, this.getY() + (this.height - 6) / 2, this.selected, this.accent);
-            }
-      }
-
-      if (!this.active) {
-         UiKit.fillA(var1, this.getX() + 1, this.getY() + 1, this.width - 2, this.height - 2, UiTheme.shade, 85);
-         if (this.style == UiButton.Style.TAB) {
-            UiKit.lock(var1, this.getX() + this.width - 10, this.getY() + (this.height - 6) / 2, UiTheme.dim);
-         }
-      }
-   }
-
-   public void onClick(double var1, double var3) {
-      if (this.active && this.visible && this.onPress != null) {
-         this.onPress.run();
-      }
-   }
-
-   public boolean keyPressed(int var1, int var2, int var3) {
-      if (!this.active || !this.visible || !this.isFocused()) {
-         return false;
-      } else if (var1 != 257 && var1 != 335 && var1 != 32) {
-         return false;
-      } else {
-         this.onClick(this.getX(), this.getY());
-         return true;
-      }
-   }
-
-   protected void updateWidgetNarration(NarrationElementOutput var1) {
-      Component var2 = this.getMessage();
-      if (var2.getString().isEmpty() && this.tooltip != null) {
-         var2 = Component.literal(this.tooltip);
-      }
-
-      var1.add(NarratedElementType.TITLE, (Component)var2);
-   }
-
-   public interface Press {
-      void run();
-   }
-
-   public static enum Style {
-      BUTTON,
-      TAB,
-      ROW;
-   }
+    @Override
+    protected void updateWidgetNarration(NarrationElementOutput output) {
+        Component title = this.getMessage();
+        if (title.getString().isEmpty() && this.tooltip != null) {
+            title = Component.literal(this.tooltip);
+        }
+        output.add(NarratedElementType.TITLE, title);
+    }
 }

@@ -173,7 +173,10 @@ final class PlannerLayout {
 
     CrowdData.Emitter preview() {
         var row = new CrowdData.Emitter(id, path ? "line" : "region");
-        if (original != null) row.width = original.width;
+        if (original != null) {
+            row.width = original.width;
+            row.inverted = original.inverted;
+        }
         assign(row);
         return row;
     }
@@ -187,9 +190,9 @@ final class PlannerLayout {
             row.branchAt = closed ? null : branchAt;
             row.branchEndAt = row.branchAt == null ? null : branchEndAt;
             row.pathJunctions = junctions.isEmpty() ? null : Map.copyOf(junctions);
-            if (closed && points.size() >= 3) points.add(points.get(0).clone());
+            if (closed && points.size() >= 3) points.add(ForgeJdk.first(points).clone());
             if (!nodes.isEmpty()) {
-                row.a = nodes.get(0).clone();
+                row.a = ForgeJdk.first(nodes).clone();
                 row.b = ForgeJdk.last(nodes).clone();
             }
         } else {

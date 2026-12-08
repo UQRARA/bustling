@@ -13,6 +13,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraftforge.fml.ModList;
 
 /** Optional collision for Create contraptions and carriage entities in the client world. */
@@ -39,6 +40,10 @@ final class CreateObstacles {
 
     static void begin(ClientLevel level, Vec3 camera, long tick) {
         active.clear();
+        if (WorldSystem.isCompatDisabled("create")) {
+            CreateObstacles.level = null;
+            return;
+        }
         if (installed == null) {
             installed = ModList.get().isLoaded("create");
             if (installed) {
@@ -128,7 +133,7 @@ final class CreateObstacles {
     }
 
     private static boolean visibleRay(Vec3 eye, Vec3 target) {
-        var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, null));
+        var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, (net.minecraft.world.entity.Entity) null));
         return hit.getType() == HitResult.Type.MISS || eye.distanceToSqr(hit.getLocation()) >= eye.distanceToSqr(target) - .01;
     }
 

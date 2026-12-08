@@ -21,7 +21,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.BlockEvent;
-import net.minecraftforge.event.TickEvent.ServerTickEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
 /** Server-owned metadata. Device changes follow the placed block's lifecycle. */
@@ -71,6 +71,10 @@ public final class ServerCrowdStore {
 
     static boolean writable() {
         return writable;
+    }
+
+    static List<CrowdData.Emitter> emitters() {
+        return data.emitters;
     }
 
     static StructureLayoutProfile captureStructure(ServerLevel level, BlockPos origin, Vec3i size) throws IOException {
@@ -173,7 +177,7 @@ public final class ServerCrowdStore {
                 return;
             }
             if (writable && packet.removedDiffusers() != null && packet.removedDiffusers().size() == 1) {
-                removeDeviceBlock(sender, packet.removedDiffusers().get(0));
+                removeDeviceBlock(sender, ForgeJdk.first(packet.removedDiffusers()));
                 return;
             }
             if (writable && sequence > 0 && packet.changes() != null && !packet.changes().isEmpty()
@@ -274,9 +278,8 @@ public final class ServerCrowdStore {
         PENDING_POWER.put(device.id, powered);
     }
 
-    static void flushDevicePower(ServerTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+    static void flushDevicePower(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
         if (PENDING_POWER.isEmpty()) return;
         BustlingNet.broadcastDevicePower(event.getServer(), PENDING_POWER);
         PENDING_POWER.clear();
@@ -475,9 +478,8 @@ public final class ServerCrowdStore {
         BustlingNet.publish(delta, null, 0);
     }
 
-    static void checkpointIdle(ServerTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+    static void checkpointIdle(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
         if (!writable || !checkpointRequired && journalBytes < 4L * 1024 * 1024) return;
         long now = System.nanoTime();
         if (lastCheckpointAttempt != 0 && now - lastCheckpointAttempt < LayoutTransfer.TIMEOUT

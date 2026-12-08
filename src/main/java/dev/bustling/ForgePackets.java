@@ -66,6 +66,7 @@ final class ForgePackets {
 
     static Registrar registration() { return REGISTRATION; }
     static boolean remote(Connection connection) { return connection != null && CHANNEL.isRemotePresent(connection); }
+    static boolean hasChannel(ServerPlayer player, Type<?> type) { return player != null && player.connection != null && remote(player.connection.connection); }
     static void sendToPlayer(ServerPlayer player, Payload packet) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet); }
     static void sendToServer(Payload packet) { CHANNEL.sendToServer(packet); }
 }

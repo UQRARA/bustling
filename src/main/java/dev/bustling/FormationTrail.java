@@ -11,6 +11,10 @@ final class FormationTrail {
     private double distance;
     private Position head;
 
+    boolean isInitialized() {
+        return head != null && !marks.isEmpty();
+    }
+
     void reset(double x, double z, double yaw) {
         marks.clear();
         first = 0;
@@ -20,6 +24,11 @@ final class FormationTrail {
     }
 
     void advance(double x, double z, double reach) {
+        if (!Double.isFinite(x) || !Double.isFinite(z)) return;
+        if (head == null || marks.isEmpty()) {
+            reset(x, z, 0);
+            return;
+        }
         double dx = x - head.x, dz = z - head.z;
         double step = Math.hypot(dx, dz);
         if (step < 1e-6) return;
@@ -39,6 +48,7 @@ final class FormationTrail {
     }
 
     Position slot(double behind, double across, double turningDelay) {
+        if (head == null || marks.isEmpty()) return null;
         var base = at(behind);
         double yaw = turningDelay > behind ? at(turningDelay).yaw : base.yaw;
         return new Position(base.x + across * Math.cos(yaw), base.z - across * Math.sin(yaw), yaw);
@@ -46,14 +56,15 @@ final class FormationTrail {
 
     private Position at(double behind) {
         double target = distance - behind;
-        if (target >= distance - 1e-6) return head;
-        var oldest = marks.get(first);
+        if (target >= distance - 1e-6 || marks.isEmpty()) return head;
+        int startIdx = Math.max(0, Math.min(first, marks.size() - 1));
+        var oldest = marks.get(startIdx);
         if (target <= oldest.distance) {
             var point = oldest.position;
             double extra = target - oldest.distance;
             return new Position(point.x + Math.sin(point.yaw) * extra, point.z + Math.cos(point.yaw) * extra, point.yaw);
         }
-        int low = first, high = marks.size() - 1;
+        int low = startIdx, high = marks.size() - 1;
         while (low < high) {
             int middle = (low + high + 1) >>> 1;
             if (marks.get(middle).distance <= target) low = middle;
@@ -61,7 +72,8 @@ final class FormationTrail {
         }
         var start = marks.get(low);
         var end = low + 1 < marks.size() ? marks.get(low + 1) : new Mark(distance, head);
-        double fraction = (target - start.distance) / (end.distance - start.distance);
+        double span = end.distance - start.distance;
+        double fraction = span > 1e-9 ? (target - start.distance) / span : 1.0;
         var a = start.position;
         var b = end.position;
         double yaw = a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * fraction;

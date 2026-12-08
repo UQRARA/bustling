@@ -257,6 +257,54 @@ final class CrowdSpacing {
         return Math.abs(balance) < .25 ? preferred : balance > 0 ? -1 : 1;
     }
 
+    /** Suggest a steering angle offset to weave around slower or blocking neighbors ahead. */
+    static double overtakeTurn(Body actor, List<Body> neighbors, double x, double z,
+                               double forwardX, double forwardZ, double speed, int preferredSide) {
+        if (neighbors.isEmpty() || speed <= .05) return 0;
+        double look = ForgeJdk.clamp(speed * .70, 1.05, 2.8);
+        double bestUrgency = 0;
+        double blockerAcross = 0;
+        double positiveLoad = 0, negativeLoad = 0;
+        for (Body other : neighbors) {
+            double dx = other.x - x, dz = other.z - z;
+            double ahead = dx * forwardX + dz * forwardZ;
+            double across = dx * forwardZ - dz * forwardX;
+            double tx = other.targetX - x, tz = other.targetZ - z;
+            double targetAhead = tx * forwardX + tz * forwardZ;
+            double targetAcross = tx * forwardZ - tz * forwardX;
+            double gap = clearance(actor, other) + COMFORT_PADDING;
+            double minAhead = Math.min(ahead, targetAhead);
+            double maxAhead = Math.max(ahead, targetAhead);
+            if (maxAhead < -.05 || minAhead > look) continue;
+            double lateralSpan = gap + 1.1;
+            double loadAcross = Math.abs(across) <= Math.abs(targetAcross) ? across : targetAcross;
+            if (Math.abs(loadAcross) < lateralSpan) {
+                double proximity = ForgeJdk.clamp(1 - Math.max(0, minAhead) / look, .15, 1.0);
+                double load = proximity * ForgeJdk.clamp(1 - Math.abs(loadAcross) / lateralSpan, .1, 1.0);
+                if (loadAcross >= 0) positiveLoad += load;
+                if (loadAcross <= 0) negativeLoad += load;
+            }
+            double corridor = gap + .22;
+            boolean inCorridor = ahead > -.05 && Math.abs(across) < corridor
+                    || targetAhead > -.05 && Math.abs(targetAcross) < corridor;
+            if (!inCorridor) continue;
+            double otherForwardSpeed = ((other.targetX - other.x) * forwardX + (other.targetZ - other.z) * forwardZ) * 20;
+            boolean slowerOrCloser = otherForwardSpeed < speed * .88 || minAhead < gap + .12 && otherForwardSpeed <= speed;
+            if (!slowerOrCloser) continue;
+            double urgency = ForgeJdk.clamp(1 - Math.max(0, minAhead - gap) / look, .20, 1.0);
+            if (urgency > bestUrgency) {
+                bestUrgency = urgency;
+                blockerAcross = Math.abs(across) <= Math.abs(targetAcross) ? across : targetAcross;
+            }
+        }
+        if (bestUrgency <= 0) return 0;
+        int side;
+        if (Math.abs(positiveLoad - negativeLoad) > .18) side = positiveLoad < negativeLoad ? 1 : -1;
+        else if (Math.abs(blockerAcross) > .14) side = blockerAcross > 0 ? -1 : 1;
+        else side = preferredSide != 0 ? preferredSide : (actor.id & 1) == 0 ? 1 : -1;
+        return side * ForgeJdk.clamp(.32 + bestUrgency * .62, .32, .94);
+    }
+
     private static boolean entersClearance(double x, double z, double dx, double dz, double limit) {
         if (x * x + z * z < limit - EPSILON) return false;
         double length = dx * dx + dz * dz;

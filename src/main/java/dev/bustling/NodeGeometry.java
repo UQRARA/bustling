@@ -203,7 +203,7 @@ final class NodeGeometry {
         var points = path(emitter);
         if (points == null || points.size() < 2) return 0;
         double length = 0;
-        double[] previous = points.get(0);
+        double[] previous = ForgeJdk.first(points);
         for (int i = 1; i < points.size(); i++) {
             var next = points.get(i);
             length += Math.hypot(next[0] - previous[0], next[2] - previous[2]);
@@ -296,19 +296,21 @@ final class NodeGeometry {
                 }
             }
         }
-        if (closed && strip && !contour.isEmpty()) contour.add(contour.get(0));
+        if (closed && strip && !contour.isEmpty()) contour.add(ForgeJdk.first(contour));
         return new Contour(contour, samples, bends, edges, closed && strip);
     }
 
     private static boolean ring(List<double[]> points) {
         if (points == null || points.size() < 4) return false;
-        double[] first = points.get(0), last = ForgeJdk.last(points);
+        double[] first = ForgeJdk.first(points), last = ForgeJdk.last(points);
         return Math.hypot(first[0] - last[0], first[2] - last[2]) < .05;
     }
 
-    static boolean activeLayout(CrowdData.Emitter emitter) { return emitter.enabled && !openBoundary(emitter); }
+    static boolean activeLayout(CrowdData.Emitter emitter) { return emitter.enabled && !openBoundary(emitter) && !inverted(emitter); }
 
     static boolean openBoundary(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.openBoundary); }
+
+    static boolean inverted(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.inverted); }
 
     static boolean closed(CrowdData.Emitter emitter) {
         return emitter.isLine() ? ring(emitter.path) : !openBoundary(emitter);
