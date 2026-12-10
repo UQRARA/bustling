@@ -12,6 +12,7 @@ final class CrowdSpacing {
     private static final double MAX_MOVE = 1.1;
     private static final double EPSILON = 1e-8;
     private final Map<Long, List<Body>> cells = new HashMap<>();
+    private final java.util.ArrayDeque<List<Body>> spareBuckets = new java.util.ArrayDeque<>();
     private double largestRadius, longestReservation;
 
     static final class Body {
@@ -27,6 +28,10 @@ final class CrowdSpacing {
     }
 
     void clear() {
+        for (List<Body> bucket : cells.values()) {
+            bucket.clear();
+            if (spareBuckets.size() < 512) spareBuckets.addLast(bucket);
+        }
         cells.clear();
         largestRadius = longestReservation = 0;
     }
@@ -39,7 +44,7 @@ final class CrowdSpacing {
         body.height = height;
         largestRadius = Math.max(largestRadius, radius);
         reserve(body, targetX, targetZ);
-        cells.computeIfAbsent(key(cell(x), cell(z)), ignored -> new ArrayList<>()).add(body);
+        cells.computeIfAbsent(key(cell(x), cell(z)), ignored -> spareBuckets.isEmpty() ? new ArrayList<>() : spareBuckets.removeLast()).add(body);
     }
 
     void reserve(Body body, double x, double z) {
