@@ -620,7 +620,7 @@
   "bustling.world.support.xaeroworldmap.name": "Xaero's World Map",
   "bustling.world.support.xaeroworldmap.desc": "Displays cached Xaero World Map terrain tiles as the Map Planner backdrop.",
   "bustling.world.server_compute": "Server Compute",
-  "bustling.world.server_compute_tip": "Under active development; currently has numerous known issues (Locked)",
+  "bustling.world.server_compute_tip": "Compute crowd spawns, movement, and combat on the server and sync to all players (Requires admin permission; under active optimization)",
   "bustling.world.server_compute_locked": "Under active development; currently has numerous known issues",
   "bustling.world.server_compute_step1": "Enabling computes crowd spawning, movement, and collision damage on the server, synced to all players.",
   "bustling.world.server_compute_perf_warn": "Warning: Strongly impacts server TPS and network bandwidth. Admin or command permission required.",

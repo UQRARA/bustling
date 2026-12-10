@@ -159,9 +159,13 @@ final class InvertedZones {
 
     /** Hard barrier preventing entry into inverted zones while permitting trapped walkers to step strictly outward. */
     static boolean blocksStep(CrowdData.Emitter owner, double x, double y, double z, double nx, double nz, double radius) {
-        if (ZONES.isEmpty() || owner != null && owner.subLevel != null) return false;
+        return blocksStep(ZONES, owner, x, y, z, nx, nz, radius);
+    }
+
+    static boolean blocksStep(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double nx, double nz, double radius) {
+        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return false;
         double mx = (x + nx) * 0.5, mz = (z + nz) * 0.5;
-        for (Zone zone : ZONES) {
+        for (Zone zone : zones) {
             if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
             if (!matchesHeight(zone, nx, y, nz) && !matchesHeight(zone, x, y, z)) continue;
             double dEnd = penetrationDepth(zone, nx, nz, radius);
@@ -212,10 +216,14 @@ final class InvertedZones {
 
     /** True if any sample along horizontal segment (x,z)->(tx,tz) penetrates an inverted zone. */
     static boolean blocksSegment(CrowdData.Emitter owner, double x, double y, double z, double tx, double tz, double radius) {
-        if (ZONES.isEmpty() || owner != null && owner.subLevel != null) return false;
+        return blocksSegment(ZONES, owner, x, y, z, tx, tz, radius);
+    }
+
+    static boolean blocksSegment(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double tx, double tz, double radius) {
+        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return false;
         double len = Math.hypot(tx - x, tz - z);
         int samples = Math.max(2, (int)Math.ceil(len / 0.55));
-        for (Zone zone : ZONES) {
+        for (Zone zone : zones) {
             if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
             if (!matchesHeight(zone, x, y, z) && !matchesHeight(zone, tx, y, tz)) continue;
             double pad = radius + 0.05;
@@ -243,7 +251,12 @@ final class InvertedZones {
     /** Suggest a smooth, hysteretic tangent steering heading and perimeter side around nearby inverted zones. */
     static Steering steer(CrowdData.Emitter owner, double x, double y, double z, double radius,
                           double vx, double vz, int preferredSide, int seedIndex) {
-        if (ZONES.isEmpty() || owner != null && owner.subLevel != null) return null;
+        return steer(ZONES, owner, x, y, z, radius, vx, vz, preferredSide, seedIndex);
+    }
+
+    static Steering steer(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius,
+                          double vx, double vz, int preferredSide, int seedIndex) {
+        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return null;
         double speed = Math.hypot(vx, vz);
         if (speed < 1e-4) return null;
         double ux = vx / speed, uz = vz / speed;
@@ -251,7 +264,7 @@ final class InvertedZones {
         Zone hitZone = null;
         for (double dist : new double[]{0.35, 0.90, 1.55}) {
             double sx = x + ux * dist, sz = z + uz * dist;
-            for (Zone zone : ZONES) {
+            for (Zone zone : zones) {
                 if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
                 if (!matchesHeight(zone, sx, y, sz)) continue;
                 if (penetrationDepth(zone, sx, sz, margin) > 0) {
@@ -274,11 +287,11 @@ final class InvertedZones {
             double probe = radius + 0.65;
             double px1 = x + (-nz * side + nx * 0.15) * probe;
             double pz1 = z + (nx * side + nz * 0.15) * probe;
-            boolean ok1 = PathBranches.insideTravelArea(owner, px1, pz1, radius) && !inside(owner, px1, y, pz1, radius);
+            boolean ok1 = PathBranches.insideTravelArea(owner, px1, pz1, radius) && !blocksMovement(zones, owner, px1, y, pz1, radius);
             if (!ok1) {
                 double px2 = x + (nz * side + nx * 0.15) * probe;
                 double pz2 = z + (-nx * side + nz * 0.15) * probe;
-                boolean ok2 = PathBranches.insideTravelArea(owner, px2, pz2, radius) && !inside(owner, px2, y, pz2, radius);
+                boolean ok2 = PathBranches.insideTravelArea(owner, px2, pz2, radius) && !blocksMovement(zones, owner, px2, y, pz2, radius);
                 if (ok2) side = -side;
             }
         }
@@ -291,7 +304,11 @@ final class InvertedZones {
 
     /** Push a candidate spawn point outside an enclosing inverted zone along shortest boundary exit, or null if impossible. */
     static double[] escapePoint(CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        Zone zone = zoneAt(owner, x, y, z, radius + 0.25);
+        return escapePoint(ZONES, owner, x, y, z, radius);
+    }
+
+    static double[] escapePoint(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius) {
+        Zone zone = zoneAt(zones, owner, x, y, z, radius + 0.25);
         if (zone == null) return new double[]{x, z};
         double depth = penetrationDepth(zone, x, z, radius + 0.40);
         double heading = outwardHeading(zone, x, z, 0);

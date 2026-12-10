@@ -620,7 +620,7 @@
   "bustling.world.support.xaeroworldmap.name": "Xaero 世界地图",
   "bustling.world.support.xaeroworldmap.desc": "地图规划器可使用 Xaero 世界地图缓存瓦片作为地形底图。",
   "bustling.world.server_compute": "服务器运算",
-  "bustling.world.server_compute_tip": "该功能推进中，目前存在大量异常（暂已锁定）",
+  "bustling.world.server_compute_tip": "由服务器统一计算人流生成、移动与碰撞同步（需管理员权限，功能仍在持续优化中）",
   "bustling.world.server_compute_locked": "该功能推进中，目前存在大量异常",
   "bustling.world.server_compute_step1": "开启后人流生成、移动与碰撞伤害将由服务器统一运算，并实时同步给所有在线玩家。",
   "bustling.world.server_compute_perf_warn": "警告：该功能对服务器的 TPS 与网络带宽有较强的影响，仅建议拥有管理员/指令权限时在可控人数下启用。",

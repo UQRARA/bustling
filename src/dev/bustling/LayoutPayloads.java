@@ -18,6 +18,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 final class LayoutPayloads {
     private static final int MAX_ASSEMBLIES = 8;
     private static final WeakHashMap<ServerPlayer, LayoutTransfer.Assembly> EDITS = new WeakHashMap<>();
+    private static final boolean DEBUG_SYNC = Boolean.getBoolean("bustling.debugSync");
 
     private LayoutPayloads() {}
 
@@ -36,7 +37,13 @@ final class LayoutPayloads {
         registrar.playToClient(CrowdComputeSync.TYPE, CrowdComputeSync.CODEC, (payload, context) ->
                 context.enqueueWork(() -> ClientSync.onComputeSync(payload)));
         registrar.playToServer(CrowdHitRequest.TYPE, CrowdHitRequest.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) ServerCrowdCompute.handleClientHit(player, payload);
+            if (context.player() instanceof ServerPlayer player) {
+                if (DEBUG_SYNC) {
+                    System.out.println("[Bustling-Debug] Server recv CrowdHitRequest player=" + player.getScoreboardName()
+                            + " id=" + payload.emitterId() + " idx=" + payload.actorIndex() + " dmg=" + payload.damage());
+                }
+                ServerCrowdCompute.handleClientHit(player, payload);
+            }
         }));
         registrar.playToClient(CrowdHitBroadcast.TYPE, CrowdHitBroadcast.CODEC, (payload, context) ->
                 context.enqueueWork(() -> ClientSync.onHitBroadcast(payload)));
@@ -47,11 +54,20 @@ final class LayoutPayloads {
         }));
         registrar.playToServer(CrowdStrikeRequest.TYPE, CrowdStrikeRequest.CODEC, (payload, context) -> context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
+                if (DEBUG_SYNC) {
+                    System.out.println("[Bustling-Debug] Server recv CrowdStrikeRequest player=" + player.getScoreboardName()
+                            + " id=" + payload.emitterId() + " idx=" + payload.actorIndex()
+                            + " target=" + payload.targetEntityId() + " dmg=" + payload.damage() + " gun=" + payload.isGun());
+                }
                 ServerCrowdCompute.handleWalkerStrike(player, payload);
             }
         }));
         registrar.playToServer(CrowdGunFxRequest.TYPE, CrowdGunFxRequest.CODEC, (payload, context) -> context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
+                if (DEBUG_SYNC) {
+                    System.out.println("[Bustling-Debug] Server recv CrowdGunFxRequest player=" + player.getScoreboardName()
+                            + " id=" + payload.emitterId() + " idx=" + payload.actorIndex());
+                }
                 ServerCrowdCompute.handleWalkerGunFx(player, payload);
             }
         }));
@@ -120,6 +136,9 @@ final class LayoutPayloads {
     }
 
     private static final class ClientSync {
+        private static final java.util.Map<String, Integer> LAST_COUNT = new java.util.HashMap<>();
+        private static final java.util.Map<String, Long> LAST_LOG_MS = new java.util.HashMap<>();
+
         static void onComputeState(boolean enabled) {
             WorldSystem.serverComputeActive = enabled;
             if (!enabled) {
@@ -127,6 +146,9 @@ final class LayoutPayloads {
             }
             WorldSystem.invalidate();
             ToolHud.notify(Texts.tr(enabled ? "server_compute.enabled" : "server_compute.disabled"));
+            if (DEBUG_SYNC) {
+                System.out.println("[Bustling-Debug] Client recv ServerComputeState enabled=" + enabled);
+            }
         }
 
         static void onComputeSync(CrowdComputeSync payload) {
@@ -143,13 +165,44 @@ final class LayoutPayloads {
             CrowdNavigation.applyServerSnapshot(payload.dim(), payload.emitterId(), payload.totalCount(),
                     payload.worldDay(), actors, deaths);
             CrowdRagdolls.applyServerDeaths(payload.dim(), payload.emitterId(), payload.worldDay(), deaths);
+            if (DEBUG_SYNC) {
+                long now = System.currentTimeMillis();
+                Integer prev = LAST_COUNT.get(payload.emitterId());
+                long prevT = LAST_LOG_MS.getOrDefault(payload.emitterId(), 0L);
+                if (prev == null || prev != payload.totalCount() || payload.totalCount() == 0 || now - prevT >= 2500L) {
+                    LAST_COUNT.put(payload.emitterId(), payload.totalCount());
+                    LAST_LOG_MS.put(payload.emitterId(), now);
+                    int moving = 0;
+                    for (CrowdNavigation.SyncedActor a : actors) if (a.speed() > 0.05f) moving++;
+                    String sample = actors.isEmpty() ? "none" : String.format(java.util.Locale.ROOT,
+                            "idx=%d pos=(%.2f,%.2f,%.2f) yaw=%.1f spd=%.2f aggro=%s tgt=%d",
+                            actors.get(0).index(), actors.get(0).x(), actors.get(0).y(), actors.get(0).z(),
+                            actors.get(0).yaw(), actors.get(0).speed(), actors.get(0).aggro(), actors.get(0).aggroTarget());
+                    System.out.println("[Bustling-Debug] Client recv CrowdComputeSync id=" + payload.emitterId()
+                            + " total=" + payload.totalCount() + " actors=" + actors.size() + " moving=" + moving
+                            + " deaths=" + deaths.size() + " planned=" + WorldSystem.totalPlanned()
+                            + " sample=[" + sample + "]");
+                    Bustling.LOGGER.info("[Bustling-Debug] Client recv CrowdComputeSync id={} total={} actors={} moving={} deaths={} planned={} sample=[{}]",
+                            payload.emitterId(), payload.totalCount(), actors.size(), moving, deaths.size(),
+                            WorldSystem.totalPlanned(), sample);
+                }
+            }
         }
 
         static void onHitBroadcast(CrowdHitBroadcast payload) {
+            if (DEBUG_SYNC) {
+                System.out.println("[Bustling-Debug] Client recv CrowdHitBroadcast id=" + payload.emitterId()
+                        + " idx=" + payload.actorIndex() + " attacker=" + payload.attackerEntityId()
+                        + " hp=" + payload.newHp() + " fatal=" + payload.fatal());
+            }
             CrowdRagdolls.applySyncedHit(payload);
         }
 
         static void onGunFxBroadcast(CrowdGunFxBroadcast payload) {
+            if (DEBUG_SYNC) {
+                System.out.println("[Bustling-Debug] Client recv CrowdGunFxBroadcast id=" + payload.emitterId()
+                        + " idx=" + payload.actorIndex());
+            }
             CrowdRagdolls.applySyncedGunFx(payload);
         }
     }

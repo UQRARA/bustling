@@ -347,7 +347,7 @@ public final class WorldScreen extends UiScreen {
         totalValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
         standingValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
         if (serverComputeButton != null) {
-            serverComputeButton.lock(true, tr("world.server_compute_locked"));
+            serverComputeButton.lock(false, null);
         }
     }
 
@@ -385,7 +385,7 @@ public final class WorldScreen extends UiScreen {
         environmentButton.setSelected(WorldSystem.environmentEnabled);
         footstepsButton.setSelected(WorldSystem.footsteps);
         equipmentButton.setSelected(WorldSystem.showEquipment);
-        ragdollButton.setSelected(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive);
+        ragdollButton.setSelected(WorldSystem.ragdollCombat);
         serverComputeButton.setSelected(WorldSystem.serverComputeActive);
         int percent = WorldSystem.enabled && WorldSystem.environmentEnabled ? WorldSystem.environmentPercent() : -1;
         if (percent != displayedEnvironmentPercent) {
