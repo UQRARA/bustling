@@ -2,7 +2,7 @@
 import re
 import sys
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parents[1]
 if len(sys.argv) != 2:
@@ -28,16 +28,23 @@ removed = {"assets/bustling/models/bb/motion/object_editor_glow.json",
            "assets/bustling/models/bb/motion/staff_shell.json"}
 jar_path = root / "build" / f"bustling-{version}.jar"
 jar_path.parent.mkdir(exist_ok=True)
+def write_entry(archive, name, data):
+    entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    entry.external_attr = 0o100644 << 16
+    archive.writestr(entry, data, compress_type=ZIP_DEFLATED)
+
+
 with ZipFile(base) as previous:
     manifest_lines = previous.read(manifest).decode().splitlines()
     manifest_lines = [line for line in manifest_lines if line and not line.startswith("Implementation-Version:")]
     overrides[manifest] = ("\r\n".join([*manifest_lines, f"Implementation-Version: {version}"]) + "\r\n\r\n").encode()
     with ZipFile(jar_path, "w", ZIP_DEFLATED) as jar:
         for name in sorted((set(previous.namelist()) | overrides.keys()) - removed):
-            jar.writestr(name, overrides[name] if name in overrides else previous.read(name))
+            write_entry(jar, name, overrides[name] if name in overrides else previous.read(name))
 archive = jar_path.with_suffix(".zip")
 with ZipFile(archive, "w", ZIP_DEFLATED) as update:
-    update.write(jar_path, jar_path.name)
+    write_entry(update, jar_path.name, jar_path.read_bytes())
 with ZipFile(jar_path) as jar, ZipFile(archive) as update:
     assert jar.testzip() is None and update.testzip() is None
     assert update.namelist() == [jar_path.name] and update.read(jar_path.name) == jar_path.read_bytes()

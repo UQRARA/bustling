@@ -15,3 +15,5 @@ python3 tools/export_bb_models.py validate
 ```
 
 发行版本号以 `gradle.properties` 为准。构建产物写入 `build/`。
+
+服务端分支的回归会使用上一步编译记录的游戏类路径，直接用 Minecraft 的缓冲区验证协议。请在同一台机器先编译，再运行回归。归档使用固定的条目时间；使用相同的基础 JAR、编译器、游戏依赖和压缩实现，可以比较两次构建的 SHA-256。

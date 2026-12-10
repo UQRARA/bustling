@@ -25,17 +25,7 @@ final class CrowdWireSize {
     }
 
     private static int utfBytes(String s) {
-        if (s == null || s.isEmpty()) return 1;
-        int utfLen = 0;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c < 0x80) utfLen += 1;
-            else if (c < 0x800) utfLen += 2;
-            else if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
-                utfLen += 4;
-                i++;
-            } else utfLen += 3;
-        }
+        int utfLen = io.netty.buffer.ByteBufUtil.utf8Bytes(s);
         return varIntSize(utfLen) + utfLen;
     }
 

@@ -29,8 +29,28 @@ public class ServerIsolation {
         enqueue(from, new Ref(owner, "<clinit>", "()V"));
         enqueue(from, new Ref(owner, name, desc));
     }
+    static boolean subtype(String candidate, String owner) {
+        if (owner.equals(candidate)) return true;
+        var c = classes.get(candidate);
+        if (c == null) return false;
+        if (subtype(c.superName, owner)) return true;
+        for (String iface : c.interfaces) if (subtype(iface, owner)) return true;
+        return false;
+    }
+    static void dispatch(Ref from, String owner, String name, String desc) {
+        if (!classes.containsKey(owner)) return;
+        for (var c : classes.values()) {
+            if (c.name.equals(owner) || !subtype(c.name, owner)) continue;
+            for (var m : c.methods)
+                if (m.name.equals(name) && m.desc.equals(desc)) enqueue(from, new Ref(c.name, name, desc));
+        }
+    }
     static void constant(Ref from, Object value) {
-        if (value instanceof Handle h) edge(from, h.getOwner(), h.getName(), h.getDesc());
+        if (value instanceof Handle h) {
+            edge(from, h.getOwner(), h.getName(), h.getDesc());
+            if (h.getTag() == Opcodes.H_INVOKEINTERFACE || h.getTag() == Opcodes.H_INVOKEVIRTUAL)
+                dispatch(from, h.getOwner(), h.getName(), h.getDesc());
+        }
         if (value instanceof Type t) check(from, t.getDescriptor());
     }
     public static void main(String[] args) throws Exception {
@@ -52,16 +72,26 @@ public class ServerIsolation {
         while (!work.isEmpty()) {
             Ref ref = work.remove();
             ClassNode node = classes.get(ref.owner);
+            check(ref, node.superName + node.interfaces);
+            if (ref.name.equals("<clinit>")) enqueue(ref, new Ref(node.superName, "<clinit>", "()V"));
             for (MethodNode m : node.methods) {
                 if (!m.name.equals(ref.name) || !m.desc.equals(ref.desc)) continue;
                 check(ref, m.desc);
                 for (var ins : m.instructions) {
-                    if (ins instanceof MethodInsnNode i) edge(ref, i.owner, i.name, i.desc);
+                    if (ins instanceof MethodInsnNode i) {
+                        edge(ref, i.owner, i.name, i.desc);
+                        if (i.getOpcode() == Opcodes.INVOKEVIRTUAL || i.getOpcode() == Opcodes.INVOKEINTERFACE)
+                            dispatch(ref, i.owner, i.name, i.desc);
+                    }
                     if (ins instanceof FieldInsnNode i) {
                         check(ref, i.owner + i.desc);
                         enqueue(ref, new Ref(i.owner, "<clinit>", "()V"));
                     }
-                    if (ins instanceof TypeInsnNode i) check(ref, i.desc);
+                    if (ins instanceof TypeInsnNode i) {
+                        check(ref, i.desc);
+                        if (i.getOpcode() == Opcodes.NEW) enqueue(ref, new Ref(i.desc, "<clinit>", "()V"));
+                    }
+                    if (ins instanceof MultiANewArrayInsnNode i) check(ref, i.desc);
                     if (ins instanceof LdcInsnNode i) constant(ref, i.cst);
                     if (ins instanceof InvokeDynamicInsnNode i) {
                         check(ref, i.desc);

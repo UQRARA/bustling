@@ -52,6 +52,8 @@ final class LevelNavigation {
 
     private LevelNavigation() {}
 
+    static void releaseCache() { CACHE.remove(); }
+
     static void invalidateCaches() {
         CACHE.get().clear();
     }
@@ -188,8 +190,8 @@ final class LevelNavigation {
         int west = Mth.floor(Math.min(x, tx) - radius), east = Mth.floor(Math.max(x, tx) + radius);
         int north = Mth.floor(Math.min(z, tz) - radius), south = Mth.floor(Math.max(z, tz) + radius);
         int top = Mth.floor(y + height);
-        for (int cx = west; cx <= east; cx++) {
-            for (int cz = north; cz <= south; cz++) {
+        for (int cx = west - 1; cx <= east + 1; cx++) {
+            for (int cz = north - 1; cz <= south + 1; cz++) {
                 if (!openColumn(level, cache, cx, cz, feet, top)) return false;
             }
         }
