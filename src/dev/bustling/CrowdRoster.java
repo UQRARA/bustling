@@ -115,6 +115,10 @@ final class CrowdRoster {
         return plan == null ? 0 : Math.min(requested(row), plan.formationCount);
     }
 
+    static boolean formationMember(CrowdData.Emitter row, int index) {
+        return row != null && index >= 0 && index < formationCount(row);
+    }
+
     static int regularCount(CrowdData.Emitter row) {
         var plan = plan(row);
         return requested(row) - (plan == null ? 0 : plan.groupCount);

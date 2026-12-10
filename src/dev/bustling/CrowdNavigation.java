@@ -212,6 +212,7 @@ public final class CrowdNavigation {
 
     static boolean inFormation(CrowdData.Emitter row, int index) {
         if (row == null) return false;
+        if (WorldSystem.serverComputeActive) return CrowdRoster.formationMember(row, index);
         var group = GROUPS.get(groupKey(row));
         return group != null && assigned(group, index) != null;
     }
@@ -526,7 +527,7 @@ public final class CrowdNavigation {
         a.hurtUntil = simulationTick + 4;
         a.detour.reset();
         a.retaliateAggro = aggroActive && team != null;
-        if (aggroActive && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) {
+        if (aggroActive && WorldSystem.ragdollCombat) {
             a.aggroPlayer = aggroPlayerId;
             a.aggroUntil = simulationTick + 320;
             a.panicBias = (((index * 2654435761L) & 1023L) / 1023.0 - 0.5) * 1.9;
@@ -597,7 +598,7 @@ public final class CrowdNavigation {
     }
 
     static boolean triggerGroupAggro(CrowdData.Emitter emitter, int index, int playerId) {
-        if (!(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) || emitter == null) return false;
+        if (!WorldSystem.ragdollCombat || emitter == null) return false;
         Group group = GROUPS.get(groupKey(emitter));
         if (group == null) return false;
         boolean formation = inFormation(emitter, index);
@@ -723,7 +724,7 @@ public final class CrowdNavigation {
     }
 
     static boolean isAimingGun(CrowdData.Emitter row, int index) {
-        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return false;
+        if (row == null || !WorldSystem.ragdollCombat) return false;
         if (!isHoldingGun(row, index)) return false;
         var group = GROUPS.get(groupKey(row));
         Agent a = group == null ? null : group.agents.get(index);
@@ -737,32 +738,32 @@ public final class CrowdNavigation {
     }
 
     static boolean isFiringGun(CrowdData.Emitter row, int index) {
-        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return false;
+        if (row == null || !WorldSystem.ragdollCombat) return false;
         var group = GROUPS.get(groupKey(row));
         Agent a = group == null ? null : group.agents.get(index);
         return a != null && simulationTick <= a.swingUntil && gunCheckHook != null && gunCheckHook.hasGun(row, index);
     }
 
     static boolean isReloadingGun(CrowdData.Emitter row, int index) {
-        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return false;
+        if (row == null || !WorldSystem.ragdollCombat) return false;
         var group = GROUPS.get(groupKey(row));
         Agent a = group == null ? null : group.agents.get(index);
         return a != null && simulationTick < a.reloadUntil;
     }
 
     static long reloadRemainingTicks(CrowdData.Emitter row, int index) {
-        if (row == null || !(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)) return 0L;
+        if (row == null || !WorldSystem.ragdollCombat) return 0L;
         var group = GROUPS.get(groupKey(row));
         Agent a = group == null ? null : group.agents.get(index);
         return a != null && simulationTick < a.reloadUntil ? Math.max(1L, a.reloadUntil - simulationTick) : 0L;
     }
 
     private static boolean isAggroed(Agent a, long tick) {
-        return (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) && a != null && a.aggroUntil >= tick;
+        return WorldSystem.ragdollCombat && a != null && a.aggroUntil >= tick;
     }
 
     private static boolean isFormationAggroed(Group group, Formation team, long tick) {
-        if (!(WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) || group == null || team == null) return false;
+        if (!WorldSystem.ragdollCombat || group == null || team == null) return false;
         for (int member : team.members) {
             if (isAggroed(group.agents.get(member), tick)) return true;
         }
@@ -2169,7 +2170,7 @@ public final class CrowdNavigation {
                     ? CreateObstacles.threat(bodyBox(a.renderX, a.renderY, a.renderZ, r, h)) : null;
             int period = a.standing && a.pointRecoveryUntil < tick && a.escapingPoint == null
                     && !a.pointVisit.activeForStanding(tick) && !a.falling && !(a.floating && a.stepMotion) ? 10 : 2;
-            boolean nearFear = (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) && !isAggroed(a, tick) && fearHook != null
+            boolean nearFear = WorldSystem.ragdollCombat && !isAggroed(a, tick) && fearHook != null
                     && fearHook.flee(e, a.renderX, a.renderY, a.renderZ, FEAR_RESULT);
             if (createThreat != null || standingThreat != null || isAggroed(a, tick) || nearFear
                     || a.standing && (pass == 0 || influence > 0 && interactionArea(a, influence))) period = 2;
@@ -2188,7 +2189,7 @@ public final class CrowdNavigation {
                         }
                         registerBody(a);
                         if (!isAggroed(a, tick) && assigned(group, g.idx()) == null && hostileScanHook != null
-                                && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive)
+                                && WorldSystem.ragdollCombat
                                 && ((tick + g.idx()) & 3) == 0) {
                             boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, g.idx());
                             int mobId = hostileScanHook.nearestHostile(e, a.x, a.y, a.z, armed ? 22.0 : 7.5);
@@ -2197,7 +2198,7 @@ public final class CrowdNavigation {
                                 else markPanicAgent(a, g.idx(), mobId, tick + 80);
                             }
                         }
-                        boolean fearful = (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive) && !isAggroed(a, tick) && fearHook != null
+                        boolean fearful = WorldSystem.ragdollCombat && !isAggroed(a, tick) && fearHook != null
                                 && fearHook.flee(e, a.x, a.y, a.z, FEAR_RESULT);
                         if (fearful) {
                             a.fearDirX = FEAR_RESULT[0];
@@ -2664,7 +2665,7 @@ public final class CrowdNavigation {
             group.output[i] = null;
         }
         int start = Math.floorMod(simulationTick, group.formations.size());
-        boolean combatMode = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        boolean combatMode = WorldSystem.ragdollCombat;
         for (int i = 0; i < group.formations.size(); i++) {
             var team = group.formations.get((start + i) % group.formations.size());
             if (team.seeds[0] == null || team.origin == null) continue;
@@ -3042,6 +3043,7 @@ public final class CrowdNavigation {
     /** Handles TaCZ reaction delay on peek, burst cadence pacing, and magazine reloads for crowd gunners. */
     private static boolean processGunnerAttack(CrowdData.Emitter row, Agent actor, int index, int slot,
                                                int targetId, double mDistXZ, double mdy, long tick) {
+        if (!WorldSystem.ragdollCombat || !CrowdRoster.formationMember(row, index)) return false;
         if (tick < actor.reloadUntil) {
             actor.aimUntil = 0;
             return true;
@@ -5496,7 +5498,7 @@ public final class CrowdNavigation {
             Agent a = getOrCreateExternalAgent(e, group, seedGhost, sa.x(), sa.y(), sa.z(), sa.yaw());
             a.remote = false;
             boolean meleeSwing = false;
-            if (sa.aggro()) {
+            if (WorldSystem.ragdollCombat && sa.aggro() && CrowdRoster.formationMember(e, idx)) {
                 a.aggroPlayer = sa.aggroTarget();
                 a.aggroUntil = tick + 40;
                 if (resolveTargetPosition(mc, sa.aggroTarget())) {
@@ -5587,8 +5589,10 @@ public final class CrowdNavigation {
             a.toYaw = a.renderYaw + deltaYaw;
             a.flow.heading = a.toYaw;
             if (speedHint <= 0.1) a.runEffort = 0.0;
-            registerBody(a);
-            SPACING.reserve(a.body, a.fx, a.fz);
+            if (WorldSystem.ragdollCombat) {
+                registerBody(a);
+                SPACING.reserve(a.body, a.fx, a.fz);
+            }
             return;
         }
 
@@ -5640,8 +5644,10 @@ public final class CrowdNavigation {
         a.x = a.fx;
         a.y = a.fy;
         a.z = a.fz;
-        registerBody(a);
-        SPACING.reserve(a.body, a.fx, a.fz);
+        if (WorldSystem.ragdollCombat) {
+            registerBody(a);
+            SPACING.reserve(a.body, a.fx, a.fz);
+        }
     }
 
     private static boolean isNonPlayerLivingTarget(Minecraft mc, int targetId) {

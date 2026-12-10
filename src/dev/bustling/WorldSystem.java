@@ -40,7 +40,8 @@ public final class WorldSystem {
     public static boolean footsteps = false;
     public static boolean showEquipment = true;
     public static boolean ragdollCombat = false;
-    public static boolean ragdollDismember = true;
+    public static boolean ragdollDismember;
+    static boolean mayManageRagdolls;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
     public static final double DEFAULT_STANDING_FRACTION = .35;
@@ -193,8 +194,6 @@ public final class WorldSystem {
                 navigationBudget = integer(p, "navigationBudget", 1);
                 footsteps = bool(p, "footsteps", false);
                 showEquipment = bool(p, "showEquipment", true);
-                ragdollCombat = bool(p, "ragdollCombat", false);
-                ragdollDismember = ragdollCombat;
                 var disabled = java.util.Arrays.asList(p.getProperty("copyTool.disabledFields", "").split(","));
                 copyFields.removeIf(field -> disabled.contains(field.name()));
                 DISABLED_COMPAT.clear();
@@ -237,13 +236,16 @@ public final class WorldSystem {
     }
 
     public static void setRagdollCombat(boolean value) {
-        boolean changed = ragdollCombat != value;
-        ragdollCombat = value;
-        ragdollDismember = value;
-        if (!value && onRagdollDisabled != null) onRagdollDisabled.run();
-        if (onRagdollCombatToggled != null) onRagdollCombatToggled.accept(value);
-        save();
-        if (changed && onRuntimeReset != null) onRuntimeReset.run();
+        if (serverComputeActive && mayManageRagdolls && onRagdollCombatToggled != null)
+            onRagdollCombatToggled.accept(value);
+    }
+
+    static void applyRagdollState(boolean value, boolean mayManage) {
+        mayManageRagdolls = mayManage;
+        boolean active = serverComputeActive && value;
+        boolean disabling = ragdollCombat && !active;
+        ragdollDismember = ragdollCombat = active;
+        if (disabling && onRagdollDisabled != null) onRagdollDisabled.run();
     }
 
     public static boolean isCompatDisabled(String modId) {
@@ -288,7 +290,6 @@ public final class WorldSystem {
         navigationBudget = 1;
         footsteps = false;
         showEquipment = true;
-        setRagdollCombat(false);
         DISABLED_COMPAT.clear();
         standingFraction = DEFAULT_STANDING_FRACTION;
         ENVIRONMENT_PERCENT.clear();
@@ -322,8 +323,6 @@ public final class WorldSystem {
                 + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
                 + "worldSystem.footsteps=" + stored.footsteps + "\n"
                 + "worldSystem.showEquipment=" + showEquipment + "\n"
-                + "worldSystem.ragdollCombat=" + ragdollCombat + "\n"
-                + "worldSystem.ragdollDismember=" + ragdollDismember + "\n"
                 + "worldSystem.disabledCompat=" + String.join(",", DISABLED_COMPAT) + "\n"
                 + "tool.hiddenLayoutTypes=" + LayoutFilter.hidden() + "\n"
                 + "copyTool.disabledFields=" + disabledCopyFields().stream().map(Enum::name)

@@ -47,6 +47,8 @@ final class LayoutPayloads {
         }));
         registrar.playToClient(CrowdHitBroadcast.TYPE, CrowdHitBroadcast.CODEC, (payload, context) ->
                 context.enqueueWork(() -> ClientSync.onHitBroadcast(payload)));
+        registrar.playToClient(RagdollState.TYPE, RagdollState.CODEC, (payload, context) ->
+                context.enqueueWork(() -> ClientSync.onRagdollState(payload)));
         registrar.playToServer(RagdollCombatMode.TYPE, RagdollCombatMode.CODEC, (payload, context) -> context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
                 ServerCrowdCompute.handleClientRagdollToggle(player, payload.enabled());
@@ -79,7 +81,7 @@ final class LayoutPayloads {
         try {
             Minecraft mc = Minecraft.getInstance();
             var conn = mc != null ? mc.getConnection() : null;
-            if (conn != null && conn.hasChannel(RagdollCombatMode.TYPE)) {
+            if (WorldSystem.serverComputeActive && conn != null && conn.hasChannel(RagdollState.TYPE) && conn.hasChannel(RagdollCombatMode.TYPE)) {
                 PacketDistributor.sendToServer(new RagdollCombatMode(enabled));
             }
         } catch (Throwable ignored) {}
@@ -139,11 +141,17 @@ final class LayoutPayloads {
         private static final java.util.Map<String, Integer> LAST_COUNT = new java.util.HashMap<>();
         private static final java.util.Map<String, Long> LAST_LOG_MS = new java.util.HashMap<>();
 
+        static void onRagdollState(RagdollState state) {
+            WorldSystem.applyRagdollState(state.enabled(), state.mayManage());
+            if (DEBUG_SYNC) System.out.println("[Bustling-Debug] Client recv RagdollState enabled=" + WorldSystem.ragdollCombat);
+        }
+
         static void onComputeState(boolean enabled) {
             var conn = net.minecraft.client.Minecraft.getInstance().getConnection();
             enabled = enabled && conn != null && conn.hasChannel(CrowdComputeSync.TYPE);
             WorldSystem.serverComputeActive = enabled;
             if (!enabled) {
+                WorldSystem.applyRagdollState(false, false);
                 CrowdNavigation.clearServerSnapshots();
             }
             WorldSystem.invalidate();
@@ -166,7 +174,7 @@ final class LayoutPayloads {
             }
             CrowdNavigation.applyServerSnapshot(payload.dim(), payload.emitterId(), payload.totalCount(),
                     payload.worldDay(), payload.full(), actors, deaths);
-            if (payload.full()) CrowdRagdolls.applyServerDeaths(payload.dim(), payload.emitterId(), payload.worldDay(), deaths);
+            if (payload.full() && WorldSystem.ragdollCombat) CrowdRagdolls.applyServerDeaths(payload.dim(), payload.emitterId(), payload.worldDay(), deaths);
             if (DEBUG_SYNC) {
                 long now = System.currentTimeMillis();
                 Integer prev = LAST_COUNT.get(payload.emitterId());
@@ -197,7 +205,7 @@ final class LayoutPayloads {
                         + " idx=" + payload.actorIndex() + " attacker=" + payload.attackerEntityId()
                         + " hp=" + payload.newHp() + " fatal=" + payload.fatal());
             }
-            CrowdRagdolls.applySyncedHit(payload);
+            if (WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedHit(payload);
         }
 
         static void onGunFxBroadcast(CrowdGunFxBroadcast payload) {
@@ -205,7 +213,7 @@ final class LayoutPayloads {
                 System.out.println("[Bustling-Debug] Client recv CrowdGunFxBroadcast id=" + payload.emitterId()
                         + " idx=" + payload.actorIndex());
             }
-            CrowdRagdolls.applySyncedGunFx(payload);
+            if (WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedGunFx(payload);
         }
     }
 
@@ -328,6 +336,14 @@ final class LayoutPayloads {
                             buf.readFloat(), buf.readFloat(), buf.readFloat());
                 });
         @Override public Type<CrowdHitBroadcast> type() { return TYPE; }
+    }
+
+    record RagdollState(boolean enabled, boolean mayManage) implements CustomPacketPayload {
+        static final Type<RagdollState> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "ragdoll_state"));
+        static final StreamCodec<FriendlyByteBuf, RagdollState> CODEC = StreamCodec.of(
+                (buf, state) -> { buf.writeBoolean(state.enabled()); buf.writeBoolean(state.mayManage()); },
+                buf -> new RagdollState(buf.readBoolean(), buf.readBoolean()));
+        @Override public Type<RagdollState> type() { return TYPE; }
     }
 
     record RagdollCombatMode(boolean enabled) implements CustomPacketPayload {

@@ -56,6 +56,8 @@ public final class ToolModels {
     }
 
     public static void register(ModelEvent.RegisterAdditional event) {
+        event.register(UmbrellaMesh.CANOPY);
+        event.register(UmbrellaMesh.HANDLE);
         MODELS.forEach(event::register);
         PARTS.values().stream().flatMap(List::stream).map(PartDefinition::location).distinct().forEach(event::register);
     }

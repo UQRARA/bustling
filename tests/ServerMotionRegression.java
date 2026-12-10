@@ -1,0 +1,168 @@
+package dev.bustling;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
+
+/** Drive the normal server mover with real block collisions and deterministic actor positions. */
+final class ServerMotionRegression {
+    private final ServerLevel level;
+    private final CrowdData.Emitter road = new CrowdData.Emitter("qa-motion", "line");
+    private final Class<?> groupType = Class.forName(ServerCrowdCompute.class.getName() + "$ServerGroup");
+    private final Class<?> actorType = Class.forName(ServerCrowdCompute.class.getName() + "$ServerActor");
+    private final Object group, actor;
+    private final Method step;
+    private final Field tick = field(ServerCrowdCompute.class, "serverTick");
+    private final net.minecraft.server.level.ServerPlayer player;
+
+    private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
+        Field f = type.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    @SuppressWarnings("unchecked")
+    ServerMotionRegression(ServerLevel level) throws ReflectiveOperationException {
+        this.level = level;
+        player = FakePlayerFactory.getMinecraft(level);
+        player.setPos(4, 90, 3);
+        road.a = new double[]{2.5,90,8.5};
+        road.b = new double[]{14.5,90,8.5};
+        road.path = List.of(road.a,road.b);
+        road.width = 4;
+        road.ground = true;
+        road.size = 1.875;
+        road.speed = 1.4;
+        level.getChunkAt(new BlockPos(8, 90, 8));
+        for (int x = 1; x <= 15; x++) for (int z = 4; z <= 12; z++)
+            level.setBlockAndUpdate(new BlockPos(x,89,z), Blocks.STONE.defaultBlockState());
+        var gc = groupType.getDeclaredConstructor(String.class,CrowdData.Emitter.class);
+        var ac = actorType.getDeclaredConstructor(int.class,double.class,double.class,double.class,float.class,boolean.class);
+        gc.setAccessible(true);
+        ac.setAccessible(true);
+        group = gc.newInstance(road.id,road);
+        actor = ac.newInstance(0,14.5,90,9.2,(float)(Math.PI/2),false);
+        ((Map<Integer,Object>)field(groupType,"actors").get(group)).put(0,actor);
+        field(actorType,"laneOffset").setDouble(actor,.7);
+        field(actorType,"roadProgress").setDouble(actor,11);
+        step = ServerCrowdCompute.class.getDeclaredMethod("stepGroup",ServerLevel.class,groupType,List.class,List.class,long.class,double.class,List.class,int.class);
+        step.setAccessible(true);
+    }
+
+    private void advance(int n, int limit) throws ReflectiveOperationException {
+        for (int i=0; i<n; i++) {
+            tick.setLong(null,tick.getLong(null)+1);
+            field(ServerCrowdCompute.class,"detoursThisTick").setInt(null,0);
+            step.invoke(null,level,group,List.of(road),List.of(),0L,.05,List.of(player),limit);
+        }
+    }
+
+    private double x() throws ReflectiveOperationException { return field(actorType,"x").getDouble(actor); }
+
+    void endpoint() throws ReflectiveOperationException {
+        advance(35,1);
+        double z = field(actorType,"z").getDouble(actor);
+        if (x() > 13.5 || Math.abs(z-9.2) > .35)
+            throw new AssertionError("walker failed to depart endpoint in its lane: x="+x()+" z="+z);
+    }
+
+    void blocked() throws ReflectiveOperationException {
+        // Stand at contact with a wall wider than the road, with a fixed waypoint behind it.
+        for (int z=3; z<=13; z++) for (int y=90; y<=93; y++)
+            level.setBlockAndUpdate(new BlockPos(8,y,z), Blocks.STONE.defaultBlockState());
+        LevelNavigation.invalidateCaches();
+        field(actorType,"x").setDouble(actor,7.6999);
+        field(actorType,"z").setDouble(actor,9.5);
+        field(actorType,"route").set(actor,List.of(new double[]{12,90,9.5}));
+        double movement = 0;
+        float last = field(actorType,"yaw").getFloat(actor);
+        for(int i=0;i<40;i++) {
+            advance(1,1);
+            float yaw = field(actorType,"yaw").getFloat(actor);
+            movement += Math.abs(Math.atan2(Math.sin(yaw-last),Math.cos(yaw-last)));
+            last=yaw;
+        }
+        if (movement > .1) throw new AssertionError("unreachable waypoint produced stationary rotation "+movement);
+        for(int y=90;y<=93;y++) level.setBlockAndUpdate(new BlockPos(8,y,9), Blocks.AIR.defaultBlockState());
+        LevelNavigation.invalidateCaches();
+        advance(30,1);
+        if(x()<9) throw new AssertionError("walker stayed stuck after opening was cleared");
+    }
+
+    @SuppressWarnings("unchecked")
+    void modes() throws ReflectiveOperationException {
+        var server = level.getServer();
+        var source = server.createCommandSourceStack();
+        var compute = ServerCrowdCompute.class;
+        ServerCrowdCompute.setEnabled(server, false, source);
+        ServerCrowdCompute.setRagdollMode(server, true);
+        if (ServerCrowdCompute.combatActive()) throw new AssertionError("ragdolls ran without sync");
+
+        ServerCrowdCompute.setEnabled(server, true, source);
+        String dim = level.dimension().location().toString();
+        var groups = (Map<String,Object>)field(compute,"GROUPS").get(null);
+        groups.put(dim + ":" + road.id,group);
+        field(groupType,"activeLimit").setInt(group,1);
+        var hit = new LayoutPayloads.CrowdHitRequest(dim,road.id,0,1,3f,1f,false,false,(byte)0,5,90,8,1,0,0);
+        var hp = (Map<Integer,Float>)field(groupType,"hp").get(group);
+        ServerCrowdCompute.handleClientHit(player,hit);
+        advance(1,1);
+        if (!hp.isEmpty() || field(actorType,"body").get(actor) != null)
+            throw new AssertionError("position-only crowd processed a hit or collision body");
+        ServerCrowdCompute.setRagdollMode(server,true);
+        ServerCrowdCompute.handleClientHit(player,hit);
+        if (!ServerCrowdCompute.combatActive() || !hp.containsKey(0))
+            throw new AssertionError("synced ragdolls did not receive hits");
+
+        var target = net.minecraft.world.entity.EntityType.COW.create(level);
+        target.setPos(13,90,9);
+        level.addFreshEntity(target);
+        field(actorType,"aggroPlayerId").setInt(actor,target.getId());
+        field(actorType,"aggroUntil").setLong(actor,tick.getLong(null)+40);
+        var strike = new LayoutPayloads.CrowdStrikeRequest(dim,road.id,0,target.getId(),2,0,0,0,false,14,91,9);
+        float before = target.getHealth();
+        ServerCrowdCompute.handleWalkerStrike(player,strike);
+        if (target.getHealth()!=before) throw new AssertionError("civilian attacked");
+        var teamType = Class.forName(compute.getName()+"$ServerTeam");
+        var tc = teamType.getDeclaredConstructor(int[].class,CrowdTeams.Pattern.class,double.class);
+        tc.setAccessible(true);
+        field(actorType,"team").set(actor,tc.newInstance(new int[]{0},CrowdTeams.pattern(CrowdTeams.Mode.COLUMN,1),1.4));
+        ServerCrowdCompute.handleWalkerStrike(player,strike);
+        if (target.getHealth()>=before) throw new AssertionError("formation attack was lost");
+        ServerCrowdCompute.setRagdollMode(server,false);
+        if (!hp.isEmpty() || !ServerCrowdCompute.isEnabled()) throw new AssertionError("position-only transition lost");
+        ServerCrowdCompute.setRagdollMode(server,true);
+        ServerCrowdCompute.setEnabled(server,false,source);
+        ServerCrowdCompute.setEnabled(server,true,source);
+        if (ServerCrowdCompute.combatActive()) throw new AssertionError("sync restart re-enabled combat");
+        ServerCrowdCompute.setEnabled(server,false,source);
+        target.discard();
+    }
+
+    @SuppressWarnings("unchecked")
+    void formation() throws ReflectiveOperationException {
+        // The front member has died. The survivor must take exactly one leader step per tick.
+        var teamType = Class.forName(ServerCrowdCompute.class.getName()+"$ServerTeam");
+        var tc = teamType.getDeclaredConstructor(int[].class,CrowdTeams.Pattern.class,double.class);
+        tc.setAccessible(true);
+        Object team = tc.newInstance(new int[]{0,1},CrowdTeams.pattern(CrowdTeams.Mode.COLUMN,2),1.4);
+        var ac = actorType.getDeclaredConstructor(int.class,double.class,double.class,double.class,float.class,boolean.class);
+        ac.setAccessible(true);
+        Object survivor = ac.newInstance(1,6.5,90,8.5,(float)(Math.PI/2),true);
+        ((Map<Integer,Object>)field(groupType,"actors").get(group)).put(1,survivor);
+        ((Map<Integer,Long>)field(groupType,"deadDay").get(group)).put(0,0L);
+        ((List<Object>)field(groupType,"teams").get(group)).add(team);
+        field(actorType,"team").set(survivor,team);
+        field(teamType,"roadProgress").setDouble(team,4);
+        ((FormationTrail)field(teamType,"trail").get(team)).reset(6.5,8.5,Math.PI/2);
+        advance(10,2);
+        double x=field(actorType,"x").getDouble(survivor);
+        float speed=field(actorType,"speed").getFloat(survivor);
+        if (x < 7.1 || speed < 1) throw new AssertionError("replacement leader fought its own slot: x="+x+" speed="+speed);
+    }
+}

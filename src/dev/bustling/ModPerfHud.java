@@ -184,7 +184,7 @@ final class ModPerfHud {
 
         int calcActive = CrowdNavigation.activeCalculatedCount();
         int calcTotal = CrowdNavigation.totalSpawnedCount();
-        boolean ragdoll = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        boolean ragdoll = WorldSystem.ragdollCombat;
         if (WorldSystem.enabled && (calcTotal > 0 || tickSamples > 0 || frameFilled >= 8)) {
             ModeSnap snap = new ModeSnap(calcActive, calcTotal, cpuPercent, cpuMsPerTick, fpsAvg, fpsLow);
             if (ragdoll) lastRagdollSnap = snap;
@@ -205,7 +205,7 @@ final class ModPerfHud {
     }
 
     private static void drawPanel(GuiGraphics gg, Font font, int x, int y, int w) {
-        boolean ragdoll = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        boolean ragdoll = WorldSystem.ragdollCombat;
         ModeSnap otherSnap = ragdoll ? lastStandardSnap : lastRagdollSnap;
         int rowH = 12;
         int pad = 6;

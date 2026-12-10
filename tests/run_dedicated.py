@@ -22,7 +22,7 @@ with TemporaryDirectory(prefix="bustling-world-regression-") as tmp:
     root = Path(tmp)
     compiled = root/"probe"
     subprocess.run(["java","-jar",str(args.tools/"ecj.jar"),"-21","-proc:none","-nowarn","-cp",classpath,
-                    "-d",str(compiled),str(here/"ServerWorldRegression.java")],check=True)
+                    "-d",str(compiled),str(here/"ServerWorldRegression.java"),str(here/"ServerMotionRegression.java")],check=True)
     (root/"mods").mkdir()
     jar = root/"mods"/args.jar.name
     shutil.copyfile(args.jar, jar)
