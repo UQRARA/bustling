@@ -40,6 +40,10 @@ final class CrowdPresence {
         lastVisibleCount = 0;
     }
 
+    static void clearEmitter(CrowdData.Emitter emitter) {
+        if (emitter != null) VISIBLE.remove(emitter);
+    }
+
     static void begin(RenderLevelStageEvent event) {
         long t0 = System.nanoTime();
         lastVisibleCount = WorldSystem.enabled ? frameVisibleCount : 0;

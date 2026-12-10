@@ -320,7 +320,7 @@ public final class CrowdRagdolls {
         CrowdNavigation.gunFireHook = CrowdRagdolls::onWalkerGunFire;
         CrowdNavigation.gunReloadHook = CrowdRagdolls::onWalkerGunReload;
         CrowdNavigation.lineOfSightHook = CrowdRagdolls::hasTargetLineOfSight;
-        WorldSystem.onRagdollDisabled = CrowdRagdolls::clear;
+        WorldSystem.onRagdollDisabled = CrowdRagdolls::onRagdollDisabled;
     }
 
     static void onLoadComplete(FMLLoadCompleteEvent event) {
@@ -332,6 +332,26 @@ public final class CrowdRagdolls {
 
     static boolean combatActive() {
         return WorldSystem.enabled && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive);
+    }
+
+    private static boolean ragdollPhysicsActive() {
+        return WorldSystem.enabled && WorldSystem.ragdollCombat;
+    }
+
+    private static void onRagdollDisabled() {
+        if (WorldSystem.serverComputeActive) {
+            clearPhysicsOnly();
+        } else {
+            clear();
+        }
+    }
+
+    private static void clearPhysicsOnly() {
+        RAGDOLLS.clear();
+        PROXIES.clear();
+        SHARDS.clear();
+        RAGDOLLED_KEYS.clear();
+        PART_DAMAGE.clear();
     }
 
     static boolean isRagdolled(CrowdData.Emitter emitter, int index) {
@@ -418,6 +438,9 @@ public final class CrowdRagdolls {
             activeWorld = mc.level;
         }
         if (mc.isPaused() || !mc.level.tickRateManager().runsNormally()) return;
+        if (!ragdollPhysicsActive() && (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty())) {
+            clearPhysicsOnly();
+        }
         long perfStart = System.nanoTime();
 
         // Next-day respawn: reset any deaths recorded on a previous Minecraft day
@@ -437,7 +460,7 @@ public final class CrowdRagdolls {
             sweepSableCollisions(mc);
         }
         refreshHostiles(mc);
-        if (mc.getSingleplayerServer() != null) {
+        if (mc.getSingleplayerServer() != null && !WorldSystem.serverComputeActive) {
             sweepHostileMobAttacks(mc);
             sweepHostileArrowImpacts(mc);
             steerHostileMobsTowardCrowds(mc);
@@ -1334,8 +1357,11 @@ public final class CrowdRagdolls {
     }
 
     private static CrowdData.Emitter findEmitter(String dim, String id) {
+        String wantedDim = dim == null || dim.isBlank() ? "minecraft:overworld" : dim;
         for (CrowdData.Emitter row : CrowdData.EMITTERS) {
-            if (row != null && id.equals(row.id) && dim.equals(row.dim)) return row;
+            if (row == null || !id.equals(row.id)) continue;
+            String rowDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (wantedDim.equals(rowDim)) return row;
         }
         return null;
     }
@@ -1379,7 +1405,8 @@ public final class CrowdRagdolls {
                     : hit.proxy() != null ? hit.proxy().actorIndex
                     : hit.actor() != null ? hit.actor().index() : -1;
             if (emitter != null && idx >= 0) {
-                LayoutPayloads.sendClientHit(emitter.dim, emitter.id, idx, hit.part().ordinal(),
+                String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
+                LayoutPayloads.sendClientHit(dim, emitter.id, idx, hit.part().ordinal(),
                         (float) damage, (float) kbFactor, allowDismember, explosive, (byte) bloodKind.ordinal(),
                         sourcePos, dir);
                 return;
@@ -1469,6 +1496,8 @@ public final class CrowdRagdolls {
                 && entry != null
                 && YsmClientModels.isModelRow(entry.id);
 
+        boolean spawnRagdollFx = ragdollPhysicsActive();
+
         // 3. YSM model hit -> use real HP pool (20.0f); heavy non-fatal hits knock down & recover, fatal hits stay down
         if (isYsm) {
             float curHp = getHp(emitter, idx);
@@ -1477,7 +1506,7 @@ public final class CrowdRagdolls {
             boolean fatal = hasOverrideHp ? overrideFatal : (nextHp <= 0.001f);
             if (!fatal) {
                 boolean heavyKnock = damage >= 8.0 || explosive || kbFactor >= 1.3;
-                if (heavyKnock) {
+                if (heavyKnock && spawnRagdollFx) {
                     ProxyCorpse p = spawnProxyCorpse(actor, entry, true, false, impulse, dir);
                     if (p != null) {
                         p.attackerId = attackerId;
@@ -1496,10 +1525,12 @@ public final class CrowdRagdolls {
                 return;
             }
             markDeadToday(emitter, idx, mc.level, actor.x(), actor.y(), actor.z());
-            ProxyCorpse p = spawnProxyCorpse(actor, entry, true, true, impulse, dir);
-            if (p != null) {
-                p.attackerId = attackerId;
-                p.groupAggro = groupAggro;
+            if (spawnRagdollFx) {
+                ProxyCorpse p = spawnProxyCorpse(actor, entry, true, true, impulse, dir);
+                if (p != null) {
+                    p.attackerId = attackerId;
+                    p.groupAggro = groupAggro;
+                }
             }
             spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) Math.max(8.0, damage), bloodKind);
             mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
@@ -1528,7 +1559,18 @@ public final class CrowdRagdolls {
                 : (hit.part() == PartType.HEAD ? HEAD_OVERFLOW_THRESHOLD : LIMB_OVERFLOW_THRESHOLD);
         boolean partOverflow = pool[hit.part().ordinal()] >= partThresh;
 
-        // Weak non-lethal hit without overflow: shove walker without ragdolling them (group still retaliates!)
+        // Weak non-lethal hit without overflow, or physics ragdolls toggled OFF: shove or cleanly despawn without corpse physics
+        if (!spawnRagdollFx) {
+            if (!fatal) {
+                double shoveDist = Math.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
+                CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
+            }
+            spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) Math.max(fatal ? 8.0 : 0.0, damage), bloodKind);
+            mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
+                    fatal ? SoundEvents.PLAYER_DEATH : SoundEvents.PLAYER_HURT,
+                    SoundSource.PLAYERS, fatal ? 0.80f : 0.72f, 0.88f + RNG.nextFloat() * 0.25f, false);
+            return;
+        }
         if (!fatal && !partOverflow && damage < 6.0 && !explosive && kbFactor < 1.3) {
             double shoveDist = Math.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
             CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
@@ -2154,7 +2196,7 @@ public final class CrowdRagdolls {
         long t0 = System.nanoTime();
         try {
 
-        if (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty()) {
+        if (ragdollPhysicsActive() && (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty())) {
             ensureModels(mc);
             if (wideModel != null && slimModel != null) {
                 float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);

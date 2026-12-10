@@ -475,6 +475,7 @@ public final class WorldSystem {
     public static long totalPlanned() {
         ClientLevel level = Minecraft.getInstance().level;
         if (!enabled || level == null) return 0;
+        if (serverComputeActive) return CrowdNavigation.serverAllocatedTotal();
         updateAllocation(level);
         return plannedTotal;
     }
@@ -484,6 +485,7 @@ public final class WorldSystem {
         if (!enabled || emitter == null || !emitter.enabled || CrowdRoster.requested(emitter) <= 0) return 0;
         ClientLevel level = Minecraft.getInstance().level;
         if (level == null) return 0;
+        if (serverComputeActive) return CrowdNavigation.serverAllocatedCount(emitter);
         updateAllocation(level);
         return ALLOCATION.getOrDefault(emitter, 0);
     }

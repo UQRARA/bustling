@@ -3,9 +3,8 @@ package dev.bustling;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,21 +17,31 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.gameevent.GameEvent;
-import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Lets walking and formation actors push open doors and fence gates, then closes them behind the crowd. */
 final class CrowdDoors {
+    static volatile BiConsumer<BlockPos, Boolean> clientDoorSync;
     private static final double MAX_INTERACT_DISTANCE_SQR = 128 * 128;
     private static final Long2LongOpenHashMap COOLDOWN = new Long2LongOpenHashMap();
     private static final Map<BlockPos, Long> AUTO_OPENED = new HashMap<>();
+    private static final Long2LongOpenHashMap SERVER_COOLDOWN = new Long2LongOpenHashMap();
+    private static final Map<BlockPos, Long> SERVER_AUTO_OPENED = new HashMap<>();
 
-    static { COOLDOWN.defaultReturnValue(Long.MIN_VALUE); }
+    static {
+        COOLDOWN.defaultReturnValue(Long.MIN_VALUE);
+        SERVER_COOLDOWN.defaultReturnValue(Long.MIN_VALUE);
+    }
 
     private CrowdDoors() {}
 
     static void clear() {
         COOLDOWN.clear();
         AUTO_OPENED.clear();
+    }
+
+    static void clearServer() {
+        SERVER_COOLDOWN.clear();
+        SERVER_AUTO_OPENED.clear();
     }
 
     static boolean isHandOpenable(BlockState state) {
@@ -47,8 +56,8 @@ final class CrowdDoors {
         return pos;
     }
 
-    static BlockPos openableClosedInPath(ClientLevel level, double x, double y, double z, double radius, double height,
-                                          double tx, double tz) {
+    static BlockPos openableClosedInPath(Level level, double x, double y, double z, double radius, double height,
+                                         double tx, double tz) {
         if (level == null) return null;
         double pad = radius + .20;
         int minX = Mth.floor(Math.min(x, tx) - pad), maxX = Mth.floor(Math.max(x, tx) + pad);
@@ -72,7 +81,7 @@ final class CrowdDoors {
         return null;
     }
 
-    static boolean tryOpen(ClientLevel level, long tick, BlockPos pos) {
+    static boolean tryOpen(Level level, long tick, BlockPos pos) {
         if (level == null || pos == null || !level.hasChunkAt(pos)) return false;
         BlockState state = level.getBlockState(pos);
         if (!isHandOpenable(state)) return false;
@@ -85,7 +94,7 @@ final class CrowdDoors {
         return true;
     }
 
-    static void keepOpenNearby(ClientLevel level, long tick, double x, double y, double z, double radius) {
+    static void keepOpenNearby(Level level, long tick, double x, double y, double z, double radius) {
         if (AUTO_OPENED.isEmpty()) return;
         int cx = Mth.floor(x), cz = Mth.floor(z), cy = Mth.floor(y);
         for (var entry : AUTO_OPENED.entrySet()) {
@@ -99,7 +108,7 @@ final class CrowdDoors {
         }
     }
 
-    static void autoClose(ClientLevel level, long tick, Predicate<BlockPos> occupied) {
+    static void autoClose(Level level, long tick, Predicate<BlockPos> occupied) {
         if (level == null || AUTO_OPENED.isEmpty()) return;
         var it = AUTO_OPENED.entrySet().iterator();
         while (it.hasNext()) {
@@ -119,14 +128,60 @@ final class CrowdDoors {
         }
     }
 
-    private static void toggleClientAndNotify(ClientLevel level, BlockPos pos, boolean open) {
+    static boolean tryOpenServer(ServerLevel level, long tick, BlockPos pos) {
+        if (level == null || pos == null || !level.hasChunkAt(pos)) return false;
+        BlockState state = level.getBlockState(pos);
+        if (!isHandOpenable(state)) return false;
+        BlockPos base = normalize(state, pos).immutable();
+        SERVER_AUTO_OPENED.put(base, tick + 60);
+        long key = base.asLong();
+        if (tick < SERVER_COOLDOWN.get(key)) return true;
+        SERVER_COOLDOWN.put(key, tick + 4);
+        setState(level, base, true, true);
+        CrowdBarrier.invalidate(base);
+        return true;
+    }
+
+    static void keepOpenNearbyServer(long tick, double x, double y, double z, double radius) {
+        if (SERVER_AUTO_OPENED.isEmpty()) return;
+        int cx = Mth.floor(x), cz = Mth.floor(z), cy = Mth.floor(y);
+        for (var entry : SERVER_AUTO_OPENED.entrySet()) {
+            BlockPos pos = entry.getKey();
+            if (Math.abs(pos.getY() - cy) <= 2 && Math.abs(pos.getX() - cx) <= 1 && Math.abs(pos.getZ() - cz) <= 1) {
+                double dx = pos.getX() + .5 - x, dz = pos.getZ() + .5 - z;
+                if (dx * dx + dz * dz <= (radius + 1.15) * (radius + 1.15)) {
+                    entry.setValue(Math.max(entry.getValue(), tick + 40));
+                }
+            }
+        }
+    }
+
+    static void autoCloseServer(ServerLevel level, long tick, Predicate<BlockPos> occupied) {
+        if (level == null || SERVER_AUTO_OPENED.isEmpty()) return;
+        var it = SERVER_AUTO_OPENED.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            BlockPos pos = entry.getKey();
+            if (!level.hasChunkAt(pos) || !isHandOpenable(level.getBlockState(pos))) {
+                it.remove();
+                continue;
+            }
+            if (tick < entry.getValue()) continue;
+            if (occupied.test(pos)) {
+                entry.setValue(tick + 25);
+                continue;
+            }
+            setState(level, pos, false, true);
+            CrowdBarrier.invalidate(pos);
+            it.remove();
+        }
+    }
+
+    private static void toggleClientAndNotify(Level level, BlockPos pos, boolean open) {
         setState(level, pos, open, false);
         CrowdBarrier.invalidate(pos);
-        var mc = Minecraft.getInstance();
-        var connection = mc.getConnection();
-        if (connection != null && connection.hasChannel(LayoutPayloads.DoorToggle.TYPE)) {
-            PacketDistributor.sendToServer(new LayoutPayloads.DoorToggle(pos, open));
-        }
+        var hook = clientDoorSync;
+        if (hook != null) hook.accept(pos, open);
     }
 
     static void applyServer(ServerPlayer player, BlockPos pos, boolean open) {

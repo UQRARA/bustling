@@ -4,27 +4,44 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 
 /** Resolves the block that actually supports a crowd body, including partial collision shapes. */
 final class CrowdGround {
     private static final double EPSILON = 1e-5;
-    private static final Map<Long, BlockSurface> BLOCKS = new HashMap<>();
     private record BlockSurface(String id, List<AABB> shapes) {}
+    private static final class Cache {
+        final Map<Long, BlockSurface> blocks = new HashMap<>();
+        Level level;
+        long tick = Long.MIN_VALUE;
+    }
+    private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
     private static final BlockSurface EMPTY = new BlockSurface("", List.of());
     private static final String WATER = "minecraft:water";
 
     private CrowdGround() {}
 
-    static void clear() { BLOCKS.clear(); }
+    static void clear() {
+        Cache c = CACHE.get();
+        c.blocks.clear();
+        c.level = null;
+        c.tick = Long.MIN_VALUE;
+    }
 
-    private static BlockSurface block(ClientLevel world, BlockPos pos) {
-        return BLOCKS.computeIfAbsent(pos.asLong(), ignored -> {
+    private static BlockSurface block(Level world, BlockPos pos) {
+        Cache c = CACHE.get();
+        long tick = world.getGameTime();
+        if (c.level != world || c.tick != tick) {
+            c.blocks.clear();
+            c.level = world;
+            c.tick = tick;
+        }
+        return c.blocks.computeIfAbsent(pos.asLong(), ignored -> {
             if (!world.hasChunkAt(pos)) return EMPTY;
             var state = world.getBlockState(pos);
             if (state.isAir()) return EMPTY;
@@ -35,9 +52,9 @@ final class CrowdGround {
         });
     }
 
-    static boolean allowed(ClientLevel world, Set<String> filter, boolean exclude,
+    static boolean allowed(Level world, Set<String> filter, boolean exclude,
                            double x, double y, double z, double radius, boolean swimming) {
-        if (filter.isEmpty()) return true;
+        if (filter == null || filter.isEmpty()) return true;
         if (swimming) return filter.contains(WATER) != exclude;
         int top = Mth.floor(y - EPSILON);
         double nearest = Double.POSITIVE_INFINITY;
@@ -64,7 +81,7 @@ final class CrowdGround {
         return Double.isFinite(nearest) && matched != exclude;
     }
 
-    static boolean occupied(ClientLevel world, AABB body) {
+    static boolean occupied(Level world, AABB body) {
         var pos = new BlockPos.MutableBlockPos();
         if (!world.hasChunkAt(BlockPos.containing(body.getCenter()))) return false;
         // One block below also covers taller collision shapes such as fences and walls.

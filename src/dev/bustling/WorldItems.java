@@ -1,5 +1,6 @@
 package dev.bustling;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -67,6 +68,7 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onLivingDamage);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onLivingDeath);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(DeviceBlocks::drop);
         NeoForge.EVENT_BUS.addListener(ServerCrowdStore::flushDevicePower);
         NeoForge.EVENT_BUS.addListener(ServerCrowdStore::checkpointIdle);
@@ -124,10 +126,39 @@ public final class WorldItems {
                     ServerCrowdCompute.setEnabled(ctx.getSource().getServer(), false, ctx.getSource());
                     return 1;
                 }))
+                .then(Commands.literal("radius")
+                        .then(Commands.argument("blocks", IntegerArgumentType.integer(16, 144)).executes(ctx -> {
+                            ServerCrowdCompute.setActiveRadius(ctx.getSource().getServer(),
+                                    IntegerArgumentType.getInteger(ctx, "blocks"), ctx.getSource());
+                            return 1;
+                        })))
                 .then(Commands.literal("status").executes(ctx -> {
                     boolean active = ServerCrowdCompute.isEnabled();
-                    ctx.getSource().sendSuccess(() -> Component.translatable(
-                            active ? "bustling.server_compute.status_on" : "bustling.server_compute.status_off"), false);
+                    ctx.getSource().sendSuccess(() -> {
+                        if (!active) {
+                            return Component.translatable("bustling.server_compute.status_off");
+                        }
+                        int scalePct = (int) Math.round(ServerCrowdCompute.perfScale() * 100.0);
+                        String mspt = String.format(java.util.Locale.ROOT, "%.1f", ServerCrowdCompute.rollingMspt());
+                        double avgCpu = ServerCrowdCompute.avgComputeMs();
+                        double peakCpu = ServerCrowdCompute.peakComputeMs();
+                        double cpuPct = (avgCpu / 50.0) * 100.0;
+                        double totalKbps = ServerCrowdCompute.netKbps();
+                        int players = Math.max(0, ServerCrowdCompute.onlinePlayerCount());
+                        double perPlayerKbps = players > 0 ? totalKbps / players : 0.0;
+                        return Component.translatable("bustling.server_compute.status_on")
+                                .append(Component.literal(String.format(java.util.Locale.ROOT,
+                                        " [groups=%d, count=%d/%d, radius=%dm, mspt=%sms, perfScale=%d%%, cpu=%.2fms/t(peak %.2fms, %.1f%%), net=%.1fKB/s(%d pkt/s, %.1fKB/s/人, actors/s=%d, players=%d)]",
+                                        ServerCrowdCompute.activeGroupCount(),
+                                        ServerCrowdCompute.allocatedTotal(),
+                                        ServerCrowdCompute.requestedTotal(),
+                                        ServerCrowdCompute.activeRadius(),
+                                        mspt, scalePct,
+                                        avgCpu, peakCpu, cpuPct,
+                                        totalKbps, ServerCrowdCompute.netPacketsPerSec(),
+                                        perPlayerKbps, ServerCrowdCompute.syncActorsPerSec(),
+                                        players)));
+                    }, false);
                     return active ? 1 : 0;
                 }));
         event.getDispatcher().register(Commands.literal("bustling").then(give).then(sc));

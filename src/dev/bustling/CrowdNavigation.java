@@ -347,6 +347,8 @@ public final class CrowdNavigation {
     private static final double[] TARGET_XYZ = new double[3];
     private static final int[] MAG_META = new int[2];
     private static final Map<String, ServerGroupSnapshot> SERVER_SNAPSHOTS = new HashMap<>();
+    private static long serverSpawnGraceUntil = Long.MIN_VALUE;
+    private static boolean lastServerComputeActive;
 
     record SyncedActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {}
     private record ServerGroupSnapshot(long clientTick, int totalCount, long worldDay, Map<Integer, SyncedActor> alive,
@@ -357,14 +359,46 @@ public final class CrowdNavigation {
         SERVER_SNAPSHOTS.clear();
     }
 
+    static int serverAllocatedTotal() {
+        int sum = 0;
+        for (ServerGroupSnapshot s : SERVER_SNAPSHOTS.values()) {
+            if (simulationTick - s.clientTick() <= 40) {
+                sum += s.totalCount();
+            }
+        }
+        return sum;
+    }
+
+    static int serverAllocatedCount(CrowdData.Emitter emitter) {
+        if (emitter == null) return 0;
+        ServerGroupSnapshot snap = SERVER_SNAPSHOTS.get(groupKey(emitter));
+        if (snap == null || simulationTick - snap.clientTick() > 40) return 0;
+        return snap.totalCount();
+    }
+
     static void applyServerSnapshot(String dim, String id, int totalCount, long worldDay,
                                     List<SyncedActor> aliveList, List<SyncedDeathSite> deathSites) {
         if (dim == null || id == null) return;
+        String key = (dim.isBlank() ? "minecraft:overworld" : dim) + ":" + id;
+        if (totalCount <= 0 && aliveList.isEmpty() && deathSites.isEmpty()) {
+            SERVER_SNAPSHOTS.remove(key);
+            Group g = GROUPS.get(key);
+            if (g != null) {
+                g.agents.clear();
+                g.targets.clear();
+                g.retiring.clear();
+                g.delayedArrivals.clear();
+                g.sampledCount = -1;
+                g.activeCount = 0;
+                CrowdPresence.clearEmitter(g.source);
+            }
+            return;
+        }
         Map<Integer, SyncedActor> alive = new HashMap<>();
         for (SyncedActor sa : aliveList) {
             if (sa != null) alive.put(sa.index(), sa);
         }
-        SERVER_SNAPSHOTS.put(dim + ":" + id, new ServerGroupSnapshot(simulationTick, totalCount, worldDay, alive, deathSites));
+        SERVER_SNAPSHOTS.put(key, new ServerGroupSnapshot(simulationTick, totalCount, worldDay, alive, deathSites));
     }
 
     static boolean isRagdolled(CrowdData.Emitter e, int index) {
@@ -806,6 +840,18 @@ public final class CrowdNavigation {
             savePersistentState();
             clear();
             world = level;
+            serverSpawnGraceUntil = simulationTick + 50;
+            CrowdDoors.clientDoorSync = (pos, open) -> {
+                var mc = Minecraft.getInstance();
+                var connection = mc.getConnection();
+                if (connection != null && connection.hasChannel(LayoutPayloads.DoorToggle.TYPE)) {
+                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(new LayoutPayloads.DoorToggle(pos, open));
+                }
+            };
+        }
+        if (WorldSystem.serverComputeActive != lastServerComputeActive) {
+            lastServerComputeActive = WorldSystem.serverComputeActive;
+            if (lastServerComputeActive) serverSpawnGraceUntil = simulationTick + 50;
         }
         ensureSpawnStateLoaded();
         // Server time packets can update the world's clock between planning and rendering.
@@ -1046,7 +1092,7 @@ public final class CrowdNavigation {
             if(b.maxY<=y+climb+.001 && b.maxY>=y-drop-.001 && b.maxX>x-r && b.minX<x+r && b.maxZ>z-r && b.minZ<z+r)
                 best=Math.max(best,b.maxY);
         }
-        return Double.isFinite(best)&&clear(x,best,z,r,h)?best:Double.NaN;
+        return Double.isFinite(best) && !LevelNavigation.isLeavesSupport(world, x, best, z, r) && clear(x, best, z, r, h) ? best : Double.NaN;
     }
     private static boolean hasGroundFilter(CrowdData.Emitter emitter) {
         return emitter != null && emitter.groundBlocks != null && !emitter.groundBlocks.isEmpty();
@@ -1069,13 +1115,18 @@ public final class CrowdNavigation {
         double top = Math.min(Math.max(geometryGroup.maximumY, y) + 1, y + 16);
         var blocks = query(new AABB(x - radius, bottom - .01, z - radius, x + radius, top + .01, z + radius));
         if (blocks == null) return Double.NaN;
-        var heights = new TreeSet<Double>(Comparator.comparingDouble((Double floor) -> Math.abs(floor - y))
-                .thenComparingDouble(Double::doubleValue));
+        // Prefer lowest clear surface within region bounds [minY-1, maxY+1] so actors spawn on ground instead of roofs
+        var heights = new TreeSet<Double>();
         for (var block : blocks) for (var box : block.toAabbs()) {
-            if (box.maxY >= bottom && box.maxY <= top) heights.add(box.maxY);
+            if (box.maxY >= bottom && box.maxY <= top
+                    && box.maxX > x - radius && box.minX < x + radius && box.maxZ > z - radius && box.minZ < z + radius) {
+                heights.add(box.maxY);
+            }
         }
         for (double floor : heights) {
-            if (groundAllowed(domain, x, floor, z, radius, false) && clear(x, floor, z, radius, height)) return floor;
+            if (!LevelNavigation.isLeavesSupport(world, x, floor, z, radius)
+                    && groundAllowed(domain, x, floor, z, radius, false)
+                    && clear(x, floor, z, radius, height)) return floor;
             if (remainingQueries() == 0) break;
         }
         return Double.NaN;
@@ -1448,20 +1499,35 @@ public final class CrowdNavigation {
         group.remote.clear();
         prepareGeometry(group, emitter);
         group.seen = tick;
+        if (group.source != null && group.source != emitter) {
+            serverSpawnGraceUntil = Math.max(serverSpawnGraceUntil, tick + 15);
+            group.sampledCount = -1;
+        }
+        group.source = emitter;
+        group.allocationRevision = WorldSystem.allocationRevision();
         plotFrame = PLOT_FRAMES.get(emitter);
         PLOT_PLAYERS.clear();
         TICK_TARGETS.clear();
         Vec3 localCamera = plotFrame == null ? camera : plotFrame.toPlot(camera);
         if (WorldSystem.serverComputeActive) {
-            ServerGroupSnapshot snap = SERVER_SNAPSHOTS.get(groupKey(emitter));
-            if (snap != null && tick - snap.clientTick() <= 60) {
-                domain = emitter;
-                geometryGroup = group;
-                group.activeCount = 0;
+            String key = groupKey(emitter);
+            ServerGroupSnapshot snap = SERVER_SNAPSHOTS.get(key);
+            domain = emitter;
+            geometryGroup = group;
+            group.activeCount = 0;
+            if (snap != null && tick - snap.clientTick() <= 40) {
                 planFromServerSnapshot(emitter, group, localCamera, time, tick, snap, TICK_TARGETS);
                 group.planned.addAll(TICK_TARGETS);
-                return;
+            } else {
+                if (snap != null) SERVER_SNAPSHOTS.remove(key);
+                group.agents.clear();
+                group.targets.clear();
+                group.retiring.clear();
+                group.delayedArrivals.clear();
+                group.sampledCount = -1;
+                CrowdPresence.clearEmitter(emitter);
             }
+            return;
         }
         collect(emitter, group, localCamera, TICK_TARGETS);
         if (!TICK_TARGETS.isEmpty()) plan(emitter, group, time, TICK_TARGETS);
@@ -5357,8 +5423,8 @@ public final class CrowdNavigation {
         }
         double stride = moved * Math.PI * 2 * a.cadence / (1.25 + .5 * a.runBlend);
         double dx = a.renderX - previousX, dz = a.renderZ - previousZ;
-        boolean steppingBackward = a.facingPlayer && (a.playerX - previousX) * dx + (a.playerZ - previousZ) * dz < -1e-7
-                || a.body.formation != null && Math.sin(a.renderYaw) * dx + Math.cos(a.renderYaw) * dz < -moved * .4;
+        boolean steppingBackward = a.facingPlayer && ((a.playerX - previousX) * dx + (a.playerZ - previousZ) * dz < -1e-7)
+                || (!WorldSystem.serverComputeActive && a.body.formation != null && Math.sin(a.renderYaw) * dx + Math.cos(a.renderYaw) * dz < -moved * .4);
         a.gait += steppingBackward ? -stride : stride;
         a.footstepPhase += stride;
         if (WorldSystem.footsteps && a.active && !a.hidden && !a.falling && !a.floating
@@ -5388,6 +5454,10 @@ public final class CrowdNavigation {
         if (!group.agents.isEmpty()) {
             group.agents.entrySet().removeIf(entry -> !snap.alive().containsKey(entry.getKey()));
         }
+        if (group.sampledCount < 0) {
+            group.delayedArrivals.clear();
+        }
+        boolean grace = tick <= serverSpawnGraceUntil;
         double view = WorldSystem.visibleRadius + 8.0;
         double viewSq = view * view;
         double bodyRadius = NodeGeometry.bodyRadius(e);
@@ -5401,6 +5471,7 @@ public final class CrowdNavigation {
             if (cdx * cdx + cdz * cdz > viewSq) {
                 Agent hidden = group.agents.get(idx);
                 if (hidden != null) hidden.hidden = true;
+                group.delayedArrivals.clear(idx);
                 continue;
             }
             var seedGhost = new CrowdSampler.Ghost(sa.x(), sa.y(), sa.z(), sa.yaw(),
@@ -5409,6 +5480,15 @@ public final class CrowdNavigation {
             if (!loaded(sa.x(), sa.z(), bodyRadius)) {
                 remoteActor(group, seedGhost, existing);
                 continue;
+            }
+            if (existing == null) {
+                // Never materialize newcomers directly inside the player's camera view after world-join grace
+                boolean shouldDelay = group.delayedArrivals.get(idx) || !grace;
+                if (shouldDelay && !CrowdPresence.outsideSpawnView(sa.x(), sa.y(), sa.z(), (float) e.size, plotFrame)) {
+                    group.delayedArrivals.set(idx);
+                    continue;
+                }
+                group.delayedArrivals.clear(idx);
             }
             Agent a = getOrCreateExternalAgent(e, group, seedGhost, sa.x(), sa.y(), sa.z(), sa.yaw());
             a.remote = false;
@@ -5419,17 +5499,23 @@ public final class CrowdNavigation {
                 if (resolveTargetPosition(mc, sa.aggroTarget())) {
                     double dx = TARGET_XYZ[0] - sa.x(), dy = TARGET_XYZ[1] - sa.y(), dz = TARGET_XYZ[2] - sa.z();
                     double distXZ = Math.hypot(dx, dz);
-                    a.facingPlayer = true;
+                    boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, idx);
+                    // Only guards/gunners within engagement range face the target; fleeing civilians face their sprint heading!
+                    boolean inForm = a.body != null && a.body.formation != null;
+                    boolean shouldFaceTarget = (inForm || armed) && distXZ <= (armed ? 28.0 : 4.2);
+                    a.facingPlayer = shouldFaceTarget;
                     a.playerX = TARGET_XYZ[0];
                     a.playerZ = TARGET_XYZ[2];
-                    boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, idx);
-                    boolean allowClientGun = armed && (singleplayer || localPlayerId == sa.aggroTarget());
+                    boolean allowClientGun = armed && (singleplayer || localPlayerId == sa.aggroTarget()
+                            || (isNonPlayerLivingTarget(mc, sa.aggroTarget()) && isNearestLivingPlayer(mc, sa.x(), sa.z())));
                     if (allowClientGun && distXZ <= 28.0) {
                         processGunnerAttack(e, a, idx, idx & 3, sa.aggroTarget(), distXZ, dy, tick);
                     } else if (!armed && distXZ <= 2.65 && Math.abs(dy) <= 2.8 && tick >= a.attackCooldown) {
                         a.attackCooldown = tick + 18;
                         meleeSwing = true;
                     }
+                } else {
+                    a.facingPlayer = false;
                 }
             } else {
                 a.aggroUntil = Long.MIN_VALUE;
@@ -5439,6 +5525,9 @@ public final class CrowdNavigation {
             syncExternalPose(a, sa.x(), sa.y(), sa.z(), sa.yaw(), sa.speed(), time, tick, sa.hurt(), meleeSwing);
             out.add(pose(a, seedGhost));
             group.activeCount++;
+        }
+        if (!snap.alive().isEmpty()) {
+            group.sampledCount = Math.max(group.sampledCount, snap.totalCount());
         }
     }
 
@@ -5470,9 +5559,12 @@ public final class CrowdNavigation {
     private static void syncExternalPose(Agent a, double nx, double ny, double nz,
                                          float targetYaw, double speedHint, double time, long tick,
                                          boolean hurt, boolean swing) {
+        targetYaw = (float) Math.atan2(Math.sin(targetYaw), Math.cos(targetYaw));
+        a.renderYaw = Math.atan2(Math.sin(a.renderYaw), Math.cos(a.renderYaw));
         a.seen = tick;
         a.active = true;
         a.hidden = false;
+        a.floating = world != null && Double.isFinite(CrowdWater.surface(world, nx, ny, nz));
         a.frozen = null;
         a.tick = tick;
         if (a.aggroUntil < tick) a.facingPlayer = false;
@@ -5487,6 +5579,11 @@ public final class CrowdNavigation {
             a.x = a.fx;
             a.y = a.fy;
             a.z = a.fz;
+            double deltaYaw = Math.atan2(Math.sin(targetYaw - a.renderYaw), Math.cos(targetYaw - a.renderYaw));
+            a.fromYaw = a.renderYaw;
+            a.toYaw = a.renderYaw + deltaYaw;
+            a.flow.heading = a.toYaw;
+            if (speedHint <= 0.1) a.runEffort = 0.0;
             registerBody(a);
             SPACING.reserve(a.body, a.fx, a.fz);
             return;
@@ -5542,6 +5639,28 @@ public final class CrowdNavigation {
         a.z = a.fz;
         registerBody(a);
         SPACING.reserve(a.body, a.fx, a.fz);
+    }
+
+    private static boolean isNonPlayerLivingTarget(Minecraft mc, int targetId) {
+        if (mc == null || mc.level == null || targetId < 0) return false;
+        net.minecraft.world.entity.Entity target = mc.level.getEntity(targetId);
+        return target instanceof net.minecraft.world.entity.LivingEntity && !(target instanceof Player);
+    }
+
+    private static boolean isNearestLivingPlayer(Minecraft mc, double x, double z) {
+        if (mc == null || mc.level == null || mc.player == null || !mc.player.isAlive() || mc.player.isSpectator()) {
+            return false;
+        }
+        double localDistSq = (mc.player.getX() - x) * (mc.player.getX() - x) + (mc.player.getZ() - z) * (mc.player.getZ() - z);
+        int localId = mc.player.getId();
+        for (Player other : mc.level.players()) {
+            if (other == mc.player || !other.isAlive() || other.isSpectator()) continue;
+            double dSq = (other.getX() - x) * (other.getX() - x) + (other.getZ() - z) * (other.getZ() - z);
+            if (dSq + 1e-3 < localDistSq || (Math.abs(dSq - localDistSq) <= 1e-3 && other.getId() < localId)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean resolveTargetPosition(Minecraft mc, int targetId) {
