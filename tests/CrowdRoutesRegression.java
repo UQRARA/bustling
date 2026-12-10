@@ -121,6 +121,8 @@ public final class CrowdRoutesRegression {
         WorldSystem.invalidate();
         check(CrowdRoster.requested(strip) == 25 && CrowdRoster.formationCount(strip) == 11,
                 "environment reserves formed groups, including legacy columns, and budgets ordinary walkers separately");
+        check(CrowdRoster.formationMember(strip, 10) && !CrowdRoster.formationMember(strip, 11)
+                && !CrowdRoster.formationMember(strip, 18), "wandering groups and ungrouped actors are civilians");
         check(CrowdRoster.pick(strip, 1) == villager && CrowdRoster.pick(strip, 9) == cow && CrowdRoster.pick(strip, 12) == pig,
                 "formation prefix keeps each roster's own weighted models");
         check(EnvironmentPopulation.daylight(0, .25, .9, .65, .22) == .25

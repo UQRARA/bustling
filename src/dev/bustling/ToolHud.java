@@ -54,7 +54,7 @@ public final class ToolHud {
         if (DiffuserData.isDiffuser(emitter)) return tr("common.device");
         int total = WorldSystem.enabled ? WorldSystem.count(emitter) : emitter.count;
         if (total <= 0) return emitter.id;
-        boolean combat = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        boolean combat = WorldSystem.ragdollCombat;
         String pop = combat
                 ? tr("common.population_alive", CrowdRagdolls.aliveCount(emitter, total), total)
                 : tr("common.population", total);

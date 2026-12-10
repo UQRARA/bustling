@@ -83,7 +83,7 @@ public final class ServerCrowdCompute {
 
     private static volatile boolean enabled;
     private static volatile int activeCalcRadius = DEFAULT_ACTIVE_RADIUS;
-    private static volatile boolean localSingleplayerCombat;
+    private static volatile boolean ragdollsEnabled;
     private static long serverTick;
     private static int detoursThisTick;
     private static double rollingMspt = 16.0;
@@ -175,6 +175,7 @@ public final class ServerCrowdCompute {
 
     private static final class ServerTeam {
         final int first;
+        int leaderIndex;
         final int[] members;
         final List<CrowdTeams.Slot> slots;
         final double spacing;
@@ -197,7 +198,8 @@ public final class ServerCrowdCompute {
         ServerTeam(int[] members, CrowdTeams.Pattern pattern, double spacing) {
             this.first = members[0];
             this.members = members;
-            this.slots = pattern.slots();
+            this.leaderIndex = first;
+            this.slots = CrowdTeams.leaderSlots(pattern);
             this.spacing = spacing;
         }
     }
@@ -294,9 +296,7 @@ public final class ServerCrowdCompute {
         }
     }
 
-    static boolean combatEntitiesActive(MinecraftServer server) {
-        return false;
-    }
+    static boolean combatActive() { return enabled && ragdollsEnabled; }
 
     static boolean hasPermission(CommandSourceStack source) {
         if (source.hasPermission(2)) return true;
@@ -318,7 +318,7 @@ public final class ServerCrowdCompute {
     static void onServerStopped(ServerStoppedEvent event) {
         resetRuntime();
         enabled = false;
-        localSingleplayerCombat = false;
+        ragdollsEnabled = false;
     }
 
     private static void resetRuntime() {
@@ -371,6 +371,7 @@ public final class ServerCrowdCompute {
 
     private static boolean loadFlag(MinecraftServer server) {
         activeCalcRadius = DEFAULT_ACTIVE_RADIUS;
+        ragdollsEnabled = false;
         try {
             Path p = flagFile(server);
             if (!Files.isRegularFile(p)) return false;
@@ -384,7 +385,9 @@ public final class ServerCrowdCompute {
                     } catch (NumberFormatException ignored) {}
                 }
             }
-            return raw.contains("enabled=true");
+            boolean sync = raw.lines().anyMatch(line -> line.trim().equals("enabled=true"));
+            ragdollsEnabled = sync && raw.lines().anyMatch(line -> line.trim().equals("ragdolls=true"));
+            return sync;
         } catch (IOException | RuntimeException ignored) {
             return false;
         }
@@ -394,18 +397,44 @@ public final class ServerCrowdCompute {
         try {
             Path p = flagFile(server);
             Files.createDirectories(p.getParent());
-            Files.writeString(p, "enabled=" + val + "\nradius=" + activeCalcRadius + "\n", StandardCharsets.UTF_8);
+            Files.writeString(p, "enabled=" + val + "\nragdolls=" + (val && ragdollsEnabled) + "\nradius=" + activeCalcRadius + "\n", StandardCharsets.UTF_8);
         } catch (IOException | RuntimeException ignored) {}
     }
 
     static void handleClientRagdollToggle(ServerPlayer sender, boolean next) {
         if (sender == null) return;
         MinecraftServer server = sender.getServer();
-        if (server != null && (server.isSingleplayer() || hasPermission(sender.createCommandSourceStack()))) {
-            localSingleplayerCombat = next;
-            if (!combatEntitiesActive(server)) {
-                discardAllEntities();
+        if (server == null) return;
+        if (!hasPermission(sender.createCommandSourceStack()) && !server.isSingleplayerOwner(sender.getGameProfile())
+                || !enabled || !sender.connection.hasChannel(LayoutPayloads.RagdollState.TYPE)) {
+            sendRagdollState(sender);
+            return;
+        }
+        setRagdollMode(server, next);
+    }
+
+    static void setRagdollMode(MinecraftServer server, boolean next) {
+        ragdollsEnabled = enabled && next;
+        if (!ragdollsEnabled) {
+            SERVER_SPACING.clear();
+            SERVER_MONSTER_HIT_CD.clear();
+            for (ServerGroup g : GROUPS.values()) {
+                g.hp.clear(); g.deadDay.clear(); g.deadSites.clear(); g.viewers.clear();
+                for (ServerActor actor : g.actors.values()) {
+                    actor.hurtUntil = actor.aggroUntil = actor.collisionCooldown = Long.MIN_VALUE;
+                    actor.aggroPlayerId = -1;
+                    actor.body = null;
+                }
             }
+        }
+        saveFlag(server, enabled);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) sendRagdollState(player);
+    }
+
+    private static void sendRagdollState(ServerPlayer player) {
+        if (player.connection != null && player.connection.hasChannel(LayoutPayloads.RagdollState.TYPE)) {
+            boolean allowed = hasPermission(player.createCommandSourceStack()) || player.server.isSingleplayerOwner(player.getGameProfile());
+            PacketDistributor.sendToPlayer(player, new LayoutPayloads.RagdollState(combatActive(), allowed));
         }
     }
 
@@ -416,10 +445,11 @@ public final class ServerCrowdCompute {
         }
         enabled = next;
         if (!next) {
-            if (!combatEntitiesActive(server)) {
-                discardAllEntities();
-                GROUPS.clear();
-            }
+            ragdollsEnabled = false;
+            discardAllEntities();
+            GROUPS.clear();
+            SERVER_SPACING.clear();
+            SERVER_MONSTER_HIT_CD.clear();
             lastRequestedTotal = 0;
             lastAllocatedTotal = 0;
             lastActiveGroupCount = 0;
@@ -428,6 +458,7 @@ public final class ServerCrowdCompute {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.connection != null && p.connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)) {
                 PacketDistributor.sendToPlayer(p, new LayoutPayloads.ServerComputeState(next && p.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)));
+                sendRagdollState(p);
             }
         }
         source.sendSuccess(() -> Component.translatable(
@@ -438,6 +469,7 @@ public final class ServerCrowdCompute {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (player.connection != null && player.connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)) {
             PacketDistributor.sendToPlayer(player, new LayoutPayloads.ServerComputeState(enabled && player.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)));
+            sendRagdollState(player);
         }
         if (enabled) {
             MinecraftServer server = player.getServer();
@@ -450,7 +482,7 @@ public final class ServerCrowdCompute {
     }
 
     static void onLivingDamage(LivingDamageEvent.Post event) {
-        if (!(event.getEntity() instanceof CrowdNpcEntity npc)) return;
+        if (!combatActive() || !(event.getEntity() instanceof CrowdNpcEntity npc)) return;
         if (!(npc.level() instanceof ServerLevel level)) return;
         float newHp = npc.getHealth();
         if (newHp <= 0.001f) return; // Handled cleanly by onLivingDeath
@@ -487,7 +519,7 @@ public final class ServerCrowdCompute {
     }
 
     static void onLivingDeath(LivingDeathEvent event) {
-        if (!(event.getEntity() instanceof CrowdNpcEntity npc)) return;
+        if (!combatActive() || !(event.getEntity() instanceof CrowdNpcEntity npc)) return;
         if (!(npc.level() instanceof ServerLevel level)) return;
         String dim = npc.emitterDim();
         String id = npc.emitterId();
@@ -726,7 +758,7 @@ public final class ServerCrowdCompute {
                 expireOldDeaths(group, worldDay);
                 if (activeLimit > 0) {
                     stepGroup(level, group, roads, zones, worldDay, dt, nearbyPlayers, activeLimit);
-                    stepHostileMobsForGroup(level, group, zones, worldDay, nearbyPlayers);
+                    if (combatActive()) stepHostileMobsForGroup(level, group, zones, worldDay, nearbyPlayers);
                 }
                 if (enabled) {
                     broadcastGroup(nearbyPlayers, group, activeLimit, worldDay);
@@ -1326,7 +1358,7 @@ public final class ServerCrowdCompute {
                 double tx = segLen > 1e-6 ? dx / segLen : 0.0;
                 double tz = segLen > 1e-6 ? dz / segLen : 1.0;
                 double ftx = tx * direction, ftz = tz * direction;
-                double rx = -ftz, rz = ftx; // right-hand lateral offset
+                double rx = -tz, rz = tx; // A lane is relative to the contour, including during a U-turn.
                 double px = a[0] + dx * t + rx * laneOffset;
                 double py = a[1] + dy * t;
                 double pz = a[2] + dz * t + rz * laneOffset;
@@ -1469,7 +1501,8 @@ public final class ServerCrowdCompute {
             settleServerActor(level, g, g.source, zones, a, radius, height, climb, dt);
         }
 
-        registerServerSpacing(g, worldDay, activeLimit, radius, height);
+        boolean combat = combatActive();
+        if (combat) registerServerSpacing(g, worldDay, activeLimit, radius, height);
         Map<Long, List<ServerActor>> spatial = null;
         int dbgTotal = 0, dbgNotInRad = 0, dbgHidden = 0, dbgFalling = 0, dbgMoved = 0, dbgIdle = 0, dbgStopped = 0;
 
@@ -1485,9 +1518,16 @@ public final class ServerCrowdCompute {
                 Long d = g.deadDay.get(idx);
                 if (d != null && d == worldDay) continue;
                 if (m.aggroUntil >= serverTick) { inCombat = true; break; }
-                if (lead == null) lead = m;
+                if (lead == null && !m.needsGroundSnap && !m.hidden && !m.falling) lead = m;
             }
-            if (inCombat || lead == null || team.idleSpawn || lead.needsGroundSnap || lead.hidden || lead.falling) continue;
+            if (inCombat || lead == null || team.idleSpawn) continue;
+            if (team.leaderIndex != lead.index) {
+                team.leaderIndex = lead.index;
+                team.x = lead.x; team.y = lead.y; team.z = lead.z;
+                team.yaw = lead.heading;
+                team.trail.reset(team.x, team.z, team.yaw);
+                lead.detour.clear();
+            }
             if (!isWithinActiveRadius(players, lead.x, lead.y, lead.z)) {
                 for (int idx : team.members) {
                     ServerActor m = g.actors.get(idx);
@@ -1510,16 +1550,11 @@ public final class ServerCrowdCompute {
                 }
                 teamMoved = navigateActorToward(level, g, zones, lead, wp[0], wp[2], baseSpeed, dt, spatial, false);
             } else if (g.source.isLine() && !roads.isEmpty()) {
-                double[] tgt = peekRoadTarget(roads, team.roadIdx, team.roadProgress, team.roadDirection, team.laneOffset, 2.4);
-                double prevX = lead.x, prevZ = lead.z;
-                teamMoved = navigateActorToward(level, g, zones, lead, tgt[0], tgt[2], baseSpeed, dt, spatial, false);
-                if (teamMoved) {
-                    double movedDist = Math.hypot(lead.x - prevX, lead.z - prevZ);
-                    advanceRoadProgressByMove(roads, team.roadIdx, team.roadProgress, team.roadDirection, movedDist,
-                            (nextIdx, nextProg, nextDir) -> {
-                                team.roadIdx = nextIdx; team.roadProgress = nextProg; team.roadDirection = nextDir;
-                            });
-                }
+                teamMoved = walkRoad(level, g, zones, roads, lead, team.roadIdx, team.roadProgress,
+                        team.roadDirection, team.laneOffset, baseSpeed, dt, (progress, direction) -> {
+                            team.roadProgress = progress; team.roadDirection = direction;
+                        });
+                if (shouldReverseBlockedRoad(lead, teamMoved)) team.roadDirection = -team.roadDirection;
             } else {
                 ensureWanderGoal(g, zones, lead);
                 if (Math.hypot(lead.goalX - lead.x, lead.goalZ - lead.z) <= 1.4 || serverTick >= lead.goalUntil) {
@@ -1535,13 +1570,14 @@ public final class ServerCrowdCompute {
                 team.x = lead.x; team.y = lead.y; team.z = lead.z; team.yaw = lead.heading;
                 team.trail.advance(team.x, team.z, team.members.length * team.spacing);
             }
-            for (int s = 1; s < team.members.length; s++) {
-                if (team.members[s] >= activeLimit) continue;
-                ServerActor follower = g.actors.get(team.members[s]);
-                if (follower == null) continue;
+            int nextSlot = 1;
+            for (int index : team.members) {
+                if (index >= activeLimit || index == lead.index) continue;
+                ServerActor follower = g.actors.get(index);
+                if (follower == null || follower.hidden || follower.falling || follower.needsGroundSnap) continue;
                 Long d = g.deadDay.get(follower.index);
                 if (d != null && d == worldDay) continue;
-                var slot = team.slots.get(s);
+                var slot = team.slots.get(nextSlot++);
                 FormationTrail.Position pos = team.trail.slot(-slot.ahead() * team.spacing, slot.across() * team.spacing, team.spacing * 0.55);
                 double tx = pos != null ? pos.x() : team.x;
                 double tz = pos != null ? pos.z() : team.z;
@@ -1571,7 +1607,7 @@ public final class ServerCrowdCompute {
                 continue;
             }
 
-            for (ServerPlayer sp : players) {
+            if (combat) for (ServerPlayer sp : players) {
                 if (!sp.isAlive() || sp.isSpectator()) continue;
                 double dx = a.x - sp.getX(), dy = a.y - sp.getY(), dz = a.z - sp.getZ();
                 if (Math.abs(dy) <= 1.8 && dx * dx + dz * dz < 0.72 * 0.72 && serverTick >= a.collisionCooldown) {
@@ -1588,7 +1624,7 @@ public final class ServerCrowdCompute {
             }
             if (g.deadDay.get(a.index) != null) continue;
 
-            boolean inCombat = a.aggroUntil >= serverTick;
+            boolean inCombat = combat && a.aggroUntil >= serverTick;
             if (!inCombat && !isWithinActiveRadius(players, a.x, a.y, a.z)) {
                 dbgNotInRad++;
                 if (a.team == null) a.speed = 0f;
@@ -1601,7 +1637,7 @@ public final class ServerCrowdCompute {
                         && (!(le instanceof ServerPlayer sp) || !sp.isSpectator()) ? le : null;
                 if (attacker == null) attacker = nearestPlayer(players, a.x, a.z);
                 if (attacker != null && attacker.isAlive()) {
-                    if (a.formation) {
+                    if (a.team != null) {
                         int squadSlot = a.index & 7;
                         double latOff = ((squadSlot & 1) == 0 ? 1.0 : -1.0) * (((squadSlot + 1) / 2)) * 0.90;
                         double rawDx = attacker.getX() - a.x, rawDz = attacker.getZ() - a.z;
@@ -1647,15 +1683,10 @@ public final class ServerCrowdCompute {
                                 int fleeDir = df >= db ? 1 : -1;
                                 if (a.stuckTicks >= 6) fleeDir = -fleeDir;
                                 a.roadDirection = fleeDir;
-                                double[] tgt = fleeDir > 0 ? fwd : bwd;
-                                double prevX = a.x, prevZ = a.z;
-                                if (navigateActorToward(level, g, zones, a, tgt[0], tgt[2], 3.65, dt, spatial, false)) {
-                                    double movedDist = Math.hypot(a.x - prevX, a.z - prevZ);
-                                    advanceRoadProgressByMove(roads, a.roadIdx, a.roadProgress, a.roadDirection, movedDist,
-                                            (nextIdx, nextProg, nextDir) -> {
-                                                a.roadIdx = nextIdx; a.roadProgress = nextProg; a.roadDirection = nextDir;
-                                            });
-                                }
+                                walkRoad(level, g, zones, roads, a, a.roadIdx, a.roadProgress,
+                                        a.roadDirection, a.laneOffset, 3.65, dt, (progress, direction) -> {
+                                            a.roadProgress = progress; a.roadDirection = direction;
+                                        });
                                 continue;
                             }
                             if (Math.hypot(dx, dz) < 1e-4) {
@@ -1684,7 +1715,7 @@ public final class ServerCrowdCompute {
             }
 
             // Formation squads protect panicked civilians and intercept nearby hostile monsters on server
-            if (a.formation && (serverTick & 3L) == (a.index & 3L)) {
+            if (combat && a.team != null && (serverTick & 3L) == (a.index & 3L)) {
                 int protectTarget = -1;
                 for (ServerActor peer : g.actors.values()) {
                     if (!peer.formation && peer.aggroUntil >= serverTick && peer.aggroPlayerId >= 0) {
@@ -1742,16 +1773,10 @@ public final class ServerCrowdCompute {
                     int dir = df >= db ? 1 : -1;
                     if (a.stuckTicks >= 6) dir = -dir;
                     a.roadDirection = dir;
-                    double[] tgt = dir > 0 ? fwd : bwd;
-                    double prevX = a.x, prevZ = a.z;
-                    if (navigateActorToward(level, g, zones, a, tgt[0], tgt[2], 3.3, dt, spatial, false)) {
-                        double movedDist = Math.hypot(a.x - prevX, a.z - prevZ);
-                        advanceRoadProgressByMove(roads, a.roadIdx, a.roadProgress, a.roadDirection, movedDist,
-                                (nextIdx, nextProg, nextDir) -> {
-                                    a.roadIdx = nextIdx; a.roadProgress = nextProg; a.roadDirection = nextDir;
-                                });
-                        continue;
-                    }
+                    if (walkRoad(level, g, zones, roads, a, a.roadIdx, a.roadProgress,
+                            a.roadDirection, a.laneOffset, 3.3, dt, (progress, direction) -> {
+                                a.roadProgress = progress; a.roadDirection = direction;
+                            })) continue;
                 } else {
                     if (serverTick >= a.panicBiasUntil) {
                         a.panicBias = 0.0;
@@ -1788,21 +1813,11 @@ public final class ServerCrowdCompute {
             }
 
             if (g.source.isLine() && !roads.isEmpty()) {
-                double[] tgt = peekRoadTarget(roads, a.roadIdx, a.roadProgress, a.roadDirection, a.laneOffset, 2.4);
-                double prevX = a.x, prevZ = a.z;
-                boolean moved = navigateActorToward(level, g, zones, a, tgt[0], tgt[2], baseSpeed, dt, spatial, false);
-                if (moved) {
-                    double movedDist = Math.hypot(a.x - prevX, a.z - prevZ);
-                    advanceRoadProgressByMove(roads, a.roadIdx, a.roadProgress, a.roadDirection, movedDist,
-                            (nextIdx, nextProg, nextDir) -> {
-                                a.roadIdx = nextIdx; a.roadProgress = nextProg; a.roadDirection = nextDir;
-                            });
-                } else if (a.stuckTicks >= 16 || a.crowdWait >= 14) {
-                    a.roadDirection = -a.roadDirection;
-                    a.stuckTicks = 0;
-                    a.crowdWait = 0;
-                    a.detour.clear();
-                }
+                boolean moved = walkRoad(level, g, zones, roads, a, a.roadIdx, a.roadProgress,
+                        a.roadDirection, a.laneOffset, baseSpeed, dt, (progress, direction) -> {
+                            a.roadProgress = progress; a.roadDirection = direction;
+                        });
+                if (shouldReverseBlockedRoad(a, moved)) a.roadDirection = -a.roadDirection;
                 continue;
             }
 
@@ -1877,7 +1892,14 @@ public final class ServerCrowdCompute {
         a.stuckTicks = 0;
     }
 
-    @FunctionalInterface private interface RoadConsumer { void accept(int idx, double prog, int dir); }
+    private static boolean shouldReverseBlockedRoad(ServerActor actor, boolean moved) {
+        if (moved || actor.stuckTicks < 16 && actor.crowdWait < 14) return false;
+        actor.stuckTicks = actor.crowdWait = 0;
+        actor.detour.clear();
+        return true;
+    }
+
+    @FunctionalInterface private interface RoadConsumer { void accept(double prog, int dir); }
 
     private static double[] peekRoadTarget(List<CrowdData.Emitter> roads, int roadIdx, double progress,
                                            int dir, double laneOffset, double lookAhead) {
@@ -1892,23 +1914,37 @@ public final class ServerCrowdCompute {
         return sampleRoadPose(pts, closed, len, look, dir, laneOffset);
     }
 
-    private static void advanceRoadProgressByMove(List<CrowdData.Emitter> roads, int roadIdx, double progress,
-                                                  int dir, double movedDist, RoadConsumer out) {
-        int rIdx = Math.clamp(roadIdx, 0, roads.size() - 1);
-        CrowdData.Emitter road = roads.get(rIdx);
-        List<double[]> pts = NodeGeometry.path(road);
-        if (pts == null || pts.size() < 2) return;
-        double len = Math.max(0.5, NodeGeometry.pathLength(road));
+    private static boolean walkRoad(ServerLevel level, ServerGroup group, List<InvertedZones.Zone> zones,
+                                    List<CrowdData.Emitter> roads, ServerActor actor, int roadIdx, double progress,
+                                    int direction, double lane, double speed, double dt, RoadConsumer store) {
+        int index = Math.clamp(roadIdx, 0, roads.size() - 1);
+        var road = roads.get(index);
+        var points = NodeGeometry.path(road);
+        double length = NodeGeometry.pathLength(road);
+        if (length < 1e-5) { actor.speed = 0f; return false; }
         boolean closed = NodeGeometry.closed(road);
-        double nextProg = progress + dir * movedDist;
-        int nextDir = dir;
-        if (!closed) {
-            if (nextProg >= len - 0.15) { nextProg = len - 0.15; nextDir = -1; }
-            else if (nextProg <= 0.15) { nextProg = 0.15; nextDir = 1; }
-        } else {
-            nextProg = ((nextProg % len) + len) % len;
+        double look = Math.min(2.4, closed ? length * .4 : length);
+        double targetProgress = progress + direction * look;
+        var target = sampleRoadPose(points, closed, length, targetProgress, direction, lane);
+        double arrival = Math.min(.18, length * .2);
+        if (!closed && (targetProgress <= 0 || targetProgress >= length)
+                && Math.hypot(actor.x - target[0], actor.z - target[2]) <= arrival) {
+            progress = direction > 0 ? length : 0;
+            direction = -direction;
+            target = sampleRoadPose(points, false, length, progress + direction * look, direction, lane);
+            actor.detour.clear();
         }
-        out.accept(rIdx, nextProg, nextDir);
+        double x = actor.x, z = actor.z;
+        boolean moved = navigateActorToward(level, group, zones, actor, target[0], target[2], speed, dt, null, false);
+        // Only displacement along the target segment advances the cursor. Sidesteps and turns
+        // must not finish the road while the walker is still negotiating an obstacle.
+        double along = (actor.x - x) * Math.sin(target[3]) + (actor.z - z) * Math.cos(target[3]);
+        double next = progress + direction * Math.max(0, along);
+        // Cutting the inside of a bend can reach the look-ahead point with progress still behind it.
+        if (Math.hypot(actor.x - target[0], actor.z - target[2]) <= arrival)
+            next = progress + direction * look;
+        store.accept(closed ? ((next % length) + length) % length : Math.clamp(next, 0, length), direction);
+        return moved;
     }
 
     private static boolean navigateActorToward(ServerLevel level, ServerGroup group, List<InvertedZones.Zone> zones,
@@ -1978,7 +2014,7 @@ public final class ServerCrowdCompute {
                 a.speed = (float) (step / dt);
                 a.stuckTicks = 0;
                 a.crowdWait = 0;
-                SERVER_SPACING.reserve(a.body, nx, nz);
+                if (a.body != null) SERVER_SPACING.reserve(a.body, nx, nz);
                 return true;
             }
         }
@@ -2085,10 +2121,6 @@ public final class ServerCrowdCompute {
             a.goalX = Double.NaN;
             a.goalZ = Double.NaN;
         }
-        if (!flexibleGoal && a.stuckTicks >= 4) {
-            a.heading = wrapAngle(a.heading + a.turnSide * 0.45);
-            a.yaw = (float) turnTowards(a.yaw, a.heading, 0.35);
-        }
         a.speed = 0f;
         return false;
     }
@@ -2113,7 +2145,7 @@ public final class ServerCrowdCompute {
                 a.crowdPassSide = dir;
                 a.crowdPassUntil = serverTick + 16;
                 a.speed = (float) (Math.hypot(dx, dz) / dt);
-                SERVER_SPACING.reserve(a.body, tx, tz);
+                if (a.body != null) SERVER_SPACING.reserve(a.body, tx, tz);
                 return true;
             }
         }
@@ -2138,7 +2170,7 @@ public final class ServerCrowdCompute {
                 a.heading = wrapAngle(outYaw);
                 a.yaw = (float) turnTowards(a.yaw, a.heading, 0.45);
                 a.speed = (float) speed;
-                SERVER_SPACING.reserve(a.body, tx, tz);
+                if (a.body != null) SERVER_SPACING.reserve(a.body, tx, tz);
                 return true;
             }
         }
@@ -2158,29 +2190,21 @@ public final class ServerCrowdCompute {
                         a.heading = wrapAngle(inYaw);
                         a.yaw = (float) turnTowards(a.yaw, a.heading, 0.45);
                         a.speed = (float) speed;
-                        SERVER_SPACING.reserve(a.body, tx, tz);
+                        if (a.body != null) SERVER_SPACING.reserve(a.body, tx, tz);
                         return true;
                     }
                 }
             }
         }
 
-        // Only turn in place for genuine sharp reversals (>1.20 rad), not small steering probes
-        double turnDiff = wrapAngle(targetHeading - a.heading);
-        if (Math.abs(turnDiff) > 1.20) {
-            a.heading = turnTowards(a.heading, targetHeading, Math.max(0.32, 6.5 * dt));
-            a.yaw = (float) turnTowards(a.yaw, a.heading, 0.45);
-            a.speed = 0f;
-            return true;
-        }
-
+        boolean reversing = Math.abs(wrapAngle(targetHeading - a.heading)) > 1.20;
         double[] turns = (serverTick <= a.crowdPassUntil && a.crowdPassSide < 0) ? AVOID_TURNS_LEFT : AVOID_TURNS;
         double maxTurn = Math.max(0.35, 3.5 * dt);
         boolean blockedByCrowd = false;
         double prev = Double.NaN;
         for (double turn : turns) {
             double heading = turn == 0
-                    ? turnTowards(a.heading, targetHeading, maxTurn)
+                    ? (reversing ? targetHeading : turnTowards(a.heading, targetHeading, maxTurn))
                     : wrapAngle(targetHeading + turn);
             if (Double.isFinite(prev) && Math.abs(heading - prev) < 0.01) continue;
             prev = heading;
@@ -2200,12 +2224,19 @@ public final class ServerCrowdCompute {
                     a.x, a.y, a.z, tx, tz, radius, height, row.ground, false, false);
             if (!Double.isFinite(nextY)) continue;
 
+            // Commit to a stationary turn only after the candidate step clears terrain and neighbours.
+            if (reversing && Math.abs(wrapAngle(heading - a.heading)) > 1.20) {
+                a.heading = turnTowards(a.heading, heading, Math.max(0.32, 6.5 * dt));
+                a.yaw = (float) turnTowards(a.yaw, a.heading, 0.45);
+                a.speed = 0f;
+                return true;
+            }
             double distMoved = Math.hypot(tx - a.x, tz - a.z);
             a.x = tx; a.y = nextY; a.z = tz;
             a.heading = heading;
             a.yaw = (float) turnTowards(a.yaw, heading, 0.45);
             a.speed = (float) (distMoved / dt);
-            SERVER_SPACING.reserve(a.body, tx, tz);
+            if (a.body != null) SERVER_SPACING.reserve(a.body, tx, tz);
             return true;
         }
         a.speed = 0f;
@@ -2292,7 +2323,7 @@ public final class ServerCrowdCompute {
     }
 
     static void handleClientHit(ServerPlayer sender, LayoutPayloads.CrowdHitRequest req) {
-        if (!enabled || sender == null || !sender.isAlive() || sender.isSpectator()) return;
+        if (!combatActive() || sender == null || !sender.isAlive() || sender.isSpectator()) return;
         ServerLevel level = sender.serverLevel();
         String dim = level.dimension().location().toString();
         if (!dim.equals(req.dim())) return;
@@ -2323,7 +2354,7 @@ public final class ServerCrowdCompute {
 
     /** Server-authoritative crowd walker melee or TaCZ gunfire strike for both singleplayer and multiplayer servers. */
     static void handleWalkerStrike(ServerPlayer sender, LayoutPayloads.CrowdStrikeRequest req) {
-        if (sender == null || !sender.isAlive() || req == null) return;
+        if (!combatActive() || sender == null || !sender.isAlive() || req == null) return;
         ServerLevel level = sender.serverLevel();
         String dim = level.dimension().location().toString();
         if (!dim.equals(req.dim())) return;
@@ -2334,10 +2365,8 @@ public final class ServerCrowdCompute {
         if (sender.distanceToSqr(le) > 96.0 * 96.0 && sender.distanceToSqr(muzzle) > 96.0 * 96.0) return;
         if (le.distanceToSqr(muzzle) > 48.0 * 48.0) return;
 
-        if (enabled) {
-            ServerGroup g = GROUPS.get(dim + ":" + req.emitterId());
-            if (g == null || !presentActor(g, g.actors.get(req.actorIndex()), Math.floorDiv(level.getDayTime(), 24000L))) return;
-        }
+        var attacker = attackingMember(level, dim, req.emitterId(), req.actorIndex());
+        if (attacker == null || attacker.aggroPlayerId != req.targetEntityId()) return;
 
         if (!Float.isFinite(req.damage())) return;
         float dmg = Math.clamp(req.damage(), 0f, 30.0f);
@@ -2358,9 +2387,16 @@ public final class ServerCrowdCompute {
         }
     }
 
+    private static ServerActor attackingMember(ServerLevel level, String dim, String layout, int index) {
+        ServerGroup group = GROUPS.get(dim + ":" + layout);
+        ServerActor actor = group == null ? null : group.actors.get(index);
+        return presentActor(group, actor, Math.floorDiv(level.getDayTime(), 24000L))
+                && actor.team != null && actor.aggroUntil >= serverTick ? actor : null;
+    }
+
     /** Relays crowd gunfire muzzle/tracer/bullet-hole FX to other nearby players in multiplayer. */
     static void handleWalkerGunFx(ServerPlayer sender, LayoutPayloads.CrowdGunFxRequest req) {
-        if (sender == null || req == null) return;
+        if (!combatActive() || sender == null || req == null) return;
         MinecraftServer server = sender.getServer();
         if (server != null && server.isSingleplayer()) return;
         ServerLevel level = sender.serverLevel();
@@ -2368,6 +2404,7 @@ public final class ServerCrowdCompute {
         if (!dim.equals(req.dim())) return;
         if (sender.distanceToSqr(req.muzzleX(), req.muzzleY(), req.muzzleZ()) > 96.0 * 96.0) return;
 
+        if (attackingMember(level, dim, req.emitterId(), req.actorIndex()) == null) return;
         var bcast = new LayoutPayloads.CrowdGunFxBroadcast(
                 req.dim(), req.emitterId(), req.actorIndex(),
                 req.muzzleX(), req.muzzleY(), req.muzzleZ(),
@@ -2491,7 +2528,7 @@ public final class ServerCrowdCompute {
     }
 
     static void onExplosionDetonate(ExplosionEvent.Detonate event) {
-        if (!enabled) return;
+        if (!combatActive()) return;
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         String dim = level.dimension().location().toString();
         Vec3 center = event.getExplosion().center();

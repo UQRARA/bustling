@@ -37,6 +37,21 @@ public final class ServerWorldRegression {
             failed = true;
             t.printStackTrace();
         }
+        for (String scenario : List.of("endpoint", "formation", "blocked", "modes")) {
+            try {
+                var motion = new ServerMotionRegression(server.overworld());
+                switch (scenario) {
+                    case "endpoint" -> motion.endpoint();
+                    case "formation" -> motion.formation();
+                    case "blocked" -> motion.blocked();
+                    case "modes" -> motion.modes();
+                }
+                System.out.println("PASS server movement " + scenario);
+            } catch (Throwable t) {
+                failed = true;
+                t.printStackTrace();
+            }
+        }
         try {
             var overworld = server.overworld();
             var nether = server.getLevel(Level.NETHER);

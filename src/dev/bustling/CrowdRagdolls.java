@@ -331,7 +331,7 @@ public final class CrowdRagdolls {
     }
 
     static boolean combatActive() {
-        return WorldSystem.enabled && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive);
+        return WorldSystem.enabled && WorldSystem.ragdollCombat;
     }
 
     private static boolean ragdollPhysicsActive() {
@@ -339,11 +339,7 @@ public final class CrowdRagdolls {
     }
 
     private static void onRagdollDisabled() {
-        if (WorldSystem.serverComputeActive) {
-            clearPhysicsOnly();
-        } else {
-            clear();
-        }
+        clear();
     }
 
     private static void clearPhysicsOnly() {
@@ -883,7 +879,7 @@ public final class CrowdRagdolls {
 
     /** Drives nearby Enemy mobs to actively recognize, path toward, aim, and attack Ragdoll Crowd walkers. */
     private static void steerHostileMobsTowardCrowds(Minecraft mc) {
-        if (!WorldSystem.ragdollCombat || WorldSystem.serverComputeActive || mc.level == null || FRAME_HOSTILES.isEmpty()) return;
+        if (!WorldSystem.ragdollCombat || mc.level == null || FRAME_HOSTILES.isEmpty()) return;
         if ((mc.level.getGameTime() & 3L) != 0L) return;
         var server = mc.getSingleplayerServer();
         if (server == null) return;

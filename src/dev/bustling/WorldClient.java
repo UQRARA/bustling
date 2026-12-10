@@ -74,11 +74,10 @@ public final class WorldClient {
         ClientCrowdStore.resetSession();
         ClientCrowdStore.openWorld(Minecraft.getInstance());
         ClientSkinPacks.reload();
-        if (WorldSystem.ragdollCombat) {
-            LayoutPayloads.sendRagdollCombatMode(true);
-        }
     }
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        WorldSystem.serverComputeActive = false;
+        WorldSystem.applyRagdollState(false, false);
         CrowdNavigation.savePersistentState();
         NodeTool.clear();
         InfoPointTool.clear();

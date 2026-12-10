@@ -59,7 +59,7 @@ public final class CrowdUmbrellas {
     static State sample(CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
         var mc = Minecraft.getInstance();
         var level = mc.level;
-        if (level == null || row == null) return null;
+        if (level == null || row == null || CrowdRoster.formationMember(row, ghost.idx())) return null;
         if (level != world) { clear(); world = level; }
         var actors = layouts.get(row.id);
         if (!level.isRaining() && actors == null) return null;
