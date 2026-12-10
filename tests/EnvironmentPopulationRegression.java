@@ -16,14 +16,49 @@ public final class EnvironmentPopulationRegression {
         }
         if (args.length != 0) {
             WorldSystem.load();
+            require(UmbrellaStyle.percent == 73 && UmbrellaStyle.palette().equals("navy,plum"), "umbrella settings survived restart");
             require(!WorldSystem.environmentEnabled, "disabled setting survived restart");
             require(WorldSystem.navigationBudget == 4 && WorldSystem.footsteps && !WorldSystem.showEquipment, "render preferences survive restart");
             return;
         }
+        umbrellas();
         activityLimit();
         curves();
         allocation();
         System.out.println("PASS daylight and weather curves, easing, local caps and settings");
+    }
+
+    private static void umbrellas() {
+        UmbrellaStyle.load(100, null);
+        require(UmbrellaStyle.colors.size() == 6, "old configs have the default canopy and all colors");
+        int min = 100, max = 0, count = 0;
+        for (int i = 0; i < 1000; i++) {
+            long seed = UmbrellaStyle.seed("plaza", i);
+            require(UmbrellaStyle.selected(seed), "100% selects everyone");
+            min = Math.min(min, UmbrellaStyle.delay(seed));
+            max = Math.max(max, UmbrellaStyle.delay(seed));
+        }
+        require(min == 4 && max == 52, "members stagger across the reaction window");
+        UmbrellaStyle.load(60, "plum");
+        for (int i = 0; i < 1000; i++) {
+            long seed = UmbrellaStyle.seed("plaza", i);
+            if (UmbrellaStyle.selected(seed)) count++;
+            require(UmbrellaStyle.color(seed) == UmbrellaStyle.Color.PLUM, "canopy subset respected");
+        }
+        require(count > 540 && count < 660, "mixed crowd approximates the requested share");
+        UmbrellaStyle.load(0, null);
+        require(!UmbrellaStyle.selected(0), "zero disables umbrellas");
+        UmbrellaStyle.load(100, "");
+        require(!UmbrellaStyle.selected(0), "empty palette disables umbrellas");
+        var motion = new UmbrellaStyle.Motion();
+        motion.target(true, 100, 8);
+        near(motion.blend(108), 0);
+        near(motion.blend(116), .5);
+        motion.target(false, 116, 0);
+        near(motion.blend(116), .5);
+        near(motion.blend(124), 0);
+        motion.target(true, 124, 4);
+        near(motion.blend(144), 1);
     }
 
     private static void activityLimit() {
@@ -188,6 +223,8 @@ public final class EnvironmentPopulationRegression {
         require(WorldSystem.environmentEnabled, "reset restores the default switch state");
         require(WorldSystem.navigationBudget == 1 && !WorldSystem.footsteps && WorldSystem.showEquipment, "reset restores client rendering defaults");
         WorldSystem.environmentEnabled = false;
+        require(UmbrellaStyle.percent == 60 && UmbrellaStyle.colors.size() == 6, "global reset restores umbrella defaults");
+        UmbrellaStyle.load(73, "navy,plum");
         WorldSystem.navigationBudget = 9;
         WorldSystem.footsteps = true;
         WorldSystem.showEquipment = false;

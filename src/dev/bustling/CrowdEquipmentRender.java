@@ -125,9 +125,10 @@ final class CrowdEquipmentRender {
     }
 
     private static boolean equip(LivingEntity entity, CrowdData.Emitter row, CrowdLoadouts.Profile group,
-                                 int member, ItemStack[] previous) {
+                                 int member, ItemStack[] previous, boolean umbrella) {
         boolean changed = false;
         for (var slot : SLOTS) {
+            if (umbrella && slot == CrowdLoadouts.Slot.OFFHAND) continue;
             var choices = CrowdLoadouts.row(group, slot);
             if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, slot);
             var choice = CrowdLoadouts.pick(choices, row.id, member, slot);
@@ -207,7 +208,7 @@ final class CrowdEquipmentRender {
         boolean keepEquipped = show && YsmClientModels.isCrowdPlayer(living);
         try {
             if (previous != null) {
-                if (show) equip(living, row, group, ghost.idx(), previous);
+                if (show) equip(living, row, group, ghost.idx(), previous, false);
                 else conceal(living, previous);
             }
             // YSM evaluates held-item poses and slot conditions on its own living model.
@@ -252,7 +253,10 @@ final class CrowdEquipmentRender {
                 pose.translate(0, .20 * sleep, 0);
                 pose.mulPose(Axis.XP.rotation((float)(-Math.PI / 2 * sleep)));
             }
-            RenderPolicy.render(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light);
+            CrowdUmbrellas.beginProxy(living, row, ghost);
+            try {
+                RenderPolicy.render(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light);
+            } finally { CrowdUmbrellas.finishProxy(); }
         } finally {
             pose.popPose();
             living.yHeadRot = prevHead;
@@ -264,7 +268,7 @@ final class CrowdEquipmentRender {
 
     @SuppressWarnings("unchecked")
     static void player(PlayerModel<?> model, PoseStack pose, MultiBufferSource buffers, int light,
-                       CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
+                       CrowdData.Emitter row, CrowdSampler.Ghost ghost, boolean umbrella) {
         if (!WorldSystem.showEquipment) return;
         var group = CrowdRoster.equipment(row, ghost.idx());
         if (row.equipment == null && group == null) return;
@@ -276,7 +280,7 @@ final class CrowdEquipmentRender {
         var proxy = equipmentProxy;
         var previous = takeScratch();
         try {
-            if (!equip(proxy, row, group, ghost.idx(), previous)) return;
+            if (!equip(proxy, row, group, ghost.idx(), previous, umbrella)) return;
             if (playerLayers == null) playerLayers = new PlayerLayers(minecraft);
             playerLayers.model = (PlayerModel<LivingEntity>)model;
             playerLayers.draw(proxy, pose, buffers, light);

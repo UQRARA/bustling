@@ -182,6 +182,7 @@ public final class WorldSystem {
                 String fullSeats = p.getProperty("worldSystem.fullHeightSeatBlocks");
                 String halfSeats = p.getProperty("worldSystem.halfHeightSeatBlocks");
                 CrowdSeat.load(p.getProperty("worldSystem.seatBlocks", ""), fullSeats, halfSeats, integer(p, "seatChance", 20));
+                UmbrellaStyle.load(integer(p, "umbrellaChance", UmbrellaStyle.DEFAULT_PERCENT), p.getProperty("worldSystem.umbrella.standard.colors"));
                 migrateSeats = fullSeats == null && halfSeats == null;
                 avoidBlocks = bool(p, "avoidBlocks", avoidBlocks);
                 avoidPlayers = bool(p, "avoidPlayers", avoidPlayers);
@@ -292,6 +293,7 @@ public final class WorldSystem {
         standingFraction = DEFAULT_STANDING_FRACTION;
         ENVIRONMENT_PERCENT.clear();
         CrowdSeat.load("", "", "", 20);
+        UmbrellaStyle.load(UmbrellaStyle.DEFAULT_PERCENT, null);
         LayoutFilter.reset();
         save();
     }
@@ -334,6 +336,8 @@ public final class WorldSystem {
                 + "# Comma-separated block IDs for full-height and half-height seats. Half-height takes priority for duplicate IDs.\n"
                 + "worldSystem.fullHeightSeatBlocks=" + CrowdSeat.blockIds(CrowdSeat.Height.FULL) + "\n"
                 + "worldSystem.halfHeightSeatBlocks=" + CrowdSeat.blockIds(CrowdSeat.Height.HALF) + "\n"
+                + "worldSystem.umbrellaChance=" + UmbrellaStyle.percent + "\n"
+                + "worldSystem.umbrella.standard.colors=" + UmbrellaStyle.palette() + "\n"
                 + "worldSystem.seatChance=" + CrowdSeat.chance() + "\n"
                 + "# Shadows are off by default. Shader packs control their final appearance.\n"
                 + "worldSystem.shadows=" + stored.shadows + "\n"

@@ -1,4 +1,13 @@
 {
+  "bustling.umbrella.title": "雨伞",
+  "bustling.umbrella.chance": "撑伞比例（%）",
+  "bustling.umbrella.standard": "伞形 · 默认雨伞",
+  "bustling.umbrella.sage": "鼠尾草绿",
+  "bustling.umbrella.navy": "藏青",
+  "bustling.umbrella.ochre": "赭黄",
+  "bustling.umbrella.clay": "陶红",
+  "bustling.umbrella.plum": "灰梅",
+  "bustling.umbrella.cream": "米白",
   "itemGroup.bustling": "熙熙攘攘",
   "item.bustling.region_editor": "区域编辑器",
   "item.bustling.object_editor": "对象编辑器",

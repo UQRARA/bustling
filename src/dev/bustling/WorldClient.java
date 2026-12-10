@@ -54,6 +54,7 @@ public final class WorldClient {
         NeoForge.EVENT_BUS.addListener(PasteEffects::draw);
         NeoForge.EVENT_BUS.addListener(ToolParticles::tick);
         NeoForge.EVENT_BUS.addListener(CrowdNavigation::tick);
+        NeoForge.EVENT_BUS.addListener(CrowdUmbrellas::tick);
         NeoForge.EVENT_BUS.addListener(CrowdRagdolls::tick);
         NeoForge.EVENT_BUS.addListener(CrowdRagdolls::render);
         CrowdRagdolls.install();
@@ -85,6 +86,7 @@ public final class WorldClient {
         PointCoverage.clear();
         PasteEffects.clear();
         CrowdRagdolls.clear();
+        CrowdUmbrellas.clear();
         ClientSkinPacks.clearRemote();
         YsmClientModels.clear();
         ClientCrowdStore.resetSession();
@@ -105,6 +107,7 @@ public final class WorldClient {
         ToolParticles.clear();
         CrowdNavigation.clear();
         CrowdEquipmentRender.clear();
+        CrowdUmbrellas.clear();
         PointInfluence.clear();
         InvertedZones.clear();
         CrowdFootsteps.clear();
