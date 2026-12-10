@@ -38,6 +38,8 @@ final class SpawnPoints {
 
     private SpawnPoints() {}
 
+    static void clearServerPlans() { SERVER_PLANS.clear(); }
+
     static CrowdData.Emitter chainOwner(CrowdData.Emitter point) {
         if (point == null) return null;
         var active = PointCoverage.owner(point);

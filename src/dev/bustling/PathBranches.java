@@ -27,6 +27,7 @@ final class PathBranches {
     private static final ThreadLocal<List<CrowdData.Emitter>> SERVER_EMITTERS = new ThreadLocal<>();
     private static final Map<CrowdData.Emitter, CrowdData.Emitter> SERVER_OWNERS = new IdentityHashMap<>();
     private static final Map<CrowdData.Emitter, Network> SERVER_NETWORKS = new IdentityHashMap<>();
+    private static List<CrowdData.Emitter> lastServerRows;
     private static long serverRevision = Long.MIN_VALUE;
 
     static boolean inServerScope() { return SERVER_EMITTERS.get() != null; }
@@ -42,12 +43,23 @@ final class PathBranches {
 
     static void enterServerScope(List<CrowdData.Emitter> rows, long rev) {
         SERVER_EMITTERS.set(rows == null ? List.of() : rows);
-        if (serverRevision != rev) {
+        if (serverRevision != rev || rows != lastServerRows) {
+            lastServerRows = rows;
+            SpawnPoints.clearServerPlans();
             serverRevision = rev;
             SERVER_OWNERS.clear();
             SERVER_NETWORKS.clear();
             refreshInto(rows == null ? List.of() : rows, SERVER_OWNERS, SERVER_NETWORKS);
         }
+    }
+
+    static void clearServer() {
+        SERVER_EMITTERS.remove();
+        SERVER_OWNERS.clear();
+        SERVER_NETWORKS.clear();
+        lastServerRows = null;
+        serverRevision = Long.MIN_VALUE;
+        SpawnPoints.clearServerPlans();
     }
 
     static void exitServerScope() { SERVER_EMITTERS.remove(); }

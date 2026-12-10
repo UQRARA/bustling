@@ -207,6 +207,7 @@ public final class ServerCrowdCompute {
         final String id;
         CrowdData.Emitter source;
         long signature;
+        long boundsRevision = Long.MIN_VALUE;
         double minX, maxX, minZ, maxZ, minY, maxY, baseY;
         Set<String> groundIds = Set.of();
         int requestedCount;
@@ -322,6 +323,11 @@ public final class ServerCrowdCompute {
         SERVER_MONSTER_HIT_CD.clear();
         SERVER_SPACING.clear();
         CrowdDoors.clearServer();
+        CrowdWater.clear();
+        CrowdGround.clear();
+        CrowdBarrier.clear();
+        LevelNavigation.releaseCache();
+        PathBranches.clearServer();
         serverTick = 0;
         rollingMspt = 16.0;
         lastPerfScale = 1.0;
@@ -620,10 +626,14 @@ public final class ServerCrowdCompute {
                 String key = dim + ":" + row.id;
                 activeKeys.add(key);
                 ServerGroup group = GROUPS.computeIfAbsent(key, k -> new ServerGroup(k, row));
+                if (group.source != row || group.boundsRevision != ServerCrowdStore.revision()) {
+                    group.boundsRevision = ServerCrowdStore.revision();
+                    group.groundIds = LevelNavigation.groundIds(row);
+                    refreshBounds(group, row);
+                }
                 group.source = row;
                 group.requestedCount = requested;
                 group.formationCount = Math.min(requested, serverFormationCount(row));
-                refreshBounds(group, row);
 
                 List<ServerPlayer> nearbyPlayers = findNearbyPlayers(level, group, range);
                 if (nearbyPlayers.isEmpty()) {
@@ -1037,7 +1047,6 @@ public final class ServerCrowdCompute {
         g.signature = sig;
         g.actors.clear();
         g.teams.clear();
-        g.groundIds = LevelNavigation.groundIds(row);
         double cx = (g.minX + g.maxX) * 0.5, cz = (g.minZ + g.maxZ) * 0.5;
         double spanX = Math.max(1.0, g.maxX - g.minX), spanZ = Math.max(1.0, g.maxZ - g.minZ);
         double majorHeading = spanX >= spanZ ? Math.PI * 0.5 : 0.0;
