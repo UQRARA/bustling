@@ -213,6 +213,7 @@ public final class ServerCrowdCompute {
         int formationCount;
         int activeLimit;
         long emptyTicks;
+        final Map<UUID, CrowdSyncTracker> viewers = new HashMap<>();
         final Set<UUID> syncedPlayers = new HashSet<>();
         final Map<Integer, ServerActor> actors = new HashMap<>();
         final List<ServerTeam> teams = new ArrayList<>();
@@ -416,7 +417,7 @@ public final class ServerCrowdCompute {
         saveFlag(server, next);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.connection != null && p.connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)) {
-                PacketDistributor.sendToPlayer(p, new LayoutPayloads.ServerComputeState(next));
+                PacketDistributor.sendToPlayer(p, new LayoutPayloads.ServerComputeState(next && p.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)));
             }
         }
         source.sendSuccess(() -> Component.translatable(
@@ -426,7 +427,7 @@ public final class ServerCrowdCompute {
     static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (player.connection != null && player.connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)) {
-            PacketDistributor.sendToPlayer(player, new LayoutPayloads.ServerComputeState(enabled));
+            PacketDistributor.sendToPlayer(player, new LayoutPayloads.ServerComputeState(enabled && player.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)));
         }
         if (enabled) {
             MinecraftServer server = player.getServer();
@@ -551,9 +552,10 @@ public final class ServerCrowdCompute {
 
     private static void sendUnloadToPlayers(MinecraftServer server, ServerGroup g, Collection<UUID> playerIds, long worldDay) {
         if (server == null || playerIds.isEmpty()) return;
-        var empty = new LayoutPayloads.CrowdComputeSync(g.dim, g.id, 0, worldDay, List.of(), List.of());
+        var empty = new LayoutPayloads.CrowdComputeSync(g.dim, g.id, 0, worldDay, true, List.of(), List.of());
         int sent = 0;
         for (UUID uid : playerIds) {
+            g.viewers.remove(uid);
             ServerPlayer sp = server.getPlayerList().getPlayer(uid);
             if (sp != null && sp.connection != null && sp.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)) {
                 PacketDistributor.sendToPlayer(sp, empty);
@@ -578,6 +580,7 @@ public final class ServerCrowdCompute {
         UUID uid = player.getUUID();
         for (ServerGroup g : GROUPS.values()) {
             g.syncedPlayers.remove(uid);
+            g.viewers.remove(uid);
         }
     }
 
@@ -1030,6 +1033,7 @@ public final class ServerCrowdCompute {
         for (ServerActor old : g.actors.values()) {
             if (old.entity != null && old.entity.isAlive()) old.entity.discard();
         }
+        g.viewers.clear();
         g.signature = sig;
         g.actors.clear();
         g.teams.clear();
@@ -2192,15 +2196,15 @@ public final class ServerCrowdCompute {
             DeathPos p = entry.getValue();
             syncDeaths.add(new LayoutPayloads.SyncDeath(entry.getKey(), p.x(), p.y(), p.z()));
         }
-        var packet = new LayoutPayloads.CrowdComputeSync(g.dim, g.id, totalCount, worldDay, syncActors, syncDeaths);
-        int sent = 0;
         for (ServerPlayer sp : players) {
-            if (sp.connection != null && sp.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)) {
-                PacketDistributor.sendToPlayer(sp, packet);
-                sent++;
-            }
+            if (sp.connection == null || !sp.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)) continue;
+            var tracker = g.viewers.computeIfAbsent(sp.getUUID(), ignored -> new CrowdSyncTracker());
+            var packet = tracker.update(g.dim, g.id, totalCount, worldDay, serverTick,
+                    sp.getX(), sp.getY(), sp.getZ(), syncActors, syncDeaths);
+            if (packet == null) continue;
+            PacketDistributor.sendToPlayer(sp, packet);
+            recordNetSend(CrowdWireSize.syncPacketWireBytes(packet), 1, packet.actors().size());
         }
-        recordNetSend(CrowdWireSize.syncPacketWireBytes(packet), sent, syncActors.size());
     }
 
     private static void syncToPlayer(MinecraftServer server, ServerPlayer player) {
@@ -2216,7 +2220,8 @@ public final class ServerCrowdCompute {
                 double cz = Math.clamp(player.getZ(), g.minZ, g.maxZ);
                 double dx = player.getX() - cx, dz = player.getZ() - cz;
                 if (dx * dx + dz * dz <= rangeSq) {
-                    int count = g.activeLimit > 0 ? g.activeLimit : serverCount(g.source);
+                    int count = Math.clamp(g.activeLimit, 0, g.requestedCount);
+                    g.viewers.remove(player.getUUID());
                     broadcastGroup(List.of(player), g, count, day);
                     g.syncedPlayers.add(player.getUUID());
                 }

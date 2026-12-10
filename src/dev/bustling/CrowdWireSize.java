@@ -6,7 +6,7 @@ final class CrowdWireSize {
     private static final int SYNC_CHANNEL = utfBytes(LayoutPayloads.CrowdComputeSync.TYPE.id().toString());
     private static final int HIT_CHANNEL = utfBytes(LayoutPayloads.CrowdHitBroadcast.TYPE.id().toString());
     private static final int FX_CHANNEL = utfBytes(LayoutPayloads.CrowdGunFxBroadcast.TYPE.id().toString());
-    private static int varIntSize(int value) {
+    static int varIntSize(int value) {
         int v = value;
         for (int i = 1; i < 5; i++) {
             if ((v & ~0x7F) == 0) return i;
@@ -43,9 +43,7 @@ final class CrowdWireSize {
         int size = SYNC_CHANNEL + utfBytes(pkt.dim()) + utfBytes(pkt.emitterId())
                 + varIntSize(pkt.totalCount()) + varLongSize(pkt.worldDay())
                 + varIntSize(pkt.actors().size()) + varIntSize(pkt.deaths().size());
-        for (LayoutPayloads.SyncActor a : pkt.actors()) {
-            size += varIntSize(a.index()) + 24 + 8 + 1 + varIntSize(a.aggroTarget());
-        }
+        size += 1 + CrowdSyncCodec.actorSectionBytes(pkt.actors());
         for (LayoutPayloads.SyncDeath d : pkt.deaths()) {
             size += varIntSize(d.index()) + 24;
         }
