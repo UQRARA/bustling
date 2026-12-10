@@ -59,6 +59,7 @@ public final class WorldSystem {
     public static volatile boolean serverComputeActive;
 
     static {
+        PathBranches.clientSignature = CrowdFlow::signature;
         PathBranches.clientRevision = WorldSystem::allocationRevision;
         CrowdRoster.clientCompatDisabled = WorldSystem::isCompatDisabled;
     }

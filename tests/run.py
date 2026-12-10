@@ -63,3 +63,9 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     "-cp", join([classes, *cp]), "dev.bustling.CrowdSpeedAndObjectsRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
                     "dev.bustling.PointNavigationRegression"], check=True)
+    subprocess.run(["java", "-cp", join([tooling/"asm.jar", tooling/"asm-tree.jar"]),
+                    str(here/"ServerIsolation.java"), str(original)], check=True)
+    game_cp = join([loose, original, (loose/"test-runtime.classpath").read_text()])
+    subprocess.run(["java", "-jar", str(tooling/"ecj.jar"), "-21", "-proc:none", "-nowarn",
+                    "-cp", game_cp, "-d", str(root), str(here/"CrowdWireRegression.java")], check=True)
+    subprocess.run(["java", "-cp", join([root, game_cp]), "dev.bustling.CrowdWireRegression"], check=True)

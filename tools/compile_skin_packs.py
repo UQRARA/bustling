@@ -40,3 +40,5 @@ with TemporaryDirectory(prefix="bustling-build-", dir=root) as temporary:
     if loose.exists():
         shutil.rmtree(loose)
     staged.rename(loose)
+
+(loose / "test-runtime.classpath").write_text(join(p.resolve() for p in [loader, game[-1], *runtime]))
