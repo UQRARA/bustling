@@ -163,17 +163,37 @@ final class LevelNavigation {
         if (cached != null) return cached;
         var pos = new BlockPos.MutableBlockPos(x, feet - 1, z);
         if (!terrainLoaded(level, pos.getX(), pos.getZ())) {
-            c.openColumns.put(key, false);
+            if (c.openColumns.size() < 8192) c.openColumns.put(key, false);
             return false;
         }
         var support = level.getBlockState(pos);
-        boolean safe = !support.getBlock().hasDynamicShape() && support.isCollisionShapeFullBlock(level, pos);
+        boolean safe = support.getFluidState().isEmpty() && !support.getBlock().hasDynamicShape() && support.isCollisionShapeFullBlock(level, pos);
         for (int y = feet; safe && y <= top; y++) {
             var state = level.getBlockState(pos.setY(y));
             safe = state.is(Blocks.AIR) || state.is(Blocks.CAVE_AIR) || state.is(Blocks.VOID_AIR);
         }
         if (c.openColumns.size() < 8192) c.openColumns.put(key, safe);
         return safe;
+    }
+
+    /** Cheap certificate for the swept footprint on ordinary level ground.
+     * Stairs, fluid, overhangs and dynamic shapes still take the detailed collision path.
+     */
+    private static boolean dryFloor(Level level, double x, double y, double z, double tx, double tz,
+                                    double radius, double height) {
+        int feet = Mth.floor(y);
+        if (feet != y) return false;
+        Cache cache = CACHE.get();
+        cache.sync(level);
+        int west = Mth.floor(Math.min(x, tx) - radius), east = Mth.floor(Math.max(x, tx) + radius);
+        int north = Mth.floor(Math.min(z, tz) - radius), south = Mth.floor(Math.max(z, tz) + radius);
+        int top = Mth.floor(y + height);
+        for (int cx = west; cx <= east; cx++) {
+            for (int cz = north; cz <= south; cz++) {
+                if (!openColumn(level, cache, cx, cz, feet, top)) return false;
+            }
+        }
+        return true;
     }
 
     private static boolean openTile(Level level, Cache c, int x, int z, double y, double radius, double height) {
@@ -375,6 +395,12 @@ final class LevelNavigation {
         double z = posAndFallSpeed[2];
         double fallSpeed = posAndFallSpeed[3];
 
+        if (ground && dryFloor(level, x, y, z, x, z, radius, height)) {
+            stateFlags[0] = stateFlags[1] = stateFlags[2] = false;
+            posAndFallSpeed[3] = 0;
+            return true;
+        }
+
         double water = CrowdWater.surface(level, x, y, z);
         boolean floating = Double.isFinite(water);
         stateFlags[1] = floating;
@@ -532,10 +558,11 @@ final class LevelNavigation {
         int steps = Math.max(1, (int) Math.ceil(Math.hypot(tx - x, tz - z) / .10));
         if (steps > 24) return Double.NaN;
         double ox = x, oz = z;
-        double water = CrowdWater.surface(level, x, y, z);
-        if (ground && !Double.isFinite(water) && !Double.isFinite(CrowdWater.surface(level, tx, y, tz))
+        boolean certified = ground && dryFloor(level, x, y, z, tx, tz, r, h);
+        double water = certified ? Double.NaN : CrowdWater.surface(level, x, y, z);
+        if (ground && (certified || !Double.isFinite(water) && !Double.isFinite(CrowdWater.surface(level, tx, y, tz)))
                 && (row == null || freeRoute || PathBranches.travelSegment(row, x, z, tx, tz, r, avoiding))
-                && flat(level, x, y, z, tx, tz, r, h, true)) {
+                && (certified || flat(level, x, y, z, tx, tz, r, h, true))) {
             if (hasGroundFilter(row)) {
                 for (int i = 1; i <= steps; i++) {
                     double fraction = (double) i / steps;
