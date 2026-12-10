@@ -536,14 +536,14 @@ final class LevelNavigation {
     }
 
     static double traceOpeningDoors(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones,
-                                    Set<String> groundIds, long tick,
+                                    Set<String> groundIds,
                                     double x, double y, double z, double tx, double tz,
                                     double r, double h, boolean ground, boolean freeRoute, boolean avoiding) {
         double result = trace(level, row, zones, groundIds, x, y, z, tx, tz, r, h, ground, freeRoute, avoiding);
         if (!Double.isFinite(result) && level instanceof ServerLevel sl
                 && !Double.isFinite(CrowdWater.surface(level, x, y, z))) {
             BlockPos door = CrowdDoors.openableClosedInPath(level, x, y, z, r, h, tx, tz);
-            if (door != null && CrowdDoors.tryOpenServer(sl, tick, door)) {
+            if (door != null && CrowdDoors.tryOpenServer(sl, sl.getGameTime(), door)) {
                 invalidateCaches();
                 result = trace(level, row, zones, groundIds, x, y, z, tx, tz, r, h, ground, freeRoute, avoiding);
             }

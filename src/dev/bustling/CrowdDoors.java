@@ -24,12 +24,15 @@ final class CrowdDoors {
     private static final double MAX_INTERACT_DISTANCE_SQR = 128 * 128;
     private static final Long2LongOpenHashMap COOLDOWN = new Long2LongOpenHashMap();
     private static final Map<BlockPos, Long> AUTO_OPENED = new HashMap<>();
-    private static final Long2LongOpenHashMap SERVER_COOLDOWN = new Long2LongOpenHashMap();
-    private static final Map<BlockPos, Long> SERVER_AUTO_OPENED = new HashMap<>();
+    private static final Map<ServerLevel, Map<BlockPos, DoorTimer>> SERVER_DOORS = new java.util.WeakHashMap<>();
+
+    private static final class DoorTimer {
+        long closeAt;
+        long nextOpen = Long.MIN_VALUE;
+    }
 
     static {
         COOLDOWN.defaultReturnValue(Long.MIN_VALUE);
-        SERVER_COOLDOWN.defaultReturnValue(Long.MIN_VALUE);
     }
 
     private CrowdDoors() {}
@@ -40,8 +43,7 @@ final class CrowdDoors {
     }
 
     static void clearServer() {
-        SERVER_COOLDOWN.clear();
-        SERVER_AUTO_OPENED.clear();
+        SERVER_DOORS.clear();
     }
 
     static boolean isHandOpenable(BlockState state) {
@@ -115,6 +117,7 @@ final class CrowdDoors {
             var entry = it.next();
             BlockPos pos = entry.getKey();
             if (!level.hasChunkAt(pos) || !isHandOpenable(level.getBlockState(pos))) {
+                COOLDOWN.remove(pos.asLong());
                 it.remove();
                 continue;
             }
@@ -123,6 +126,7 @@ final class CrowdDoors {
                 entry.setValue(tick + 25);
                 continue;
             }
+            COOLDOWN.remove(pos.asLong());
             toggleClientAndNotify(level, pos, false);
             it.remove();
         }
@@ -133,48 +137,57 @@ final class CrowdDoors {
         BlockState state = level.getBlockState(pos);
         if (!isHandOpenable(state)) return false;
         BlockPos base = normalize(state, pos).immutable();
-        SERVER_AUTO_OPENED.put(base, tick + 60);
-        long key = base.asLong();
-        if (tick < SERVER_COOLDOWN.get(key)) return true;
-        SERVER_COOLDOWN.put(key, tick + 4);
+        var doors = SERVER_DOORS.computeIfAbsent(level, ignored -> new HashMap<>());
+        DoorTimer timer = doors.computeIfAbsent(base, ignored -> new DoorTimer());
+        timer.closeAt = tick + 60;
+        if (tick < timer.nextOpen) return true;
+        timer.nextOpen = tick + 4;
         setState(level, base, true, true);
         CrowdBarrier.invalidate(base);
         return true;
     }
 
-    static void keepOpenNearbyServer(long tick, double x, double y, double z, double radius) {
-        if (SERVER_AUTO_OPENED.isEmpty()) return;
+    static void keepOpenNearbyServer(ServerLevel level, long tick, double x, double y, double z, double radius) {
+        var doors = SERVER_DOORS.get(level);
+        if (doors == null) return;
         int cx = Mth.floor(x), cz = Mth.floor(z), cy = Mth.floor(y);
-        for (var entry : SERVER_AUTO_OPENED.entrySet()) {
+        for (var entry : doors.entrySet()) {
             BlockPos pos = entry.getKey();
             if (Math.abs(pos.getY() - cy) <= 2 && Math.abs(pos.getX() - cx) <= 1 && Math.abs(pos.getZ() - cz) <= 1) {
                 double dx = pos.getX() + .5 - x, dz = pos.getZ() + .5 - z;
                 if (dx * dx + dz * dz <= (radius + 1.15) * (radius + 1.15)) {
-                    entry.setValue(Math.max(entry.getValue(), tick + 40));
+                    DoorTimer timer = entry.getValue();
+                    timer.closeAt = Math.max(timer.closeAt, tick + 40);
                 }
             }
         }
     }
 
+    static boolean hasPendingServerDoors() { return !SERVER_DOORS.isEmpty(); }
+
     static void autoCloseServer(ServerLevel level, long tick, Predicate<BlockPos> occupied) {
-        if (level == null || SERVER_AUTO_OPENED.isEmpty()) return;
-        var it = SERVER_AUTO_OPENED.entrySet().iterator();
+        var doors = SERVER_DOORS.get(level);
+        if (doors == null) return;
+        var it = doors.entrySet().iterator();
         while (it.hasNext()) {
             var entry = it.next();
             BlockPos pos = entry.getKey();
-            if (!level.hasChunkAt(pos) || !isHandOpenable(level.getBlockState(pos))) {
+            DoorTimer timer = entry.getValue();
+            if (tick < timer.closeAt || !level.hasChunkAt(pos)) continue;
+            if (!isHandOpenable(level.getBlockState(pos))) {
                 it.remove();
                 continue;
             }
-            if (tick < entry.getValue()) continue;
             if (occupied.test(pos)) {
-                entry.setValue(tick + 25);
+                timer.closeAt = tick + 25;
                 continue;
             }
             setState(level, pos, false, true);
             CrowdBarrier.invalidate(pos);
+            LevelNavigation.invalidateCaches();
             it.remove();
         }
+        if (doors.isEmpty()) SERVER_DOORS.remove(level);
     }
 
     private static void toggleClientAndNotify(Level level, BlockPos pos, boolean open) {
