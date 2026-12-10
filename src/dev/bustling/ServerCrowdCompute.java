@@ -129,6 +129,7 @@ public final class ServerCrowdCompute {
         boolean formation;
         boolean idleSpawn;
         boolean needsGroundSnap;
+        long nextGroundProbe;
         double fallSpeed;
         boolean falling;
         boolean floating;
@@ -206,12 +207,15 @@ public final class ServerCrowdCompute {
         final String dim;
         final String id;
         CrowdData.Emitter source;
-        long signature;
+        long signature = Long.MIN_VALUE;
+        int seeded;
+        List<double[]> teamOrigins = List.of();
         long boundsRevision = Long.MIN_VALUE;
         double minX, maxX, minZ, maxZ, minY, maxY, baseY;
         Set<String> groundIds = Set.of();
         int requestedCount;
         int formationCount;
+        int targetLimit;
         int activeLimit;
         long emptyTicks;
         final Map<UUID, CrowdSyncTracker> viewers = new HashMap<>();
@@ -549,8 +553,9 @@ public final class ServerCrowdCompute {
         }
         targetScale = Math.clamp(targetScale, 0.25, 1.0);
         // Apply deadband + hold cooldown so transient MSPT spikes never flicker activeLimit in front of players
+        boolean cooldownElapsed = lastScaleChangeTick == Long.MIN_VALUE || serverTick - lastScaleChangeTick >= 60L;
         boolean recoverFull = targetScale >= 0.999 && lastPerfScale < 1.0 && rollingMspt <= 24.0;
-        if (recoverFull || (Math.abs(targetScale - lastPerfScale) >= 0.08 && serverTick - lastScaleChangeTick >= 60L)) {
+        if (recoverFull || (Math.abs(targetScale - lastPerfScale) >= 0.08 && cooldownElapsed)) {
             lastPerfScale = targetScale;
             lastScaleChangeTick = serverTick;
         }
@@ -592,7 +597,11 @@ public final class ServerCrowdCompute {
 
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
-        if (server == null || !enabled) return;
+        if (server == null) return;
+        if (!enabled) {
+            if (CrowdDoors.hasPendingServerDoors()) closePendingDoors(server);
+            return;
+        }
 
         long tickStartNs = System.nanoTime();
         try {
@@ -637,21 +646,25 @@ public final class ServerCrowdCompute {
 
                 List<ServerPlayer> nearbyPlayers = findNearbyPlayers(level, group, range);
                 if (nearbyPlayers.isEmpty()) {
-                    for (ServerActor a : group.actors.values()) {
-                        if (a.entity != null && a.entity.isAlive()) a.entity.discard();
-                        a.entity = null;
+                    if (group.emptyTicks == 0) {
+                        for (ServerActor a : group.actors.values()) {
+                            if (a.entity != null && a.entity.isAlive()) a.entity.discard();
+                            a.entity = null;
+                        }
                     }
                     if (!group.syncedPlayers.isEmpty()) {
                         long worldDay = Math.floorDiv(level.getDayTime(), 24000L);
                         sendUnloadToPlayers(server, group, new ArrayList<>(group.syncedPlayers), worldDay);
                         group.syncedPlayers.clear();
                     }
+                    group.activeLimit = 0;
                     group.emptyTicks++;
                     if (group.emptyTicks >= IDLE_UNLOAD_TICKS && !group.actors.isEmpty()) {
                         group.actors.clear();
                         group.teams.clear();
                         group.signature = Long.MIN_VALUE;
-                        group.activeLimit = 0;
+                        group.seeded = 0;
+                        group.teamOrigins = List.of();
                     }
                     continue;
                 }
@@ -679,6 +692,7 @@ public final class ServerCrowdCompute {
 
             allocateServerBudgets(activeNearbyGroups);
 
+            int activationSlots = 24;
             for (ServerGroup group : activeNearbyGroups) {
                 CrowdData.Emitter row = group.source;
                 ServerLevel level = groupLevels.get(group);
@@ -686,16 +700,34 @@ public final class ServerCrowdCompute {
                 List<InvertedZones.Zone> zones = zonesByDim.computeIfAbsent(group.dim, d -> InvertedZones.buildZones(d, rows));
                 List<CrowdData.Emitter> roads = PathBranches.roads(row);
                 long sig = computeSignature(row, group.requestedCount, roads, zones);
-                if (group.signature != sig || group.actors.isEmpty()) {
-                    reseedGroup(level, group, row, roads, zones, group.requestedCount, sig);
+                if (group.signature != sig) {
+                    for (ServerActor old : group.actors.values()) {
+                        if (old.entity != null && old.entity.isAlive()) old.entity.discard();
+                    }
+                    group.viewers.clear();
+                    group.actors.clear();
+                    group.teams.clear();
+                    group.teamOrigins = List.of();
+                    group.seeded = 0;
+                    group.activeLimit = 0;
+                    group.signature = sig;
                 }
-
+                int target = group.targetLimit;
+                group.activeLimit = Math.min(group.activeLimit, target);
+                int wake = Math.min(target - group.activeLimit, Math.min(8, activationSlots));
+                group.activeLimit += wake;
+                activationSlots -= wake;
+                int activeLimit = group.activeLimit;
+                if (activeLimit > group.seeded) {
+                    seedActors(level, group, row, roads, zones, group.seeded, activeLimit);
+                    group.seeded = activeLimit;
+                }
                 long worldDay = Math.floorDiv(level.getDayTime(), 24000L);
                 expireOldDeaths(group, worldDay);
-
-                int activeLimit = Math.clamp(group.activeLimit, 0, group.requestedCount);
-                stepGroup(level, group, roads, zones, worldDay, dt, nearbyPlayers, activeLimit);
-                stepHostileMobsForGroup(level, group, zones, worldDay, nearbyPlayers, activeLimit);
+                if (activeLimit > 0) {
+                    stepGroup(level, group, roads, zones, worldDay, dt, nearbyPlayers, activeLimit);
+                    stepHostileMobsForGroup(level, group, zones, worldDay, nearbyPlayers);
+                }
                 if (enabled) {
                     broadcastGroup(nearbyPlayers, group, activeLimit, worldDay);
                     for (ServerPlayer sp : nearbyPlayers) {
@@ -703,12 +735,7 @@ public final class ServerCrowdCompute {
                     }
                 }
             }
-            Set<ServerLevel> tickedLevels = Collections.newSetFromMap(new IdentityHashMap<>());
-            for (ServerLevel lvl : groupLevels.values()) {
-                if (tickedLevels.add(lvl)) {
-                    CrowdDoors.autoCloseServer(lvl, serverTick, doorPos -> isServerDoorOccupied(lvl, doorPos));
-                }
-            }
+            if (CrowdDoors.hasPendingServerDoors()) closePendingDoors(server);
         } finally {
             PathBranches.exitServerScope();
         }
@@ -740,51 +767,58 @@ public final class ServerCrowdCompute {
             lastAllocatedTotal = 0;
             return;
         }
-        int totalRequested = 0;
-        int totalFormations = 0;
+        long totalRequested = 0;
+        long totalFormations = 0;
         for (ServerGroup g : activeGroups) {
             totalRequested += g.requestedCount;
             totalFormations += g.formationCount;
         }
-        lastRequestedTotal = totalRequested;
-        int perfWeighted = Math.max(activeGroups.size(), (int) Math.round(totalRequested * lastPerfScale));
+        lastRequestedTotal = (int)Math.min(Integer.MAX_VALUE, totalRequested);
+        long perfWeighted = Math.max(activeGroups.size(), Math.round(totalRequested * lastPerfScale));
         int serverCap = Math.max(30, (int) Math.round(SERVER_BASE_BUDGET * lastPerfScale));
-        int budget = Math.min(totalRequested, Math.min(perfWeighted, serverCap));
+        int budget = (int)Math.min(totalRequested, Math.min(perfWeighted, serverCap));
 
         if (budget >= totalRequested) {
             for (ServerGroup g : activeGroups) {
-                g.activeLimit = g.requestedCount;
+                g.targetLimit = g.requestedCount;
             }
-            lastAllocatedTotal = totalRequested;
+            lastAllocatedTotal = (int)totalRequested;
             return;
         }
 
-        int reserved = Math.min(budget, totalFormations);
-        int ambientBudget = Math.max(0, budget - reserved);
-        int totalAmbient = Math.max(0, totalRequested - totalFormations);
-        int assignedTotal = 0;
+        for (ServerGroup g : activeGroups) g.targetLimit = 0;
+        long reserved = Math.min(budget, totalFormations);
+        distributeBudget(activeGroups, reserved, totalFormations, true);
+        distributeBudget(activeGroups, budget - reserved, totalRequested - totalFormations, false);
+        lastAllocatedTotal = budget;
+    }
 
-        for (ServerGroup g : activeGroups) {
-            int fShare = totalFormations > 0 ? (int) Math.floor((long) g.formationCount * reserved / (double) totalFormations) : 0;
-            int ambReq = Math.max(0, g.requestedCount - g.formationCount);
-            int aShare = totalAmbient > 0 ? (int) Math.floor((long) ambReq * ambientBudget / (double) totalAmbient) : 0;
-            int alloc = Math.clamp(fShare + aShare, 0, g.requestedCount);
-            if (alloc == 0 && budget > 0 && g.requestedCount > 0) alloc = 1;
-            g.activeLimit = alloc;
-            assignedTotal += alloc;
+    private static void distributeBudget(List<ServerGroup> groups, long budget, long total, boolean formation) {
+        if (budget == 0) return;
+        int unrepresented = 0;
+        for (ServerGroup g : groups) {
+            int weight = formation ? g.formationCount : g.requestedCount - g.formationCount;
+            if (weight > 0 && g.targetLimit == 0) unrepresented++;
         }
-        // Trim or fill remainder deterministically to stay within budget
-        if (assignedTotal < budget) {
-            for (ServerGroup g : activeGroups) {
-                if (assignedTotal >= budget) break;
-                if (g.activeLimit < g.requestedCount) {
-                    int add = Math.min(budget - assignedTotal, g.requestedCount - g.activeLimit);
-                    g.activeLimit += add;
-                    assignedTotal += add;
-                }
+        boolean guaranteeOne = budget >= unrepresented;
+        if (guaranteeOne) {
+            budget -= unrepresented;
+            total -= unrepresented;
+        }
+        long remainder = 0;
+        for (ServerGroup g : groups) {
+            int weight = formation ? g.formationCount : g.requestedCount - g.formationCount;
+            if (weight == 0) continue;
+            if (guaranteeOne && g.targetLimit == 0) {
+                g.targetLimit++;
+                weight--;
+            }
+            if (budget > 0) {
+                remainder += weight * budget;
+                g.targetLimit += (int)(remainder / total);
+                remainder %= total;
             }
         }
-        lastAllocatedTotal = assignedTotal;
     }
 
     private static int maintainStandardEntities(ServerLevel level, ServerGroup g, CrowdData.Emitter row,
@@ -938,6 +972,11 @@ public final class ServerCrowdCompute {
         h = h * 31L + Double.doubleToLongBits(row.speed);
         h = h * 31L + Objects.hashCode(row.speedMin) * 11L + Objects.hashCode(row.speedMax);
         h = h * 31L + row.density;
+        h = h * 31L + Boolean.hashCode(row.ground);
+        h = h * 31L + row.groundMode;
+        h = h * 31L + Objects.hashCode(row.groundBlocks);
+        h = h * 31L + Double.doubleToLongBits(row.size);
+        h = h * 31L + Double.doubleToLongBits(DiffuserData.climb(row));
         h = h * 31L + Objects.hashCode(row.appearance);
         h = h * 31L + Objects.hashCode(row.spawnTarget) + Objects.hashCode(row.spawnMode) + Objects.hashCode(row.spawnCount);
         h = h * 31L + Objects.hashCode(row.waypointChain) + Objects.hashCode(row.waypointOrder) + Objects.hashCode(row.waypointClosed);
@@ -1030,6 +1069,7 @@ public final class ServerCrowdCompute {
         ServerActor actor = new ServerActor(idx, fx, fy, fz, yaw, formation);
         actor.needsGroundSnap = (found == null);
         actor.hidden = actor.needsGroundSnap;
+        if (actor.hidden) actor.nextGroundProbe = serverTick + 1 + (idx & 7);
         actor.floating = found != null && Double.isFinite(CrowdWater.surface(level, fx, fy, fz));
         var body = new CrowdSpacing.Body(((long) g.id.hashCode() << 32) ^ idx);
         body.radius = radius;
@@ -1038,15 +1078,8 @@ public final class ServerCrowdCompute {
         return actor;
     }
 
-    private static void reseedGroup(ServerLevel level, ServerGroup g, CrowdData.Emitter row,
-                                    List<CrowdData.Emitter> roads, List<InvertedZones.Zone> zones, int count, long sig) {
-        for (ServerActor old : g.actors.values()) {
-            if (old.entity != null && old.entity.isAlive()) old.entity.discard();
-        }
-        g.viewers.clear();
-        g.signature = sig;
-        g.actors.clear();
-        g.teams.clear();
+    private static void seedActors(ServerLevel level, ServerGroup g, CrowdData.Emitter row,
+                                   List<CrowdData.Emitter> roads, List<InvertedZones.Zone> zones, int start, int end) {
         double cx = (g.minX + g.maxX) * 0.5, cz = (g.minZ + g.maxZ) * 0.5;
         double spanX = Math.max(1.0, g.maxX - g.minX), spanZ = Math.max(1.0, g.maxZ - g.minZ);
         double majorHeading = spanX >= spanZ ? Math.PI * 0.5 : 0.0;
@@ -1055,55 +1088,59 @@ public final class ServerCrowdCompute {
         double laneRoom = Math.max(0.0, NodeGeometry.laneRoom(row, radius));
 
         // 1. Build ServerTeams matching CrowdNavigation.configureFormations
-        buildServerTeams(row, g, roads, radius);
-        List<double[]> areaOrigins = row.isLine() ? List.of()
-                : sampleAreaOrigins(row, zones, g.minX, g.maxX, g.minZ, g.maxZ, g.baseY, Math.max(1, g.teams.size()));
-        int teamOrder = 0;
-        Set<Integer> assignedToTeam = new HashSet<>();
-        for (ServerTeam team : g.teams) {
-            for (int m : team.members) assignedToTeam.add(m);
+        if (start == 0) {
+            buildServerTeams(row, g, roads, radius);
+            if (!row.isLine() && !g.teams.isEmpty())
+                g.teamOrigins = sampleAreaOrigins(row, zones, g.minX, g.maxX, g.minZ, g.maxZ, g.baseY, g.teams.size());
+        }
+        for (int teamOrder = 0; teamOrder < g.teams.size(); teamOrder++) {
+            ServerTeam team = g.teams.get(teamOrder);
+            if (team.first >= end || team.members[team.members.length - 1] < start) continue;
             double gap = team.spacing;
             var spawn = SpawnPoints.assignment(row, team.first);
-            double lx, ly, lz, yaw;
-            int rIdx = 0;
-            double rProg = 0;
-            int rDir = (teamOrder & 1) == 0 ? 1 : -1;
-            double lOff = rDir * laneRoom * 0.42;
-            if (spawn != null) {
-                lx = spawn.x(); ly = spawn.y(); lz = spawn.z(); yaw = spawn.yaw();
-                team.idleSpawn = spawn.mode() == InfoPoints.SpawnMode.IDLE;
-                if (spawn.mode() == InfoPoints.SpawnMode.ROUTE && !spawn.waypoints().isEmpty()) {
-                    team.route = spawn.waypoints();
-                    team.routeLoop = spawn.routeLoop();
+            if (team.first >= start) {
+                double lx, ly, lz, yaw;
+                int rIdx = 0;
+                double rProg = 0;
+                int rDir = (teamOrder & 1) == 0 ? 1 : -1;
+                double lOff = rDir * laneRoom * 0.42;
+                if (spawn != null) {
+                    lx = spawn.x(); ly = spawn.y(); lz = spawn.z(); yaw = spawn.yaw();
+                    team.idleSpawn = spawn.mode() == InfoPoints.SpawnMode.IDLE;
+                    if (spawn.mode() == InfoPoints.SpawnMode.ROUTE && !spawn.waypoints().isEmpty()) {
+                        team.route = spawn.waypoints();
+                        team.routeLoop = spawn.routeLoop();
+                    }
+                } else if (row.isLine()) {
+                    rIdx = teamOrder % Math.max(1, roads.size());
+                    CrowdData.Emitter roadRow = roads.get(rIdx);
+                    List<double[]> pts = NodeGeometry.path(roadRow);
+                    double roadLen = Math.max(0.5, NodeGeometry.pathLength(roadRow));
+                    rProg = ((teamOrder + 0.5) / Math.max(1, g.teams.size())) * roadLen;
+                    double[] sp = sampleRoadPose(pts, NodeGeometry.closed(roadRow), roadLen, rProg, rDir, lOff);
+                    lx = sp[0]; ly = sp[1]; lz = sp[2]; yaw = sp[3];
+                } else {
+                    double[] org = teamOrder < g.teamOrigins.size() ? g.teamOrigins.get(teamOrder) : new double[]{cx, g.baseY, cz};
+                    lx = org[0]; ly = org[1]; lz = org[2];
+                    yaw = majorHeading + (teamOrder % 2) * Math.PI;
                 }
-            } else if (row.isLine()) {
-                rIdx = teamOrder % Math.max(1, roads.size());
-                CrowdData.Emitter roadRow = roads.get(rIdx);
-                List<double[]> pts = NodeGeometry.path(roadRow);
-                double roadLen = Math.max(0.5, NodeGeometry.pathLength(roadRow));
-                rProg = ((teamOrder + 0.5) / Math.max(1, g.teams.size())) * roadLen;
-                double[] sp = sampleRoadPose(pts, NodeGeometry.closed(roadRow), roadLen, rProg, rDir, lOff);
-                lx = sp[0]; ly = sp[1]; lz = sp[2]; yaw = sp[3];
-            } else {
-                double[] org = teamOrder < areaOrigins.size() ? areaOrigins.get(teamOrder) : new double[]{cx, g.baseY, cz};
-                lx = org[0]; ly = org[1]; lz = org[2];
-                yaw = majorHeading + (teamOrder % 2) * Math.PI;
+                double[] safeLead = clampInsideServerArea(row, zones, lx, ly, lz);
+                lx = safeLead[0]; lz = safeLead[1];
+                double leadRefY = row.isLine() ? ly : LayoutSurface.height(row, lx, lz);
+                if (!Double.isFinite(leadRefY)) leadRefY = ly;
+                double leadSnap = LevelNavigation.spawnFloor(level, row, zones, g.groundIds,
+                        lx, leadRefY, lz, radius, height, g.minY, g.maxY);
+                if (Double.isFinite(leadSnap)) ly = leadSnap;
+                else ly = leadRefY;
+                team.x = lx; team.y = ly; team.z = lz; team.yaw = yaw;
+                team.roadIdx = rIdx; team.roadProgress = rProg; team.roadDirection = rDir; team.laneOffset = lOff;
+                team.trail.reset(lx, lz, yaw);
             }
-            double[] safeLead = clampInsideServerArea(row, zones, lx, ly, lz);
-            lx = safeLead[0]; lz = safeLead[1];
-            double leadRefY = row.isLine() ? ly : LayoutSurface.height(row, lx, lz);
-            if (!Double.isFinite(leadRefY)) leadRefY = ly;
-            double leadSnap = LevelNavigation.spawnFloor(level, row, zones, g.groundIds,
-                    lx, leadRefY, lz, radius, height, g.minY, g.maxY);
-            if (Double.isFinite(leadSnap)) ly = leadSnap;
-            else ly = leadRefY;
-            team.x = lx; team.y = ly; team.z = lz; team.yaw = yaw;
-            team.roadIdx = rIdx; team.roadProgress = rProg; team.roadDirection = rDir; team.laneOffset = lOff;
-            team.trail.reset(lx, lz, yaw);
-
+            double lx = team.x, ly = team.y, lz = team.z, yaw = team.yaw;
             double sin = Math.sin(yaw), cos = Math.cos(yaw);
             for (int s = 0; s < team.members.length; s++) {
                 int idx = team.members[s];
+                if (idx < start || idx >= end) continue;
                 var slot = team.slots.get(s);
                 double mx = lx + gap * (slot.ahead() * sin + slot.across() * cos);
                 double mz = lz + gap * (slot.ahead() * cos - slot.across() * sin);
@@ -1113,12 +1150,11 @@ public final class ServerCrowdCompute {
                 actor.idleSpawn = team.idleSpawn;
                 g.actors.put(idx, actor);
             }
-            teamOrder++;
         }
 
-        // 2. Spawn remaining / wander / regular actors up to FULL count (never clamped at 30!)
-        for (int idx = 0; idx < count; idx++) {
-            if (assignedToTeam.contains(idx)) continue;
+        // Preserve actor indices and poses when the effective allowance grows.
+        for (int idx = start; idx < end; idx++) {
+            if (g.actors.containsKey(idx)) continue;
             var spawn = SpawnPoints.assignment(row, idx);
             double ax, ay, az, yaw;
             int rIdx = 0;
@@ -1166,7 +1202,7 @@ public final class ServerCrowdCompute {
                 double gap = CrowdTeams.gapFor(row.spacing, team.spacing(), radius);
                 double lateral = row.isLine() ? NodeGeometry.laneRoom(row, radius) / gap : Double.POSITIVE_INFINITY;
                 var pattern = row.isLine() ? CrowdTeams.fittedPattern(team.mode(), size, lateral) : CrowdTeams.pattern(team.mode(), size);
-                for (int first = range.first(); first + size <= range.end(); first += size) {
+                for (int first = range.first(); first < SERVER_BASE_BUDGET && first + size <= range.end(); first += size) {
                     int[] indices = new int[size];
                     for (int k = 0; k < size; k++) indices[k] = first + k;
                     g.teams.add(new ServerTeam(indices, pattern, gap));
@@ -1178,7 +1214,7 @@ public final class ServerCrowdCompute {
             double lateral = row.isLine() ? NodeGeometry.laneRoom(row, radius) / gap : Double.POSITIVE_INFINITY;
             double axial = row.isLine() ? Math.max(0, pathLen * .44 - .15) / gap : Double.POSITIVE_INFINITY;
             int offset = 0;
-            while (offset < remainingTotal) {
+            while (offset < remainingTotal && range.first() + offset < SERVER_BASE_BUDGET) {
                 int remaining = remainingTotal - offset;
                 var mode = team.mode();
                 int size = row.isLine() ? CrowdTeams.fit(mode, remaining, lateral, axial) : Math.min(remaining, CrowdTeams.MAX_MEMBERS);
@@ -1337,6 +1373,8 @@ public final class ServerCrowdCompute {
                                              List<InvertedZones.Zone> zones, ServerActor a,
                                              double radius, double height, double climb, double dt) {
         if (a.needsGroundSnap) {
+            if (serverTick < a.nextGroundProbe) return false;
+            a.nextGroundProbe = serverTick + 8 + (a.index & 7);
             double[] found = findSpawnGroundSpot(level, g, row, zones, a.index,
                     a.x, a.y, a.z, radius, height, g.minY, g.maxY);
             if (found != null) {
@@ -1390,14 +1428,22 @@ public final class ServerCrowdCompute {
         }
     }
 
+    private static void closePendingDoors(MinecraftServer server) {
+        for (ServerLevel level : server.getAllLevels()) {
+            CrowdDoors.autoCloseServer(level, level.getGameTime(), pos -> enabled && isServerDoorOccupied(level, pos));
+        }
+    }
+
     private static boolean isServerDoorOccupied(ServerLevel level, BlockPos pos) {
         double cx = pos.getX() + .5, cz = pos.getZ() + .5;
+        String dim = level.dimension().location().toString();
+        long day = Math.floorDiv(level.getDayTime(), 24000L);
         for (ServerGroup g : GROUPS.values()) {
-            if (g.source == null || !g.source.enabled) continue;
+            if (g.emptyTicks != 0 || !g.dim.equals(dim) || g.source == null || !g.source.enabled) continue;
             double reach = LevelNavigation.actorRadius(g.source) + 1.05;
             double rSq = reach * reach;
             for (ServerActor a : g.actors.values()) {
-                if (a.hidden || a.needsGroundSnap || a.index >= g.activeLimit) continue;
+                if (a.hidden || a.needsGroundSnap || a.index >= g.activeLimit || Objects.equals(g.deadDay.get(a.index), day)) continue;
                 if (Math.abs(a.y - pos.getY()) > 2.2) continue;
                 double dx = a.x - cx, dz = a.z - cz;
                 if (dx * dx + dz * dz <= rSq) return true;
@@ -1876,7 +1922,7 @@ public final class ServerCrowdCompute {
         double radius = LevelNavigation.actorRadius(row);
         double height = LevelNavigation.actorHeight(row);
         Set<String> groundIds = group.groundIds;
-        CrowdDoors.keepOpenNearbyServer(serverTick, a.x, a.y, a.z, radius);
+        CrowdDoors.keepOpenNearbyServer(level, level.getGameTime(), a.x, a.y, a.z, radius);
 
         // Compute neighbors & separation pressure identical to client CrowdNavigation
         double effSpeed = a.floating ? Math.min(speed, CrowdWater.SWIM_SPEED) : speed;
@@ -1901,7 +1947,7 @@ public final class ServerCrowdCompute {
                 double step = Math.min(wDist, Math.max(0.035, effSpeed * dt));
                 double nx = a.x + wdx * step / wDist;
                 double nz = a.z + wdz * step / wDist;
-                double floor = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds, serverTick,
+                double floor = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds,
                         a.x, a.y, a.z, nx, nz, radius, height, row.ground, false, false);
                 if (!Double.isFinite(floor)) {
                     a.detour.clear();
@@ -2060,7 +2106,7 @@ public final class ServerCrowdCompute {
                 double dx = Math.sin(sideAngle) * step, dz = Math.cos(sideAngle) * step;
                 if (a.body != null && !CrowdSpacing.permits(a.body, NEIGHBORS, a.x, a.z, dx, dz, overlap)) continue;
                 double tx = a.x + dx, tz = a.z + dz;
-                double ny = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds, serverTick,
+                double ny = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds,
                         a.x, a.y, a.z, tx, tz, radius, height, row.ground, false, false);
                 if (!Double.isFinite(ny)) continue;
                 a.x = tx; a.y = ny; a.z = tz;
@@ -2085,7 +2131,7 @@ public final class ServerCrowdCompute {
         if (hitZone != null) {
             double outYaw = InvertedZones.outwardHeading(hitZone, a.x, a.z, a.index);
             double tx = a.x + Math.sin(outYaw) * step, tz = a.z + Math.cos(outYaw) * step;
-            double nextY = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds, serverTick,
+            double nextY = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds,
                     a.x, a.y, a.z, tx, tz, radius, height, row.ground, false, true);
             if (Double.isFinite(nextY) && PathBranches.insideTravelArea(row, tx, tz, radius)) {
                 a.x = tx; a.y = nextY; a.z = tz;
@@ -2105,7 +2151,7 @@ public final class ServerCrowdCompute {
                     double inYaw = Math.atan2(dx, dz);
                     double tx = a.x + Math.sin(inYaw) * Math.min(step, dist);
                     double tz = a.z + Math.cos(inYaw) * Math.min(step, dist);
-                    double nextY = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds, serverTick,
+                    double nextY = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds,
                             a.x, a.y, a.z, tx, tz, radius, height, row.ground, true, true);
                     if (Double.isFinite(nextY)) {
                         a.x = tx; a.y = nextY; a.z = tz;
@@ -2150,7 +2196,7 @@ public final class ServerCrowdCompute {
                 a.crowdPassUntil = serverTick + 16;
             }
             double tx = a.x + dx, tz = a.z + dz;
-            double nextY = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds, serverTick,
+            double nextY = LevelNavigation.traceOpeningDoors(level, row, zones, groundIds,
                     a.x, a.y, a.z, tx, tz, radius, height, row.ground, false, false);
             if (!Double.isFinite(nextY)) continue;
 
@@ -2229,7 +2275,7 @@ public final class ServerCrowdCompute {
                 double cz = Math.clamp(player.getZ(), g.minZ, g.maxZ);
                 double dx = player.getX() - cx, dz = player.getZ() - cz;
                 if (dx * dx + dz * dz <= rangeSq) {
-                    int count = Math.clamp(g.activeLimit, 0, g.requestedCount);
+                    int count = g.activeLimit;
                     g.viewers.remove(player.getUUID());
                     broadcastGroup(List.of(player), g, count, day);
                     g.syncedPlayers.add(player.getUUID());
@@ -2240,6 +2286,11 @@ public final class ServerCrowdCompute {
         }
     }
 
+    private static boolean presentActor(ServerGroup group, ServerActor actor, long worldDay) {
+        return group != null && group.emptyTicks == 0 && actor != null && actor.index < group.activeLimit
+                && !actor.hidden && !actor.needsGroundSnap && !Objects.equals(group.deadDay.get(actor.index), worldDay);
+    }
+
     static void handleClientHit(ServerPlayer sender, LayoutPayloads.CrowdHitRequest req) {
         if (!enabled || sender == null || !sender.isAlive() || sender.isSpectator()) return;
         ServerLevel level = sender.serverLevel();
@@ -2248,16 +2299,16 @@ public final class ServerCrowdCompute {
         ServerGroup g = GROUPS.get(dim + ":" + req.emitterId());
         if (g == null) return;
         ServerActor a = g.actors.get(req.actorIndex());
-        if (a == null) return;
+        long worldDay = Math.floorDiv(level.getDayTime(), 24000L);
+        if (!presentActor(g, a, worldDay) || sender.distanceToSqr(a.x, a.y, a.z) > 128.0 * 128.0) return;
+        if (!Float.isFinite(req.damage()) || !Float.isFinite(req.kbFactor())
+                || !Float.isFinite(req.dirX()) || !Float.isFinite(req.dirY()) || !Float.isFinite(req.dirZ())
+                || !Float.isFinite(req.srcX()) || !Float.isFinite(req.srcY()) || !Float.isFinite(req.srcZ())) return;
         if (a.entity != null && a.entity.isAlive()) {
             // If bound to a live standard CrowdNpcEntity, hurt it directly via vanilla DamageSource
             a.entity.hurt(level.damageSources().playerAttack(sender), Math.clamp(req.damage(), 0.25f, 80.0f));
             return;
         }
-        long worldDay = Math.floorDiv(level.getDayTime(), 24000L);
-        Long dead = g.deadDay.get(a.index);
-        if (dead != null && dead == worldDay) return;
-        if (sender.distanceToSqr(a.x, a.y, a.z) > 128.0 * 128.0) return;
 
         Vec3 dir = new Vec3(req.dirX(), req.dirY(), req.dirZ());
         if (dir.lengthSqr() < 1e-6) dir = new Vec3(0, 0, 1);
@@ -2285,13 +2336,10 @@ public final class ServerCrowdCompute {
 
         if (enabled) {
             ServerGroup g = GROUPS.get(dim + ":" + req.emitterId());
-            if (g != null) {
-                long day = Math.floorDiv(level.getDayTime(), 24000L);
-                Long dead = g.deadDay.get(req.actorIndex());
-                if (dead != null && dead == day) return;
-            }
+            if (g == null || !presentActor(g, g.actors.get(req.actorIndex()), Math.floorDiv(level.getDayTime(), 24000L))) return;
         }
 
+        if (!Float.isFinite(req.damage())) return;
         float dmg = Math.clamp(req.damage(), 0f, 30.0f);
         float kbX = Float.isFinite(req.kbX()) ? Math.clamp(req.kbX(), -1.5f, 1.5f) : 0f;
         float kbY = Float.isFinite(req.kbY()) ? Math.clamp(req.kbY(), -0.5f, 0.8f) : 0f;
@@ -2360,7 +2408,7 @@ public final class ServerCrowdCompute {
 
     /** Dedicated/server-compute hostile mob melee, skeleton arrow shooting, and arrow impacts on virtual actors. */
     private static void stepHostileMobsForGroup(ServerLevel level, ServerGroup g, List<InvertedZones.Zone> zones,
-                                                long worldDay, List<ServerPlayer> players, int activeLimit) {
+                                                long worldDay, List<ServerPlayer> players) {
         AABB groupBox = new AABB(g.minX - 24.0, g.baseY - 12.0, g.minZ - 24.0,
                 g.maxX + 24.0, g.baseY + 16.0, g.maxZ + 24.0);
         List<Mob> hostiles = level.getEntitiesOfClass(Mob.class, groupBox, m -> m instanceof Enemy && m.isAlive());
@@ -2373,9 +2421,8 @@ public final class ServerCrowdCompute {
                 ServerActor nearest = null;
                 double bestSq = 18.0 * 18.0;
                 for (ServerActor a : g.actors.values()) {
-                    if (a.index >= activeLimit) continue;
-                    Long dead = g.deadDay.get(a.index);
-                    if (dead != null && dead == worldDay) continue;
+                    if (!presentActor(g, a, worldDay)) continue;
+
                     if (Math.abs(a.y - mob.getY()) > 4.5) continue;
                     double dSq = mob.distanceToSqr(a.x, a.y, a.z);
                     if (dSq < bestSq) {
@@ -2428,9 +2475,8 @@ public final class ServerCrowdCompute {
         for (AbstractArrow arrow : arrows) {
             Vec3 pos = arrow.position();
             for (ServerActor a : g.actors.values()) {
-                if (a.index >= activeLimit) continue;
-                Long dead = g.deadDay.get(a.index);
-                if (dead != null && dead == worldDay) continue;
+                if (!presentActor(g, a, worldDay)) continue;
+
                 AABB box = new AABB(a.x - 0.45, a.y, a.z - 0.45, a.x + 0.45, a.y + 1.85, a.z + 0.45);
                 if (!box.contains(pos)) continue;
                 Vec3 vel = arrow.getDeltaMovement();
@@ -2460,10 +2506,9 @@ public final class ServerCrowdCompute {
             List<ServerPlayer> nearby = findNearbyPlayers(level, g, syncRange(level.getServer()));
             if (nearby.isEmpty()) continue;
             for (ServerActor a : g.actors.values()) {
-                if (a.index >= g.activeLimit) continue;
+                if (!presentActor(g, a, worldDay)) continue;
                 if (a.entity != null && a.entity.isAlive()) continue; // Vanilla Explosion.explode already damages living entities!
-                Long dead = g.deadDay.get(a.index);
-                if (dead != null && dead == worldDay) continue;
+
                 Vec3 pos = new Vec3(a.x, a.y + 0.9, a.z);
                 double dSq = pos.distanceToSqr(center);
                 if (dSq > rSq) continue;
