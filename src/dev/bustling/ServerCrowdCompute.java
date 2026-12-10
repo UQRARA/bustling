@@ -254,62 +254,6 @@ public final class ServerCrowdCompute {
     static int netPacketsPerSec() { return lastNetPacketsPerSec; }
     static int syncActorsPerSec() { return lastSyncActorsPerSec; }
 
-    private static int varIntSize(int value) {
-        int v = value;
-        for (int i = 1; i < 5; i++) {
-            if ((v & ~0x7F) == 0) return i;
-            v >>>= 7;
-        }
-        return 5;
-    }
-
-    private static int varLongSize(long value) {
-        long v = value;
-        for (int i = 1; i < 10; i++) {
-            if ((v & ~0x7FL) == 0L) return i;
-            v >>>= 7;
-        }
-        return 10;
-    }
-
-    private static int utfBytes(String s) {
-        if (s == null || s.isEmpty()) return 1;
-        int utfLen = 0;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c < 0x80) utfLen += 1;
-            else if (c < 0x800) utfLen += 2;
-            else if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
-                utfLen += 4;
-                i++;
-            } else utfLen += 3;
-        }
-        return varIntSize(utfLen) + utfLen;
-    }
-
-    private static int syncPacketWireBytes(LayoutPayloads.CrowdComputeSync pkt) {
-        int size = 29 + utfBytes(pkt.dim()) + utfBytes(pkt.emitterId())
-                + varIntSize(pkt.totalCount()) + varLongSize(pkt.worldDay())
-                + varIntSize(pkt.actors().size()) + varIntSize(pkt.deaths().size());
-        for (LayoutPayloads.SyncActor a : pkt.actors()) {
-            size += varIntSize(a.index()) + 24 + 8 + 1 + varIntSize(a.aggroTarget());
-        }
-        for (LayoutPayloads.SyncDeath d : pkt.deaths()) {
-            size += varIntSize(d.index()) + 24;
-        }
-        return size;
-    }
-
-    private static int hitBroadcastWireBytes(LayoutPayloads.CrowdHitBroadcast b) {
-        return 26 + utfBytes(b.dim()) + utfBytes(b.emitterId())
-                + varIntSize(b.actorIndex()) + varIntSize(b.attackerEntityId()) + varIntSize(b.partOrdinal())
-                + 12 + 2 + 36;
-    }
-
-    private static int gunFxBroadcastWireBytes(LayoutPayloads.CrowdGunFxBroadcast b) {
-        return 28 + utfBytes(b.dim()) + utfBytes(b.emitterId()) + varIntSize(b.actorIndex()) + 24 + 1 + 8 + 1;
-    }
-
     private static void recordNetSend(int wireBytes, int recipients, int actorCount) {
         if (recipients <= 0 || wireBytes <= 0) return;
         netBytesAccum += (long) wireBytes * recipients;
@@ -525,7 +469,7 @@ public final class ServerCrowdCompute {
                 sent++;
             }
         }
-        recordNetSend(hitBroadcastWireBytes(bcast), sent, 0);
+        recordNetSend(CrowdWireSize.hitBroadcastWireBytes(bcast), sent, 0);
     }
 
     static void onLivingDeath(LivingDeathEvent event) {
@@ -569,7 +513,7 @@ public final class ServerCrowdCompute {
                 sent++;
             }
         }
-        recordNetSend(hitBroadcastWireBytes(bcast), sent, 0);
+        recordNetSend(CrowdWireSize.hitBroadcastWireBytes(bcast), sent, 0);
     }
 
     private static double syncRange(MinecraftServer server) {
@@ -613,7 +557,7 @@ public final class ServerCrowdCompute {
                 sent++;
             }
         }
-        recordNetSend(syncPacketWireBytes(empty), sent, 0);
+        recordNetSend(CrowdWireSize.syncPacketWireBytes(empty), sent, 0);
     }
 
     private static void notifyAllUnload(MinecraftServer server) {
@@ -2238,7 +2182,7 @@ public final class ServerCrowdCompute {
                 sent++;
             }
         }
-        recordNetSend(syncPacketWireBytes(packet), sent, syncActors.size());
+        recordNetSend(CrowdWireSize.syncPacketWireBytes(packet), sent, syncActors.size());
     }
 
     private static void syncToPlayer(MinecraftServer server, ServerPlayer player) {
@@ -2358,7 +2302,7 @@ public final class ServerCrowdCompute {
                 sent++;
             }
         }
-        recordNetSend(gunFxBroadcastWireBytes(bcast), sent, 0);
+        recordNetSend(CrowdWireSize.gunFxBroadcastWireBytes(bcast), sent, 0);
     }
 
     private static DamageSource attackDamageSource(ServerLevel level, boolean isGun, double sx, double sy, double sz) {
@@ -2552,6 +2496,6 @@ public final class ServerCrowdCompute {
                 sent++;
             }
         }
-        recordNetSend(hitBroadcastWireBytes(bcast), sent, 0);
+        recordNetSend(CrowdWireSize.hitBroadcastWireBytes(bcast), sent, 0);
     }
 }

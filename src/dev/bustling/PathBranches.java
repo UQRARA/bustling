@@ -23,6 +23,7 @@ final class PathBranches {
     private static final Map<CrowdData.Emitter, Network> NETWORKS = new IdentityHashMap<>();
     private static long revision = Long.MIN_VALUE;
     static volatile java.util.function.LongSupplier clientRevision = () -> 0L;
+    static volatile java.util.function.ToLongFunction<CrowdData.Emitter> clientSignature = PathBranches::serverRoadSignature;
     private static final ThreadLocal<List<CrowdData.Emitter>> SERVER_EMITTERS = new ThreadLocal<>();
     private static final Map<CrowdData.Emitter, CrowdData.Emitter> SERVER_OWNERS = new IdentityHashMap<>();
     private static final Map<CrowdData.Emitter, Network> SERVER_NETWORKS = new IdentityHashMap<>();
@@ -464,7 +465,7 @@ final class PathBranches {
             long hash = 0;
             boolean server = inServerScope();
             for (Road road : roads) {
-                hash = hash * 31 + (server ? serverRoadSignature(road.row) : CrowdFlow.signature(road.row));
+                hash = hash * 31 + (server ? serverRoadSignature(road.row) : clientSignature.applyAsLong(road.row));
                 if (road == main) continue;
                 hash = hash * 31 + road.row.branchAt.hashCode();
                 connect(junctions, lanes, road, road.row.branchAt, parent(anchors, road.row), 0, road.points.getFirst());
@@ -563,7 +564,7 @@ final class PathBranches {
 
     static long signature(CrowdData.Emitter row) {
         var network = network(row);
-        return network == null ? CrowdFlow.signature(row) : network.signature;
+        return network == null ? (inServerScope() ? serverRoadSignature(row) : clientSignature.applyAsLong(row)) : network.signature;
     }
 
     static double formationLength(CrowdData.Emitter row) {
