@@ -376,7 +376,7 @@ public final class CrowdNavigation {
         return snap.totalCount();
     }
 
-    static void applyServerSnapshot(String dim, String id, int totalCount, long worldDay,
+    static void applyServerSnapshot(String dim, String id, int totalCount, long worldDay, boolean full,
                                     List<SyncedActor> aliveList, List<SyncedDeathSite> deathSites) {
         if (dim == null || id == null) return;
         String key = (dim.isBlank() ? "minecraft:overworld" : dim) + ":" + id;
@@ -394,7 +394,10 @@ public final class CrowdNavigation {
             }
             return;
         }
-        Map<Integer, SyncedActor> alive = new HashMap<>();
+        var previous = SERVER_SNAPSHOTS.get(key);
+        if (!full && (previous == null || previous.worldDay() != worldDay || previous.totalCount() != totalCount)) return;
+        Map<Integer, SyncedActor> alive = full ? new HashMap<>() : previous.alive();
+        if (!full) deathSites = previous.deathSites();
         for (SyncedActor sa : aliveList) {
             if (sa != null) alive.put(sa.index(), sa);
         }
@@ -5522,7 +5525,7 @@ public final class CrowdNavigation {
                 a.facingPlayer = false;
                 a.aimUntil = 0;
             }
-            syncExternalPose(a, sa.x(), sa.y(), sa.z(), sa.yaw(), sa.speed(), time, tick, sa.hurt(), meleeSwing);
+            syncExternalPose(a, sa.x(), sa.y(), sa.z(), sa.yaw(), sa.speed(), time, tick, sa.hurt(), meleeSwing, mc.player != null && mc.player.distanceToSqr(sa.x(), sa.y(), sa.z()) > 36 * 36 ? .10 : .056);
             out.add(pose(a, seedGhost));
             group.activeCount++;
         }
@@ -5558,7 +5561,7 @@ public final class CrowdNavigation {
     /** Smoothly interpolates an external server/entity actor without reading shared SWEEP state. */
     private static void syncExternalPose(Agent a, double nx, double ny, double nz,
                                          float targetYaw, double speedHint, double time, long tick,
-                                         boolean hurt, boolean swing) {
+                                         boolean hurt, boolean swing, double updateSeconds) {
         targetYaw = (float) Math.atan2(Math.sin(targetYaw), Math.cos(targetYaw));
         a.renderYaw = Math.atan2(Math.sin(a.renderYaw), Math.cos(a.renderYaw));
         a.seen = tick;
@@ -5617,7 +5620,7 @@ public final class CrowdNavigation {
             a.lengths[1] = dist3D;
             a.stepMotion = Math.abs(dy) > 0.08;
             a.transitionStart = time;
-            a.transitionDuration = 0.056;
+            a.transitionDuration = updateSeconds;
             double deltaYaw = Math.atan2(Math.sin(targetYaw - a.renderYaw), Math.cos(targetYaw - a.renderYaw));
             a.fromYaw = a.renderYaw;
             a.toYaw = a.renderYaw + deltaYaw;

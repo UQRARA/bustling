@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 here = Path(__file__).resolve().parent
-loose, original, tooling = map(Path, sys.argv[1:4])
+loose, original, tooling = (Path(p).resolve() for p in sys.argv[1:4])
 cp = [loose, original, tooling/"gson.jar"]
 join = lambda paths: os.pathsep.join(map(str, paths))
 with TemporaryDirectory(prefix="bustling-regression-") as temp:
@@ -68,4 +68,4 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
     game_cp = join([loose, original, (loose/"test-runtime.classpath").read_text()])
     subprocess.run(["java", "-jar", str(tooling/"ecj.jar"), "-21", "-proc:none", "-nowarn",
                     "-cp", game_cp, "-d", str(root), str(here/"CrowdWireRegression.java")], check=True)
-    subprocess.run(["java", "-cp", join([root, game_cp]), "dev.bustling.CrowdWireRegression"], check=True)
+    subprocess.run(["java", "-cp", join([root, game_cp]), "dev.bustling.CrowdWireRegression"], cwd=root, check=True)

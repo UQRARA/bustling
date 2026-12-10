@@ -140,6 +140,8 @@ final class LayoutPayloads {
         private static final java.util.Map<String, Long> LAST_LOG_MS = new java.util.HashMap<>();
 
         static void onComputeState(boolean enabled) {
+            var conn = net.minecraft.client.Minecraft.getInstance().getConnection();
+            enabled = enabled && conn != null && conn.hasChannel(CrowdComputeSync.TYPE);
             WorldSystem.serverComputeActive = enabled;
             if (!enabled) {
                 CrowdNavigation.clearServerSnapshots();
@@ -163,8 +165,8 @@ final class LayoutPayloads {
                 deaths.add(new CrowdNavigation.SyncedDeathSite(d.index(), d.x(), d.y(), d.z()));
             }
             CrowdNavigation.applyServerSnapshot(payload.dim(), payload.emitterId(), payload.totalCount(),
-                    payload.worldDay(), actors, deaths);
-            CrowdRagdolls.applyServerDeaths(payload.dim(), payload.emitterId(), payload.worldDay(), deaths);
+                    payload.worldDay(), payload.full(), actors, deaths);
+            if (payload.full()) CrowdRagdolls.applyServerDeaths(payload.dim(), payload.emitterId(), payload.worldDay(), deaths);
             if (DEBUG_SYNC) {
                 long now = System.currentTimeMillis();
                 Integer prev = LAST_COUNT.get(payload.emitterId());
@@ -244,57 +246,10 @@ final class LayoutPayloads {
         @Override public Type<ServerComputeState> type() { return TYPE; }
     }
 
-    record CrowdComputeSync(String dim, String emitterId, int totalCount, long worldDay,
+    record CrowdComputeSync(String dim, String emitterId, int totalCount, long worldDay, boolean full,
                             List<SyncActor> actors, List<SyncDeath> deaths) implements CustomPacketPayload {
-        static final Type<CrowdComputeSync> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "crowd_compute_sync"));
-        static final StreamCodec<FriendlyByteBuf, CrowdComputeSync> CODEC = StreamCodec.of(
-                (buf, v) -> {
-                    buf.writeUtf(v.dim, 128);
-                    buf.writeUtf(v.emitterId, 160);
-                    buf.writeVarInt(v.totalCount);
-                    buf.writeVarLong(v.worldDay);
-                    buf.writeVarInt(v.actors.size());
-                    for (SyncActor a : v.actors) {
-                        buf.writeVarInt(a.index);
-                        buf.writeDouble(a.x);
-                        buf.writeDouble(a.y);
-                        buf.writeDouble(a.z);
-                        buf.writeFloat(a.yaw);
-                        buf.writeFloat(a.speed);
-                        int flags = (a.hurt ? 1 : 0) | (a.aggro ? 2 : 0);
-                        buf.writeByte(flags);
-                        buf.writeVarInt(a.aggroTarget);
-                    }
-                    buf.writeVarInt(v.deaths.size());
-                    for (SyncDeath d : v.deaths) {
-                        buf.writeVarInt(d.index);
-                        buf.writeDouble(d.x);
-                        buf.writeDouble(d.y);
-                        buf.writeDouble(d.z);
-                    }
-                },
-                buf -> {
-                    String dim = buf.readUtf(128);
-                    String id = buf.readUtf(160);
-                    int total = buf.readVarInt();
-                    long day = buf.readVarLong();
-                    int ac = Math.min(20000, buf.readVarInt());
-                    List<SyncActor> actors = new ArrayList<>(ac);
-                    for (int i = 0; i < ac; i++) {
-                        int idx = buf.readVarInt();
-                        double x = buf.readDouble(), y = buf.readDouble(), z = buf.readDouble();
-                        float yaw = buf.readFloat(), speed = buf.readFloat();
-                        int flags = buf.readByte();
-                        int target = buf.readVarInt();
-                        actors.add(new SyncActor(idx, x, y, z, yaw, speed, (flags & 1) != 0, (flags & 2) != 0, target));
-                    }
-                    int dc = Math.min(20000, buf.readVarInt());
-                    List<SyncDeath> deaths = new ArrayList<>(dc);
-                    for (int i = 0; i < dc; i++) {
-                        deaths.add(new SyncDeath(buf.readVarInt(), buf.readDouble(), buf.readDouble(), buf.readDouble()));
-                    }
-                    return new CrowdComputeSync(dim, id, total, day, actors, deaths);
-                });
+        static final Type<CrowdComputeSync> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "crowd_compute_sync_v2"));
+        static final StreamCodec<FriendlyByteBuf, CrowdComputeSync> CODEC = StreamCodec.of(CrowdSyncCodec::write, CrowdSyncCodec::read);
         @Override public Type<CrowdComputeSync> type() { return TYPE; }
     }
 
