@@ -1,4 +1,13 @@
 {
+  "bustling.umbrella.title": "Umbrellas",
+  "bustling.umbrella.chance": "Carry chance (%)",
+  "bustling.umbrella.standard": "Canopy · Standard umbrella",
+  "bustling.umbrella.sage": "Sage",
+  "bustling.umbrella.navy": "Navy",
+  "bustling.umbrella.ochre": "Ochre",
+  "bustling.umbrella.clay": "Terracotta",
+  "bustling.umbrella.plum": "Plum",
+  "bustling.umbrella.cream": "Cream",
   "itemGroup.bustling": "Bustling",
   "item.bustling.region_editor": "Region Editor",
   "item.bustling.object_editor": "Object Editor",

@@ -31,22 +31,24 @@ final class CrowdBehaviorScreen extends UiScreen {
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected boolean showReset() { return false; }
     @Override protected int nominalWidth() { return 277; }
-    @Override protected int nominalHeight() { return 169; }
+    @Override protected int nominalHeight() { return 191; }
     @Override protected int titleIcon() { return UiIcons.WORLD_BEHAVIOR; }
     @Override protected int accentColor() { return 0x86b6d6; }
 
     @Override protected void buildWidgets() {
-        stride = Math.clamp(Math.min((panelW - 29) / 13, (panelH - GRID_Y - 44) / 4), 9, 18);
+        stride = Math.clamp(Math.min((panelW - 29) / 13, (panelH - GRID_Y - 66) / 4), 9, 18);
         seatX = 11;
         inventoryX = panelW - 11 - COLUMNS * stride;
         hotbarY = GRID_Y + 3 * stride + 5;
         configured = CrowdSeat.configuredBlocks();
         page = Math.min(page, lastPage());
+        addRenderableWidget(new UiButton(px(11), py(panelH - 27), panelW - 22, 17, tr("umbrella.title"),
+                UiIcons.NAV_RIGHT, UiButton.Style.ROW, () -> minecraft.setScreen(new UmbrellaScreen(this))));
         previous = addRenderableWidget(new UiButton(px(seatX), py(hotbarY), 17, 16, "",
                 UiIcons.NAV_LEFT, UiButton.Style.BUTTON, () -> changePage(-1)));
         next = addRenderableWidget(new UiButton(px(seatX + SEAT_COLUMNS * stride - 17), py(hotbarY), 17, 16, "",
                 UiIcons.NAV_RIGHT, UiButton.Style.BUTTON, () -> changePage(1)));
-        addRenderableWidget(new UiValue(px(panelW - 81), py(panelH - 28), 69, 17, 0, 100, 5, CrowdSeat::chance,
+        addRenderableWidget(new UiValue(px(panelW - 81), py(panelH - 49), 69, 17, 0, 100, 5, CrowdSeat::chance,
                 value -> {
                     CrowdSeat.setChance((int)value);
                     WorldSystem.save();
@@ -127,8 +129,8 @@ final class CrowdBehaviorScreen extends UiScreen {
         next.active = page < lastPage();
         UiKit.textCenter(gg, (page + 1) + "/" + (lastPage() + 1), px(seatX + SEAT_COLUMNS * stride / 2),
                 py(hotbarY + 4), UiTheme.muted);
-        UiKit.text(gg, UiKit.ellipsis(font, tr("seat.pick_tip"), panelW - 22), px(11), py(panelH - 42), UiTheme.muted);
-        UiKit.text(gg, tr("seat.chance"), px(11), py(panelH - 23), UiTheme.text);
+        UiKit.text(gg, UiKit.ellipsis(font, tr("seat.pick_tip"), panelW - 22), px(11), py(panelH - 63), UiTheme.muted);
+        UiKit.text(gg, tr("seat.chance"), px(11), py(panelH - 44), UiTheme.text);
     }
 
     private void drawSlot(GuiGraphics gg, int x, int y, ItemStack stack, boolean hovered, boolean enabled, boolean configured) {

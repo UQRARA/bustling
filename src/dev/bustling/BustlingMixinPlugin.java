@@ -14,7 +14,7 @@ public final class BustlingMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target,String mixin){
         if (mixin.endsWith("DynamicTextureUploadMixin") || mixin.endsWith("NodeMouseMixin") || mixin.endsWith("NodeAttackMixin")
                 || mixin.endsWith("EditorMouseMixin") || mixin.endsWith("EditorKeyboardMixin")
-                || mixin.endsWith("CrowdCameraRangeMixin") || mixin.endsWith("ClientExplosionMixin")) return true;
+                || mixin.endsWith("CrowdUmbrellaPoseMixin") || mixin.endsWith("CrowdCameraRangeMixin") || mixin.endsWith("ClientExplosionMixin")) return true;
         if (target.startsWith("net.minecraft.world.level.") && mixin.contains(".Structure")) return true;
         if (mixin.endsWith("DevicePlacementMixin") || mixin.endsWith("DeviceLifecycleMixin") || mixin.endsWith("DeviceSpawnerMixin")
                 || mixin.endsWith("DeviceRedstoneMixin")
