@@ -24,10 +24,12 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  */
 public final class LevelNavigation {
     private record TileKey(int x, int z, long y, long r, long h) {}
+    private record SweepBounds(int x0, int y0, int z0, int x1, int y1, int z1) {}
     private record ColumnKey(int x, int z, int feet, int top) {}
 
     private static final class Cache {
         final Map<TileKey, Boolean> flat = new HashMap<>();
+        final Map<SweepBounds, List<AABB>> sweeps = new HashMap<>();
         final Map<ColumnKey, Boolean> openColumns = new HashMap<>();
         // Hash collisions just expire unrelated certificates. Memory is bounded per simulation thread.
         final long[] chunkRevision = new long[1024];
@@ -38,14 +40,14 @@ public final class LevelNavigation {
         void sync(Level current) {
             long gt = current.getGameTime();
             if (level != current || tick != gt) {
-                flat.clear();
-                openColumns.clear();
+                clear();
                 level = current;
                 tick = gt;
             }
         }
 
         void clear() {
+            sweeps.clear();
             flat.clear();
             openColumns.clear();
         }
@@ -559,10 +561,19 @@ public final class LevelNavigation {
             double maxX = Math.max(x, tx) + radius, maxZ = Math.max(z, tz) + radius;
             if (!loaded(level, minX, minZ, maxX, maxZ)) return null;
             double minY = y - steps * Math.max(1.0, climb) - .05, maxY = y + steps * climb + height;
-            Iterable<VoxelShape> shapes = query(level, new AABB(minX, minY, minZ, maxX, maxY, maxZ));
+            // Multiple slide angles and A* edges often test the same few blocks in a tick.
+            // Cache geometry, not the clearance verdict: every substep still tests its exact swept footprint.
+            var bounds = new SweepBounds(Mth.floor(minX), Mth.floor(minY), Mth.floor(minZ),
+                    Mth.ceil(maxX), Mth.ceil(maxY), Mth.ceil(maxZ));
+            Cache cache = CACHE.get();
+            cache.sync(level);
+            List<AABB> boxes = cache.sweeps.get(bounds);
+            if (boxes != null) return new LandSweep(boxes, radius, height);
+            Iterable<VoxelShape> shapes = query(level, new AABB(bounds.x0, bounds.y0, bounds.z0, bounds.x1, bounds.y1, bounds.z1));
             if (shapes == null) return null;
-            List<AABB> boxes = new ArrayList<>();
+            boxes = new ArrayList<>();
             for (VoxelShape shape : shapes) boxes.addAll(shape.toAabbs());
+            if (cache.sweeps.size() < 512) cache.sweeps.put(bounds, boxes);
             return new LandSweep(boxes, radius, height);
         }
 

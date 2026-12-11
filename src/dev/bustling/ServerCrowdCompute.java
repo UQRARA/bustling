@@ -87,6 +87,8 @@ public final class ServerCrowdCompute {
     private static long serverTick;
     private static int detoursThisTick;
     private static long detourDeadline = Long.MAX_VALUE;
+    private static final long DETOUR_BUDGET_NS = 4_000_000L;
+    private static long detourNanosLeft = DETOUR_BUDGET_NS;
     private static int spawnProbesLeft = Integer.MAX_VALUE;
     private static long spawnDeadline = Long.MAX_VALUE;
     private static double rollingMspt = 16.0;
@@ -652,6 +654,7 @@ public final class ServerCrowdCompute {
         serverTick++;
         detoursThisTick = 0;
         detourDeadline = tickStartNs + 12_000_000L;
+        detourNanosLeft = DETOUR_BUDGET_NS;
         spawnDeadline = tickStartNs + 3_000_000L;
         spawnProbesLeft = 16;
         double dt = 0.05;
@@ -2152,14 +2155,18 @@ public final class ServerCrowdCompute {
         }
 
         a.stuckTicks++;
-        if (a.stuckTicks >= 2 && serverTick >= a.detourCooldown && detoursThisTick < MAX_DETOURS_PER_TICK && System.nanoTime() < detourDeadline) {
+        if (a.stuckTicks >= 2 && serverTick >= a.detourCooldown && detoursThisTick < MAX_DETOURS_PER_TICK
+                && detourNanosLeft > 0 && System.nanoTime() < detourDeadline) {
             detoursThisTick++;
             a.detourCooldown = serverTick + 8 + (a.index & 7);
+            long searchStart = System.nanoTime();
+            long deadline = Math.min(detourDeadline, searchStart + detourNanosLeft);
             int[] visits = {0};
             List<CrowdDetour.Point> path = CrowdDetour.find(new CrowdDetour.Point(a.x, a.y, a.z), targetX, targetZ,
                     (from, tx, tz) -> LevelNavigation.trace(level, row, zones, groundIds,
                             from.x(), from.y(), from.z(), tx, tz, radius, height, row.ground, false, false),
-                    () -> visits[0]++ < 512 && System.nanoTime() < detourDeadline);
+                    () -> visits[0]++ < 512 && System.nanoTime() < deadline);
+            detourNanosLeft -= System.nanoTime() - searchStart;
             if (path.isEmpty() && !a.falling && a.speed == 0 && a.aggroUntil < serverTick
                     && a.hurtUntil < serverTick && overlap == 0) {
                 a.failedDetours = Math.min(3, a.failedDetours + 1);

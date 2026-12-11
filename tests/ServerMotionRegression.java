@@ -58,6 +58,7 @@ final class ServerMotionRegression {
         for (int i=0; i<n; i++) {
             tick.setLong(null,tick.getLong(null)+1);
             field(ServerCrowdCompute.class,"detoursThisTick").setInt(null,0);
+            field(ServerCrowdCompute.class,"detourNanosLeft").setLong(null,4_000_000L);
             step.invoke(null,level,group,List.of(road),List.of(),0L,.05,List.of(player),limit);
         }
     }
@@ -133,6 +134,21 @@ final class ServerMotionRegression {
             level.removeBlock(floor,false);
             if (cell.matches(4.5,90,8.5,11)) throw new AssertionError("server block edit left stale support");
             level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+            // Two paths with the same enclosing grid bounds skim opposite sides of a stone pillar.
+            var pillar = new BlockPos(5,90,9);
+            level.setBlockAndUpdate(pillar,Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pillar.above(),Blocks.STONE.defaultBlockState());
+            double clear = LevelNavigation.trace(level,null,List.of(),java.util.Set.of(),
+                    4.80,90,8.51,4.51,8.80,.30,1.8,true,true,false);
+            double blocked = LevelNavigation.trace(level,null,List.of(),java.util.Set.of(),
+                    4.51,90,8.51,4.80,8.80,.30,1.8,true,true,false);
+            if (!Double.isFinite(clear) || Double.isFinite(blocked))
+                throw new AssertionError("cached sweep lost exact path clearance");
+            level.removeBlock(pillar.above(),false);
+            level.removeBlock(pillar,false);
+            if (!Double.isFinite(LevelNavigation.trace(level,null,List.of(),java.util.Set.of(),
+                    4.51,90,8.51,4.80,8.80,.30,1.8,true,true,false)))
+                throw new AssertionError("removed pillar remained in sweep cache");
         } finally {
             ServerCrowdCompute.setEnabled(level.getServer(), false, level.getServer().createCommandSourceStack());
             radius.setInt(null,saved);
