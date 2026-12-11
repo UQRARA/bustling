@@ -1,4 +1,7 @@
 {
+  "bustling.world.server_compute_local": "单人世界的人流由本地计算。",
+  "bustling.world.ragdoll_local_tip": "在单人世界启用人流受击、倒地和编队战斗。",
+  "bustling.world.ragdoll_local_confirm": "在单人世界开启布娃娃模式？",
   "bustling.world.ragdoll_sync_required": "请先开启服务器同步。",
   "bustling.world.ragdoll_permission": "需要服务器管理权限及服务端布娃娃同步支持。",
   "item.bustling.standard_umbrella": "默认雨伞",

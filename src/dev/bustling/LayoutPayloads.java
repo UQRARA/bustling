@@ -89,7 +89,7 @@ final class LayoutPayloads {
 
     static boolean canSendHit(Minecraft mc) {
         var conn = mc.getConnection();
-        return conn != null && conn.hasChannel(CrowdHitRequest.TYPE);
+        return WorldSystem.serverComputeActive && conn != null && conn.hasChannel(CrowdHitRequest.TYPE);
     }
 
     static void sendClientHit(String dim, String emitterId, int actorIndex, int partOrdinal,
@@ -105,7 +105,7 @@ final class LayoutPayloads {
 
     static boolean canSendStrike(Minecraft mc) {
         var conn = mc != null ? mc.getConnection() : null;
-        return conn != null && conn.hasChannel(CrowdStrikeRequest.TYPE);
+        return WorldSystem.serverComputeActive && conn != null && conn.hasChannel(CrowdStrikeRequest.TYPE);
     }
 
     static void sendWalkerStrike(String dim, String emitterId, int actorIndex, int targetEntityId,
@@ -120,7 +120,7 @@ final class LayoutPayloads {
 
     static boolean canSendGunFx(Minecraft mc) {
         var conn = mc != null ? mc.getConnection() : null;
-        return conn != null && conn.hasChannel(CrowdGunFxRequest.TYPE);
+        return WorldSystem.serverComputeActive && conn != null && conn.hasChannel(CrowdGunFxRequest.TYPE);
     }
 
     static void sendWalkerGunFx(String dim, String emitterId, int actorIndex,
@@ -147,6 +147,8 @@ final class LayoutPayloads {
         }
 
         static void onComputeState(boolean enabled) {
+            WorldClient.refreshWorldMode();
+            if (WorldSystem.localWorld) return;
             var conn = net.minecraft.client.Minecraft.getInstance().getConnection();
             enabled = enabled && conn != null && conn.hasChannel(CrowdComputeSync.TYPE);
             WorldSystem.serverComputeActive = enabled;
@@ -206,7 +208,7 @@ final class LayoutPayloads {
                         + " idx=" + payload.actorIndex() + " attacker=" + payload.attackerEntityId()
                         + " hp=" + payload.newHp() + " fatal=" + payload.fatal());
             }
-            if (WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedHit(payload);
+            if (WorldSystem.serverComputeActive && WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedHit(payload);
         }
 
         static void onGunFxBroadcast(CrowdGunFxBroadcast payload) {
@@ -214,7 +216,7 @@ final class LayoutPayloads {
                 System.out.println("[Bustling-Debug] Client recv CrowdGunFxBroadcast id=" + payload.emitterId()
                         + " idx=" + payload.actorIndex());
             }
-            if (WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedGunFx(payload);
+            if (WorldSystem.serverComputeActive && WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedGunFx(payload);
         }
     }
 

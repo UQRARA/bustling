@@ -121,7 +121,7 @@ public final class WorldItems {
                 .requires(ServerCrowdCompute::hasPermission)
                 .then(Commands.literal("on").executes(ctx -> {
                     ServerCrowdCompute.setEnabled(ctx.getSource().getServer(), true, ctx.getSource());
-                    return 1;
+                    return ServerCrowdCompute.isEnabled() ? 1 : 0;
                 }))
                 .then(Commands.literal("off").executes(ctx -> {
                     ServerCrowdCompute.setEnabled(ctx.getSource().getServer(), false, ctx.getSource());

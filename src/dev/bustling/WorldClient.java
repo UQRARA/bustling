@@ -38,6 +38,7 @@ public final class WorldClient {
         WorldHooks.openDiffuser = DiffuserScreen::open;
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::scroll);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientTickEvent.Pre event) -> refreshWorldMode());
         NeoForge.EVENT_BUS.addListener(ClientToolInput::tick);
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogin);
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogout);
@@ -70,12 +71,19 @@ public final class WorldClient {
         CrowdNavigation.perfTickHook = ModPerfHud::addCpuTickNs;
     }
 
+    static void refreshWorldMode() {
+        Minecraft mc = Minecraft.getInstance();
+        WorldSystem.setLocalWorld(mc.level != null && ServerCrowdCompute.localWorld(mc.getSingleplayerServer()));
+    }
+
     private static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
+        refreshWorldMode();
         ClientCrowdStore.resetSession();
         ClientCrowdStore.openWorld(Minecraft.getInstance());
         ClientSkinPacks.reload();
     }
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        WorldSystem.setLocalWorld(false);
         WorldSystem.serverComputeActive = false;
         WorldSystem.applyRagdollState(false, false);
         CrowdNavigation.savePersistentState();

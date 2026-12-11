@@ -16,6 +16,8 @@ public final class EnvironmentPopulationRegression {
         }
         if (args.length != 0) {
             WorldSystem.load();
+            WorldSystem.setLocalWorld(true);
+            require(WorldSystem.ragdollCombat && !WorldSystem.serverComputeActive, "local ragdolls survive restart");
             require(UmbrellaStyle.percent == 73 && UmbrellaStyle.palette().equals("navy,plum"), "umbrella settings survived restart");
             require(!WorldSystem.environmentEnabled, "disabled setting survived restart");
             require(WorldSystem.navigationBudget == 4 && WorldSystem.footsteps && !WorldSystem.showEquipment, "render preferences survive restart");
@@ -25,7 +27,35 @@ public final class EnvironmentPopulationRegression {
         activityLimit();
         curves();
         allocation();
+        ragdollModes();
         System.out.println("PASS daylight and weather curves, easing, local caps and settings");
+    }
+
+    private static void ragdollModes() {
+        int[] requests = {0};
+        WorldSystem.onRagdollCombatToggled = enabled -> requests[0]++;
+        WorldSystem.setLocalWorld(true);
+        WorldSystem.setRagdollCombat(true);
+        WorldSystem.applyRagdollState(false, false);
+        require(WorldSystem.ragdollCombat && !WorldSystem.serverComputeActive && requests[0] == 0,
+                "local ragdolls ignore server state and send no toggle");
+        WorldSystem.setRagdollCombat(false);
+        require(!WorldSystem.ragdollCombat, "local toggle disables immediately");
+        WorldSystem.setRagdollCombat(true);
+        WorldSystem.setLocalWorld(false);
+        WorldSystem.setRagdollCombat(true);
+        require(!WorldSystem.ragdollCombat && requests[0] == 0, "joining multiplayer clears local combat");
+        WorldSystem.serverComputeActive = true;
+        WorldSystem.applyRagdollState(false, true);
+        WorldSystem.setRagdollCombat(true);
+        require(!WorldSystem.ragdollCombat && requests[0] == 1, "shared toggle waits for server acknowledgement");
+        WorldSystem.applyRagdollState(true, false);
+        WorldSystem.setRagdollCombat(false);
+        require(WorldSystem.ragdollCombat && requests[0] == 1, "shared permission is enforced");
+        WorldSystem.serverComputeActive = false;
+        WorldSystem.applyRagdollState(false, false);
+        WorldSystem.setLocalWorld(true);
+        require(WorldSystem.ragdollCombat && !WorldSystem.serverComputeActive, "singleplayer restores local setting");
     }
 
     private static void umbrellas() {

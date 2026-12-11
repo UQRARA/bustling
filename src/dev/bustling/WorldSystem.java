@@ -42,6 +42,8 @@ public final class WorldSystem {
     public static boolean ragdollCombat = false;
     public static boolean ragdollDismember;
     static boolean mayManageRagdolls;
+    static boolean localWorld;
+    private static boolean localRagdolls;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
     public static final double DEFAULT_STANDING_FRACTION = .35;
@@ -173,6 +175,7 @@ public final class WorldSystem {
             try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
                 p.load(reader);
                 enabled = bool(p, "enabled", enabled);
+                localRagdolls = bool(p, "localRagdolls", false);
                 useEmitterCounts = bool(p, "useEmitterCounts", useEmitterCounts);
                 shadows = bool(p, "shadows", shadows);
                 activeEnabled = bool(p, "activeEnabled", activeEnabled);
@@ -236,13 +239,30 @@ public final class WorldSystem {
     }
 
     public static void setRagdollCombat(boolean value) {
-        if (serverComputeActive && mayManageRagdolls && onRagdollCombatToggled != null)
+        if (localWorld) {
+            localRagdolls = value;
+            applyCombat(value);
+            save();
+        } else if (serverComputeActive && mayManageRagdolls && onRagdollCombatToggled != null) {
             onRagdollCombatToggled.accept(value);
+        }
     }
 
     static void applyRagdollState(boolean value, boolean mayManage) {
-        mayManageRagdolls = mayManage;
-        boolean active = serverComputeActive && value;
+        if (localWorld) return;
+        mayManageRagdolls = serverComputeActive && mayManage;
+        applyCombat(serverComputeActive && value);
+    }
+
+    static void setLocalWorld(boolean local) {
+        if (localWorld == local) return;
+        localWorld = local;
+        serverComputeActive = false;
+        mayManageRagdolls = false;
+        applyCombat(local && localRagdolls);
+    }
+
+    private static void applyCombat(boolean active) {
         boolean disabling = ragdollCombat && !active;
         ragdollDismember = ragdollCombat = active;
         if (disabling && onRagdollDisabled != null) onRagdollDisabled.run();
@@ -290,6 +310,8 @@ public final class WorldSystem {
         navigationBudget = 1;
         footsteps = false;
         showEquipment = true;
+        localRagdolls = false;
+        if (localWorld) applyCombat(false);
         DISABLED_COMPAT.clear();
         standingFraction = DEFAULT_STANDING_FRACTION;
         ENVIRONMENT_PERCENT.clear();
@@ -322,6 +344,7 @@ public final class WorldSystem {
                 + "# Local collision budget multiplier: 1..4. Higher settings use more CPU.\n"
                 + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
                 + "worldSystem.footsteps=" + stored.footsteps + "\n"
+                + "worldSystem.localRagdolls=" + localRagdolls + "\n"
                 + "worldSystem.showEquipment=" + showEquipment + "\n"
                 + "worldSystem.disabledCompat=" + String.join(",", DISABLED_COMPAT) + "\n"
                 + "tool.hiddenLayoutTypes=" + LayoutFilter.hidden() + "\n"

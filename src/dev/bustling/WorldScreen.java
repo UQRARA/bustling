@@ -305,8 +305,10 @@ public final class WorldScreen extends UiScreen {
             syncLocks();
             return;
         }
-        minecraft.setScreen(new TwoStepConfirmScreen(this, TwoStepConfirmScreen.Mode.RAGDOLL, () -> {
-            WorldSystem.setRagdollCombat(true);
+        boolean local = WorldSystem.localWorld;
+        var mode = local ? TwoStepConfirmScreen.Mode.LOCAL_RAGDOLL : TwoStepConfirmScreen.Mode.RAGDOLL;
+        minecraft.setScreen(new TwoStepConfirmScreen(this, mode, () -> {
+            if (WorldSystem.localWorld == local) WorldSystem.setRagdollCombat(true);
             syncLocks();
         }));
     }
@@ -346,10 +348,11 @@ public final class WorldScreen extends UiScreen {
         String countReason = locked ? presetReason : tr("world.original_locked");
         totalValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
         standingValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
-        ragdollButton.lock(!WorldSystem.serverComputeActive || !WorldSystem.mayManageRagdolls,
+        ragdollButton.tip(tr(WorldSystem.localWorld ? "world.ragdoll_local_tip" : "world.ragdoll_tip"));
+        ragdollButton.lock(!WorldSystem.localWorld && (!WorldSystem.serverComputeActive || !WorldSystem.mayManageRagdolls),
                 tr(WorldSystem.serverComputeActive ? "world.ragdoll_permission" : "world.ragdoll_sync_required"));
         if (serverComputeButton != null) {
-            serverComputeButton.lock(false, null);
+            serverComputeButton.lock(WorldSystem.localWorld, tr("world.server_compute_local"));
         }
     }
 
