@@ -1,5 +1,6 @@
 package dev.bustling;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -235,7 +236,9 @@ public final class ServerCrowdCompute {
         long emptyTicks;
         final Map<UUID, CrowdSyncTracker> viewers = new HashMap<>();
         final Set<UUID> syncedPlayers = new HashSet<>();
-        final Map<Long, ServerActor> walkingBuckets = new HashMap<>();
+        // Packed X/Z coordinates have strongly correlated halves along rows and diagonals.
+        // Mix the whole 64-bit key and avoid boxing each of the nine lookups per walker.
+        final Long2ObjectOpenHashMap<ServerActor> walkingBuckets = new Long2ObjectOpenHashMap<>();
         final Map<Integer, ServerActor> actors = new HashMap<>();
         final List<ServerTeam> teams = new ArrayList<>();
         final Map<Integer, Float> hp = new HashMap<>();
