@@ -1,0 +1,8 @@
+newmtl cloth
+Kd 1 1 1
+map_Kd minecraft:block/white_wool
+neoforge_TintIndex 0
+
+newmtl wood
+Kd 1 1 1
+map_Kd minecraft:block/stripped_spruce_log

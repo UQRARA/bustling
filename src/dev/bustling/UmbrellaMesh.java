@@ -1,7 +1,6 @@
 package dev.bustling;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.Sheets;
@@ -9,31 +8,32 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.model.ModelResourceLocation;
 import org.joml.Quaternionf;
 
-/** The same baked cubes and block-atlas lighting as a vanilla held item. */
+/** Both baked parts share the shaft axis and hub of the source model. */
 final class UmbrellaMesh {
+    private static final float OPEN_SHAFT_LENGTH = 1.02f;
     static final ModelResourceLocation CANOPY = RainGearItem.STANDARD_UMBRELLA.modelPart("canopy");
     static final ModelResourceLocation HANDLE = RainGearItem.STANDARD_UMBRELLA.modelPart("handle");
 
     static void draw(PoseStack pose, MultiBufferSource buffers, int light, CrowdUmbrellas.State state, float offsetX, float offsetZ) {
         float open = state.blend;
-        float top = -.30f - .82f * open;
-        float width = .08f + 1.44f * open;
+        float length = .30f + (OPEN_SHAFT_LENGTH - .30f) * open;
+        float width = OPEN_SHAFT_LENGTH * (.06f + .94f * open);
         float dx = offsetX * open, dz = offsetZ * open;
+        float axisLength = (float)Math.sqrt(dx * dx + length * length + dz * dz);
         pose.pushPose();
         try {
-            pose.translate(dx, top, dz);
-            pose.mulPose(Axis.XP.rotationDegrees(180));
-            pose.scale(width, 1, width);
+            pose.mulPose(new Quaternionf().rotationTo(0, 1, 0, dx / axisLength, -length / axisLength, dz / axisLength));
+            pose.pushPose();
+            try {
+                pose.scale(OPEN_SHAFT_LENGTH, length, OPEN_SHAFT_LENGTH);
+                pose.translate(-.5, 0, -.5);
+                render(HANDLE, pose, buffers, light, 0xffffff);
+            } finally { pose.popPose(); }
+
+            pose.translate(0, length, 0);
+            pose.scale(width, OPEN_SHAFT_LENGTH, width);
             pose.translate(-.5, -1, -.5);
             render(CANOPY, pose, buffers, light, state.rgb);
-        } finally { pose.popPose(); }
-        float length = (float)Math.sqrt(dx * dx + top * top + dz * dz);
-        pose.pushPose();
-        try {
-            pose.mulPose(new Quaternionf().rotationTo(0, 1, 0, dx / length, top / length, dz / length));
-            pose.scale(.75f, length, .75f);
-            pose.translate(-.5, -.06, -.5);
-            render(HANDLE, pose, buffers, light, 0xffffff);
         } finally { pose.popPose(); }
     }
 
