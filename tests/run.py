@@ -67,5 +67,7 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     str(here/"ServerIsolation.java"), str(original)], check=True)
     game_cp = join([loose, original, (loose/"test-runtime.classpath").read_text()])
     subprocess.run(["java", "-jar", str(tooling/"ecj.jar"), "-21", "-proc:none", "-nowarn",
-                    "-cp", game_cp, "-d", str(root), str(here/"CrowdWireRegression.java")], check=True)
+                    "-cp", game_cp, "-d", str(root), str(here/"CrowdWireRegression.java"),
+                    str(here/"SnapshotPlaybackRegression.java")], check=True)
     subprocess.run(["java", "-cp", join([root, game_cp]), "dev.bustling.CrowdWireRegression"], cwd=root, check=True)
+    subprocess.run(["java", "-cp", join([root, game_cp]), "dev.bustling.SnapshotPlaybackRegression"], cwd=root, check=True)

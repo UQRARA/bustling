@@ -17,6 +17,8 @@ public abstract class DeviceLifecycleMixin {
     private void bustling$trackSpawnerReplacement(BlockPos pos, BlockState next, boolean moving,
                                                   CallbackInfoReturnable<BlockState> callback) {
         BlockState previous = callback.getReturnValue();
+        if (previous != null && previous != next && ((LevelChunk)(Object)this).getLevel() instanceof ServerLevel changed)
+            dev.bustling.LevelNavigation.blockChanged(changed, pos);
         if (previous != null && !next.is(Blocks.SPAWNER) && previous.is(Blocks.SPAWNER)
                 && ((LevelChunk)(Object)this).getLevel() instanceof ServerLevel level) {
             DeviceBlocks.replaced(level, pos);

@@ -22,13 +22,16 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * Shared client/server Level terrain settlement, gravity, water, collision-sweep, and path-tracing engine.
  * Matches CrowdNavigation geometry and physics with zero client-only class dependencies.
  */
-final class LevelNavigation {
+public final class LevelNavigation {
     private record TileKey(int x, int z, long y, long r, long h) {}
     private record ColumnKey(int x, int z, int feet, int top) {}
 
     private static final class Cache {
         final Map<TileKey, Boolean> flat = new HashMap<>();
         final Map<ColumnKey, Boolean> openColumns = new HashMap<>();
+        // Hash collisions just expire unrelated certificates. Memory is bounded per simulation thread.
+        final long[] chunkRevision = new long[1024];
+        long revision;
         Level level;
         long tick = Long.MIN_VALUE;
 
@@ -55,7 +58,59 @@ final class LevelNavigation {
     static void releaseCache() { CACHE.remove(); }
 
     static void invalidateCaches() {
-        CACHE.get().clear();
+        Cache cache = CACHE.get();
+        cache.clear();
+        cache.revision++;
+        java.util.Arrays.fill(cache.chunkRevision, cache.revision);
+    }
+
+    private static int chunkSlot(int cx, int cz) { return (cx * 31 + cz * 137) & 1023; }
+
+    public static void blockChanged(ServerLevel level, BlockPos pos) {
+        if (!ServerCrowdCompute.isEnabled() || !level.getServer().isSameThread()) return;
+        Cache cache = CACHE.get();
+        if (cache.level == level) cache.clear();
+        long revision = ++cache.revision;
+        // Include body clearance in neighbouring chunks when a wall or door touches the border.
+        for (int cx = (pos.getX()-3)>>4; cx <= (pos.getX()+3)>>4; cx++)
+            for (int cz = (pos.getZ()-3)>>4; cz <= (pos.getZ()+3)>>4; cz++)
+                cache.chunkRevision[chunkSlot(cx, cz)] = revision;
+    }
+
+    static void chunkUnloaded(net.neoforged.neoforge.event.level.ChunkEvent.Unload event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !ServerCrowdCompute.isEnabled()) return;
+        var pos = event.getChunk().getPos();
+        Cache cache = CACHE.get();
+        if (cache.level == level) cache.clear();
+        long stamp = ++cache.revision;
+        for (int cx = pos.x - 1; cx <= pos.x + 1; cx++)
+            for (int cz = pos.z - 1; cz <= pos.z + 1; cz++)
+                cache.chunkRevision[chunkSlot(cx, cz)] = stamp;
+    }
+
+    static final class StandingCell {
+        int bx, by, bz, slot;
+        double x, y, z;
+        boolean water, flatCell;
+        long version, expires = Long.MIN_VALUE;
+
+        boolean sameColumn(double px, double pz) { return bx == Mth.floor(px) && bz == Mth.floor(pz); }
+
+        boolean matches(double px, double py, double pz, long tick) {
+            return tick < expires && py == y && sameColumn(px, pz) && (flatCell || px == x && pz == z)
+                    && version == CACHE.get().chunkRevision[slot];
+        }
+
+        void remember(ServerLevel level, double px, double py, double pz, boolean wet, double r, double h,
+                      long tick, int index) {
+            x = px; y = py; z = pz;
+            bx = Mth.floor(x); by = Mth.floor(y); bz = Mth.floor(z);
+            slot = chunkSlot(bx >> 4, bz >> 4);
+            water = wet;
+            flatCell = !wet && by == py && dryFloor(level, bx+.5, py, bz+.5, bx+.5, bz+.5, r+.5, h);
+            version = CACHE.get().chunkRevision[slot];
+            expires = tick + 12 + (index & 7);
+        }
     }
 
     static double actorRadius(CrowdData.Emitter row) {
