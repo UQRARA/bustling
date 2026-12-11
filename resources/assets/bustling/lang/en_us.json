@@ -1,4 +1,7 @@
 {
+  "bustling.world.server_compute_local": "Singleplayer uses local crowd simulation.",
+  "bustling.world.ragdoll_local_tip": "Enable hits, falls, and formation combat in singleplayer.",
+  "bustling.world.ragdoll_local_confirm": "Enable ragdoll combat in singleplayer?",
   "bustling.world.ragdoll_sync_required": "Enable server sync first.",
   "bustling.world.ragdoll_permission": "Requires server permission and support for shared ragdoll settings.",
   "item.bustling.standard_umbrella": "Standard Umbrella",

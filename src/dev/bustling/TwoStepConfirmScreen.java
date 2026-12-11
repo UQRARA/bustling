@@ -11,6 +11,7 @@ import net.minecraft.util.FormattedCharSequence;
 /** Two-step confirmation modal for Client Ragdoll Combat and Server Compute toggles. */
 final class TwoStepConfirmScreen extends Screen {
     enum Mode {
+        LOCAL_RAGDOLL("world.ragdoll", "world.ragdoll_step1_on", "world.ragdoll_perf_warn", "world.ragdoll_local_confirm", 0xffe8a962),
         RAGDOLL("world.ragdoll", "world.ragdoll_step1_on", "world.ragdoll_perf_warn", "world.ragdoll_step2_on", 0xffe8a962),
         SERVER_COMPUTE("world.server_compute", "world.server_compute_step1", "world.server_compute_perf_warn", "world.server_compute_step2", 0xffff7a6b);
 

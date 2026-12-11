@@ -386,6 +386,10 @@ public final class ServerCrowdCompute {
         return server.getWorldPath(LevelResource.ROOT).resolve("data/bustling-servercompute.txt");
     }
 
+    static boolean localWorld(MinecraftServer server) {
+        return server != null && !server.isDedicatedServer() && !server.isPublished();
+    }
+
     private static boolean loadFlag(MinecraftServer server) {
         activeCalcRadius = DEFAULT_ACTIVE_RADIUS;
         ragdollsEnabled = false;
@@ -402,7 +406,7 @@ public final class ServerCrowdCompute {
                     } catch (NumberFormatException ignored) {}
                 }
             }
-            boolean sync = raw.lines().anyMatch(line -> line.trim().equals("enabled=true"));
+            boolean sync = !localWorld(server) && raw.lines().anyMatch(line -> line.trim().equals("enabled=true"));
             ragdollsEnabled = sync && raw.lines().anyMatch(line -> line.trim().equals("ragdolls=true"));
             return sync;
         } catch (IOException | RuntimeException ignored) {
@@ -457,6 +461,10 @@ public final class ServerCrowdCompute {
 
     static void setEnabled(MinecraftServer server, boolean next, CommandSourceStack source) {
         if (server == null) return;
+        if (next && localWorld(server)) {
+            source.sendFailure(Component.translatable("bustling.world.server_compute_local"));
+            return;
+        }
         if (!next && enabled) {
             notifyAllUnload(server);
         }
