@@ -63,6 +63,7 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerStarting);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerStopped);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerTick);
+        NeoForge.EVENT_BUS.addListener(LevelNavigation::chunkUnloaded);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onExplosionDetonate);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onEntityJoinLevel);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onLivingDamage);

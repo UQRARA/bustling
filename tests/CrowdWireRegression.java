@@ -85,7 +85,28 @@ class CrowdWireRegression {
         }
         System.out.println("121 actors/3 groups/20 ticks; idle=" + idlePercent + "%; mixed distance=" + distant + "; bytes=" + bytes);
     }
+    private static void playback() {
+        for (int hz : new int[]{20, 10, 5}) {
+            var clock = new SnapshotMotion();
+            double spacing = 1d / hz;
+            long gap = Math.round(spacing * 1e9);
+            long now = 1_000_000_000L;
+            for (int i=0; i<20; i++) {
+                double duration = clock.update(now, now+gap, 3 * spacing, 0, 3, 3);
+                check(Math.abs(duration-spacing)<1e-6 && Math.abs(clock.vx-3)<1e-6, "cadence at "+hz+" Hz");
+                now += gap;
+            }
+            double delayed = clock.update(now, now + gap + 80_000_000, spacing * 3, 0, 3, 3);
+            check(delayed > spacing && SnapshotMotion.predictionTime(.05)>0, "late packet froze the pose");
+            check(SnapshotMotion.predictionTime(2)==SnapshotMotion.predictionTime(.15), "unbounded dead reckoning");
+            clock.update(now+gap, now+2*gap, 0,0,0,3);
+            check(clock.vx==0 && clock.vz==0, "explicit stop kept drifting");
+        }
+        System.out.println("PASS snapshot interpolation at 20/10/5 Hz, jitter, bounded extrapolation and explicit stops");
+    }
+
     public static void main(String[] args) {
+        playback();
         scheduling();
         quantization();
         sampleTraffic(0,false);

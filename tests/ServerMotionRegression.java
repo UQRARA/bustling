@@ -94,6 +94,52 @@ final class ServerMotionRegression {
         if(x()<9) throw new AssertionError("walker stayed stuck after opening was cleared");
     }
 
+    void lod() throws ReflectiveOperationException {
+        var radius = field(ServerCrowdCompute.class, "activeCalcRadius");
+        int saved = radius.getInt(null);
+        long start = tick.getLong(null);
+        try {
+            radius.setInt(null, 96);
+            var period = ServerCrowdCompute.class.getDeclaredMethod("simulationPeriod", List.class, actorType);
+            period.setAccessible(true);
+            for (double distance : new double[]{28, 28.01, 52, 52.01, 96, 96.01}) {
+                player.setPos(x() - distance, 90, 9.2);
+                int expected = distance <= 28 ? 1 : distance <= 52 ? 2 : distance <= 96 ? 4 : 0;
+                if ((int)period.invoke(null, List.of(player),actor) != expected)
+                    throw new AssertionError("incorrect LOD at " + distance);
+            }
+            for (int tier : new int[]{1,2,4}) {
+                tick.setLong(null, 100);
+                field(actorType,"x").setDouble(actor,5.5);
+                field(actorType,"z").setDouble(actor,9.2);
+                field(actorType,"roadProgress").setDouble(actor,3);
+                field(actorType,"lastStep").setLong(actor,100);
+                player.setPos(5.5-(tier == 1 ? 0 : tier == 2 ? 38 : 65),90,9.2);
+                int moves = 0;
+                for (int i=0; i<20; i++) {
+                    double oldX=x();
+                    advance(1,1);
+                    if (x()!=oldX) moves++;
+                }
+                if (moves!=20/tier || Math.abs(x()-6.9)>.015)
+                    throw new AssertionError("LOD "+tier+" moved "+moves+" times, ended at "+x());
+            }
+            var cell = new LevelNavigation.StandingCell();
+            ServerCrowdCompute.setEnabled(level.getServer(), true, level.getServer().createCommandSourceStack());
+            cell.remember(level, 4.5,90,8.5,false,.3,1.8,10,0);
+            if (!cell.matches(4.6,90,8.5,11) || cell.matches(5.6,90,8.5,11) || cell.matches(4.5,90,8.5,32))
+                throw new AssertionError("floor cache cell or TTL incorrect");
+            var floor = new BlockPos(4,89,8);
+            level.removeBlock(floor,false);
+            if (cell.matches(4.5,90,8.5,11)) throw new AssertionError("server block edit left stale support");
+            level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        } finally {
+            ServerCrowdCompute.setEnabled(level.getServer(), false, level.getServer().createCommandSourceStack());
+            radius.setInt(null,saved);
+            tick.setLong(null,start);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     void modes() throws ReflectiveOperationException {
         var server = level.getServer();
