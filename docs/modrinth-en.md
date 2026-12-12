@@ -20,6 +20,6 @@ Bustling adds pedestrian traffic to Minecraft. Draw a route along a station plat
 
 ## Multiplayer
 
-The server shares layouts. With local simulation, walkers can be in different places on different screens. For shared positions, see the [NeoForge server development branch](https://github.com/UQRARA/bustling/tree/server-neoforge-1.21.1). Install the same 0.2.0 build from that branch on both the client and the server.
+The server shares layouts. With local simulation, walkers can be in different places on different screens. For shared positions, see the [NeoForge 1.21.1 multiplayer beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.1). Back up your world and install the same 0.2.0 JAR on the server and participating clients. An administrator can enable shared positions with `/bustling servercompute on`. Ragdolls are optional and require synchronization in multiplayer.
 
 This guide covers Minecraft Java Edition 1.21.1 with NeoForge 21.1.x. Check each 1.20.1 release for its own feature set. The Fabric port follows the Beta 27 feature set.
