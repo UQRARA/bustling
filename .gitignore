@@ -9,3 +9,12 @@ __pycache__/
 .idea/
 .vscode/
 .gradle/
+
+# Local game instances, logs and development artifacts
+/run/
+/logs/
+/crash-reports/
+*.log
+*.pyc
+.DS_Store
+Thumbs.db
