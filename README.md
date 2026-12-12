@@ -15,15 +15,21 @@
 
 Bustling 为街道、车站和建筑群添加可编辑的人流。你可以让乘客沿站台行走，让游客在摊位前停留，也可以用红石控制一处入口的人数。默认的人流由客户端模拟和绘制，无需为每个行人生成一个原版实体。
 
-## 选择版本
+## 当前分支 · NeoForge 1.21.1 联机开发版
+
+本分支提供可选的服务端人流模拟、新版设置界面和雨具行为。单人世界仍可独立运行。服务器开启位置同步后，客户端会在相邻快照间平滑播放移动。布娃娃由另一个开关控制。
+
+**开发构建沿用 0.18.0 版本号。** 下面的发行包对应已发布版本，未包含本分支的最新修改。请按[构建步骤](docs/build.md)从当前分支生成 JAR，在客户端和服务器上安装同一份文件。
+
+[启动同步与查看性能](docs/server.md) · [运行双端回归](docs/build.md) · [返回主分支](https://github.com/UQRARA/bustling)
+
+## 已发布版本
 
 | Minecraft Java 版 | 加载器 | 发行包 | 源码 |
 | --- | --- | --- | --- |
 | 1.21.1 | NeoForge 21.1.x | [下载 0.18.0](https://github.com/UQRARA/bustling/releases/tag/v0.18.0) | [main](https://github.com/UQRARA/bustling/tree/main) |
 | 1.20.1 | Forge 47.3.0 至 47.x | [下载 Forge 版](https://github.com/UQRARA/bustling/releases/tag/v0.18.0-forge-1.20.1) | [forge-1.20.1](https://github.com/UQRARA/bustling/tree/forge-1.20.1) |
 | 1.20.1 | Fabric（Beta 27 功能基线） | [下载 Fabric 版](https://github.com/UQRARA/bustling/releases/tag/v0.18.0-fabric-1.20.1) | [fabric-1.20.1](https://github.com/UQRARA/bustling/tree/fabric-1.20.1) |
-
-**联机测试**　需要让多位玩家看到相同行人位置时，请看 [NeoForge 1.21.1 服务端开发分支](https://github.com/UQRARA/bustling/tree/server-neoforge-1.21.1)。该分支沿用 0.18.0 版本号，包含新版设置界面和位置同步改动。联调时请在两端使用同一份开发构建。
 
 ## 试着布置一座车站
 
