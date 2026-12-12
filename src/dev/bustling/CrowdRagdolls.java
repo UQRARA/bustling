@@ -278,7 +278,15 @@ public final class CrowdRagdolls {
 
     private record DeathSite(double x, double y, double z) {}
     private record BulletTrace(Vec3 pos, int seenTicks, Set<Object> hitTargets) {}
-    private record PendingShot(Vec3 eye, Vec3 dir, long gameTime, boolean explosive) {}
+    private static final class PendingShot {
+        final Vec3 eye, dir;
+        final long gameTime;
+        boolean checked, resolved;
+        PendingShot(Vec3 eye, Vec3 dir, long gameTime) {
+            this.eye = eye; this.dir = dir; this.gameTime = gameTime;
+        }
+    }
+    private static final Object ALREADY_RESOLVED = new Object();
     private record MuzzleFlashFx(double x, double y, double z, ResourceLocation texture, float scale, float rotDeg, long expiresMs) {}
 
     private static final List<Ragdoll> RAGDOLLS = new ArrayList<>();
@@ -423,7 +431,8 @@ public final class CrowdRagdolls {
         Minecraft mc = Minecraft.getInstance();
         if (!combatActive() || mc.level == null || mc.player == null) {
             if (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty()
-                    || !DEAD_DAY.isEmpty() || !HEALTH.isEmpty() || !DEAD_SITES.isEmpty()) {
+                    || !DEAD_DAY.isEmpty() || !HEALTH.isEmpty() || !DEAD_SITES.isEmpty()
+                    || !PENDING_SHOTS.isEmpty() || !BULLETS.isEmpty()) {
                 clear();
             }
             return;
@@ -449,7 +458,10 @@ public final class CrowdRagdolls {
 
         if (!WorldSystem.isCompatDisabled("tacz")) {
             sweepTaczBullets(mc);
-            flushPendingCloseShots(mc);
+            flushPendingShots(mc);
+        } else {
+            BULLETS.clear();
+            PENDING_SHOTS.clear();
         }
         if (!WorldSystem.isCompatDisabled("sable")) {
             sweepSableCollisions(mc);
@@ -2727,7 +2739,7 @@ public final class CrowdRagdolls {
             if (shooter != mc.player) return;
             Vec3 eye = mc.player.getEyePosition();
             Vec3 dir = mc.player.getViewVector(1f).normalize();
-            PENDING_SHOTS.addLast(new PendingShot(eye, dir, mc.level.getGameTime(), false));
+            PENDING_SHOTS.addLast(new PendingShot(eye, dir, mc.level.getGameTime()));
             while (PENDING_SHOTS.size() > 16) PENDING_SHOTS.removeFirst();
         } catch (ReflectiveOperationException | RuntimeException ignored) {}
     }
@@ -2747,6 +2759,10 @@ public final class CrowdRagdolls {
             BulletTrace trace = BULLETS.get(bullet.getId());
             Vec3 prev = trace != null ? trace.pos() : new Vec3(bullet.xo, bullet.yo, bullet.zo);
             Set<Object> hits = trace != null ? trace.hitTargets() : new HashSet<>();
+            if (trace == null) {
+                if (bullet.xo == 0 && bullet.yo == 0 && bullet.zo == 0) prev = bullet.position();
+                firstSegment(mc,bullet,prev,end,hits);
+            }
             sweepBulletSegment(mc, bullet, prev, end, hits);
             if (taczApi.bulletExplosion.getBoolean(bullet)) {
                 float rad = taczApi.bulletExplosionRadius.getFloat(bullet);
@@ -2766,7 +2782,6 @@ public final class CrowdRagdolls {
     private static void sweepTaczBullets(Minecraft mc) {
         if (taczApi == null) return;
         Set<Integer> liveIds = new HashSet<>();
-        boolean sawNewLocalBullet = false;
         for (Entity entity : mc.level.entitiesForRendering()) {
             if (!taczApi.bulletClass.isInstance(entity) || !entity.isAlive() || !localProjectile(mc, entity)
                     || TaczEquipment.isVisualBullet(entity)) continue;
@@ -2777,11 +2792,11 @@ public final class CrowdRagdolls {
             Vec3 prev;
             Set<Object> hits;
             if (existing == null) {
-                sawNewLocalBullet = true;
                 Vec3 start = entity.xo == 0 && entity.yo == 0 && entity.zo == 0
                         ? curr.subtract(entity.getDeltaMovement()) : new Vec3(entity.xo, entity.yo, entity.zo);
                 prev = start.distanceToSqr(curr) > 0.01 ? start : curr.subtract(entity.getDeltaMovement());
                 hits = new HashSet<>();
+                firstSegment(mc,entity,prev,curr,hits);
             } else {
                 prev = existing.pos();
                 hits = existing.hitTargets();
@@ -2791,30 +2806,57 @@ public final class CrowdRagdolls {
             }
             BULLETS.put(id, new BulletTrace(curr, existing == null ? 0 : existing.seenTicks() + 1, hits));
         }
-        if (sawNewLocalBullet) PENDING_SHOTS.clear();
         BULLETS.keySet().removeIf(id -> !liveIds.contains(id));
     }
 
-    private static void flushPendingCloseShots(Minecraft mc) {
+    // A local entity may first appear several ticks after its event. Match only its own
+    // pending contact, preserving the rest of the queue and the initial unobserved segment.
+    private static void firstSegment(Minecraft mc, Entity entity, Vec3 previous, Vec3 current, Set<Object> hits) {
         long now = mc.level.getGameTime();
-        while (!PENDING_SHOTS.isEmpty()) {
-            PendingShot shot = PENDING_SHOTS.peekFirst();
-            if (now - shot.gameTime() < 1) break;
-            PENDING_SHOTS.removeFirst();
-            double range = 8.0;
-            Vec3 end = shot.eye().add(shot.dir().scale(range));
-            BlockHitResult blockHit = mc.level.clip(new ClipContext(shot.eye(), end,
-                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+        for (var it = PENDING_SHOTS.iterator(); it.hasNext();) {
+            var pending = it.next();
+            long age = now - pending.gameTime;
+            if (age < 0 || age > 10) continue;
+            Vec3 delta = current.subtract(pending.eye);
+            if (delta.lengthSqr() > 1 && delta.normalize().dot(pending.dir) < .95) continue;
+            it.remove();
+            if (pending.resolved) hits.add(ALREADY_RESOLVED);
+            if (previous.distanceToSqr(pending.eye) > .25 && !pending.resolved)
+                sweepBulletSegment(mc,entity,pending.eye,previous,hits);
+            return;
+        }
+    }
+
+    private static void flushPendingShots(Minecraft mc) {
+        long now = mc.level.getGameTime();
+        for (var it = PENDING_SHOTS.iterator(); it.hasNext();) {
+            PendingShot shot = it.next();
+            long age = now - shot.gameTime;
+            if (age < 0 || age > 10) { it.remove(); continue; }
+            if (shot.checked || age < 3) continue;
+            shot.checked = true;
+            double range = Math.min(WorldSystem.visibleRadius, WorldSystem.serverComputeActive
+                    ? WorldSystem.MAX_ACTIVE_RADIUS : WorldSystem.activeRadius);
+            Vec3 end = shot.eye.add(shot.dir.scale(Math.max(8, range)));
+            BlockHitResult blockHit = mc.level.clip(new ClipContext(shot.eye,end,
+                    ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mc.player));
             if (blockHit.getType() != HitResult.Type.MISS) end = blockHit.getLocation();
-            HitCandidate hit = findClosestHit(mc.level, shot.eye(), end, 0.08);
-            if (hit != null) {
-                double closeDmg = hit.part() == PartType.HEAD ? 18.0 : 12.0;
-                applyImpact(mc, hit, shot.eye(), shot.dir(), closeDmg, 1.0, true, false, BloodKind.PROJECTILE);
+            // Respect real entities in front of virtual pedestrians as well as solid blocks.
+            var query = new AABB(shot.eye,end).inflate(.15);
+            for (Entity e : mc.level.getEntities(mc.player,query,e -> e.isPickable() && !e.isSpectator())) {
+                var intersection = e.getBoundingBox().clip(shot.eye,end);
+                if (intersection.isPresent()) end = intersection.get();
             }
+            HitCandidate hit = findClosestHit(mc.level,shot.eye,end,.08);
+            if (hit == null) continue;
+            shot.resolved = true;
+            double damage = hit.part() == PartType.HEAD ? 18.0 : 12.0;
+            applyImpact(mc,hit,shot.eye,shot.dir,damage,1.0,true,false,BloodKind.PROJECTILE);
         }
     }
 
     private static void sweepBulletSegment(Minecraft mc, Entity bullet, Vec3 prev, Vec3 curr, Set<Object> hitTargets) {
+        if (hitTargets.contains(ALREADY_RESOLVED)) return;
         Vec3 end = curr;
         BlockHitResult blockHit = mc.level.clip(new ClipContext(prev, curr,
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bullet));

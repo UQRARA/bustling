@@ -40,6 +40,16 @@ public final class SnapshotPlaybackRegression {
 
         var first = receive(0,2,true);
         sync.invoke(null,agent,first,1.0,20L,false);
+        var drawable = CrowdNavigation.class.getDeclaredMethod("drawable",CrowdData.Emitter.class,type,CrowdSampler.Ghost.class);
+        drawable.setAccessible(true);
+        var row = new CrowdData.Emitter("qa","line");
+        row.a = new double[]{50,0,50};
+        row.b = new double[]{55,0,50};
+        var ghost = new CrowdSampler.Ghost(0,0,0,0,1,1.875f,0,0,0,0);
+        if (!(boolean)drawable.invoke(null,row,agent,ghost)) throw new AssertionError("server pose clipped by local fence");
+        field(type,"hidden").setBoolean(agent,true);
+        if ((boolean)drawable.invoke(null,row,agent,ghost)) throw new AssertionError("hidden actor remained selectable");
+        field(type,"hidden").setBoolean(agent,false);
         var moving = receive(.4,2,false);
         sync.invoke(null,agent,moving,1.2,24L,false);
         // Full roster heartbeat with no change and a delta containing only other actors.

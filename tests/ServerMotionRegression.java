@@ -448,6 +448,44 @@ final class ServerMotionRegression {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    void excursion(boolean area) throws ReflectiveOperationException {
+        if (area) {
+            road.type = "region";
+            road.a = new double[]{1,90,6};
+            road.b = new double[]{15,90,10};
+            road.path = List.of();
+        }
+        var ctor = Class.forName(ServerCrowdCompute.class.getName()+"$DeathPos")
+                .getDeclaredConstructor(double.class,double.class,double.class);
+        ctor.setAccessible(true);
+        var sites = (Map<Integer,Object>)field(groupType,"deadSites").get(group);
+        sites.put(3,ctor.newInstance(14.5,90,7.2));
+        ((Map<Integer,Long>)field(groupType,"deadDay").get(group)).put(3,0L);
+        var away = (CrowdExcursion)field(actorType,"away").get(actor);
+        var z = field(actorType,"z");
+        for (int x=10; x<=15; x++) for (int y=90;y<=92;y++)
+            level.setBlockAndUpdate(new BlockPos(x,y,12),Blocks.STONE.defaultBlockState());
+        LevelNavigation.invalidateCaches();
+        try {
+            double peak = 0;
+            for (int i=0; i<35;i++) {
+                advance(1,1);
+                peak = Math.max(peak,z.getDouble(actor));
+            }
+            if (!away.active || peak<=10.95 || peak>11.71 || field(actorType,"hidden").getBoolean(actor))
+                throw new AssertionError("fence/wall peak="+peak+" away="+away.active);
+            sites.clear();
+            advance(90,1);
+            if (away.active || !PathBranches.insideTravelArea(road,x(),z.getDouble(actor),.30))
+                throw new AssertionError("did not rejoin after panic "+x()+","+z.getDouble(actor));
+        } finally {
+            for (int x=10;x<=15;x++) for (int y=90;y<=92;y++)
+                level.setBlockAndUpdate(new BlockPos(x,y,12),Blocks.AIR.defaultBlockState());
+            LevelNavigation.invalidateCaches();
+        }
+    }
+
     void endpoint() throws ReflectiveOperationException {
         advance(35,1);
         double z = field(actorType,"z").getDouble(actor);
@@ -579,9 +617,17 @@ final class ServerMotionRegression {
         field(actorType,"team").set(actor,tc.newInstance(new int[]{0},CrowdTeams.pattern(CrowdTeams.Mode.COLUMN,1),1.4));
         ServerCrowdCompute.handleWalkerStrike(player,strike);
         if (target.getHealth()>=before) throw new AssertionError("formation attack was lost");
-        target.setPos(18,90,24);
+        target.setPos(14,90,13);
         advance(23,1);
-        if (field(actorType,"aggroPlayerId").getInt(actor)!=-1) throw new AssertionError("retained out-of-area target");
+        if (field(actorType,"aggroPlayerId").getInt(actor)!=target.getId()
+                || field(actorType,"z").getDouble(actor) <= 10.5) throw new AssertionError("formation did not cross the fence");
+        target.setPos(14,90,60);
+        advance(23,1);
+        if (field(actorType,"aggroPlayerId").getInt(actor)!=-1) throw new AssertionError("retained lost target");
+        advance(70,1);
+        if (((CrowdExcursion)field(actorType,"away").get(actor)).active
+                || !PathBranches.insideTravelArea(road,x(),field(actorType,"z").getDouble(actor),.30))
+            throw new AssertionError("did not rejoin after target loss");
         field(actorType,"aggroPlayerId").setInt(actor,target.getId());
         field(actorType,"aggroUntil").setLong(actor,tick.getLong(null)+40);
         target.setPos(11,90,9);
