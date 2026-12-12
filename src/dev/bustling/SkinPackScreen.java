@@ -11,14 +11,17 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 
 final class SkinPackScreen extends UiScreen {
-    private static final int PAD = 6;
-    private static final int LIST_TOP = 42;
-    private static final int ROW_PITCH = 22;
-    private static final int PNG_TOP = LIST_TOP + ROW_PITCH;
+    private static final int ROW_H = 18;
+    private static final int ROW_PITCH = 21;
+
     private final EditScreen parent;
     private final String groupId;
     private final PackPreview preview = new PackPreview();
     private List<ClientSkinPacks.Listing> rows = List.of();
+    private UiRect statusRect = UiRect.EMPTY;
+    private UiRect listCard = UiRect.EMPTY;
+    private UiRect listInner = UiRect.EMPTY;
+    private UiRect footerRule = UiRect.EMPTY;
     private int offset;
     private int visibleRows;
     private int revision;
@@ -40,13 +43,25 @@ final class SkinPackScreen extends UiScreen {
     @Override protected void buildWidgets() {
         revision = ClientSkinPacks.revision();
         rows = ClientSkinPacks.listings();
-        visibleRows = Math.max(1, (panelH - PNG_TOP - 28) / ROW_PITCH);
-        UiButton ysm = new UiButton(px(PAD), py(LIST_TOP), panelW - 2 * PAD, 18,
+
+        UiRect area = bodyRect;
+        statusRect = area.topSlice(13);
+        area = area.trimTop(13, 4);
+
+        UiRect footerBar = area.bottomSlice(UiMetrics.ROW_H);
+        area = area.trimBottom(UiMetrics.ROW_H, 4);
+        footerRule = area.bottomSlice(2);
+        listCard = area.trimBottom(2, 4);
+        listInner = listCard.inset(5, 4);
+
+        visibleRows = Math.max(1, (listInner.h() - ROW_PITCH + 3) / ROW_PITCH);
+        UiButton ysm = new UiButton(listInner.x(), listInner.y(), listInner.w(), ROW_H,
                 tr("ysm_pack.title"), UiIcons.ACT_FOLDER, UiButton.Style.BUTTON,
                 () -> Minecraft.getInstance().setScreen(new YsmPackScreen(this, parent, groupId, "")));
         ysm.accent(accent).tip(tr("ysm_pack.open_tip"));
         ysm.lock(!YsmSupport.available(), tr("ysm_pack.unavailable"));
         addRenderableWidget(ysm);
+
         offset = Math.clamp(offset, 0, maxOffset());
         var emitter = EditTool.selected();
         var font = Minecraft.getInstance().font;
@@ -57,23 +72,29 @@ final class SkinPackScreen extends UiScreen {
                     .filter(weight -> weight != null && row.rowId().equals(weight.id)).count();
             String suffix = added == 0 ? "" : "  ×" + added;
             String details = tr("skin_pack.entry", "", source, row.count()) + suffix;
-            String name = UiKit.ellipsis(font, row.name(), Math.max(0, panelW - 42 - font.width(details)));
+            String name = UiKit.ellipsis(font, row.name(), Math.max(0, listInner.w() - 32 - font.width(details)));
             String label = tr("skin_pack.entry", name, source, row.count()) + suffix;
-            UiButton button = new UiButton(px(PAD), py(PNG_TOP + i * ROW_PITCH), panelW - 2 * PAD, 18,
+            UiButton button = new UiButton(listInner.x(), listInner.y() + (i + 1) * ROW_PITCH, listInner.w(), ROW_H,
                     label, UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, () -> addPack(row));
             button.accent(accent).tip(tr("skin_pack.add_tip"));
             addRenderableWidget(button);
         }
-        int footer = panelH - 24;
-        int buttonWidth = Math.min(100, (panelW - 58 - PAD) / 2);
-        addRenderableWidget(new UiButton(px(PAD), py(footer), buttonWidth, 18, tr("skin_pack.open_folder"),
+
+        int navSpan = 18 * 2 + UiMetrics.GAP_TIGHT;
+        UiRect actionsArea = footerBar.trimRight(navSpan, UiMetrics.GAP);
+        UiRect[] actionCols = actionsArea.columns(2, UiMetrics.GAP_TIGHT);
+        int bw0 = Math.min(104, actionCols[0].w());
+        int bw1 = Math.min(104, actionCols[1].w());
+        addRenderableWidget(new UiButton(actionCols[0].x(), actionCols[0].y(), bw0, ROW_H, tr("skin_pack.open_folder"),
                 UiIcons.ACT_FOLDER, UiButton.Style.BUTTON, this::openFolder).accent(accent)
                 .tip(tr("skin_pack.open_folder_tip")));
-        addRenderableWidget(new UiButton(px(2 * PAD + buttonWidth), py(footer), buttonWidth, 18, tr("skin_pack.reload"),
-                UiIcons.ACT_RESET, UiButton.Style.BUTTON, ClientSkinPacks::reload).accent(accent)
+        addRenderableWidget(new UiButton(actionCols[0].x() + bw0 + UiMetrics.GAP_TIGHT, actionCols[1].y(), bw1, ROW_H,
+                tr("skin_pack.reload"), UiIcons.ACT_RESET, UiButton.Style.BUTTON, ClientSkinPacks::reload).accent(accent)
                 .tip(tr("skin_pack.reload_tip")));
-        UiButton up = arrow(UiIcons.NAV_LEFT, panelW - 46, footer, -visibleRows);
-        UiButton down = arrow(UiIcons.NAV_RIGHT, panelW - 24, footer, visibleRows);
+
+        UiRect navArea = footerBar.rightSlice(navSpan);
+        UiButton up = arrow(UiIcons.NAV_LEFT, navArea.x(), navArea.y(), -visibleRows);
+        UiButton down = arrow(UiIcons.NAV_RIGHT, navArea.x() + 18 + UiMetrics.GAP_TIGHT, navArea.y(), visibleRows);
         up.lock(offset == 0, "");
         down.lock(offset == maxOffset(), "");
     }
@@ -90,7 +111,7 @@ final class SkinPackScreen extends UiScreen {
     }
 
     private UiButton arrow(int icon, int x, int y, int step) {
-        return addRenderableWidget(new UiButton(px(x), py(y), 18, 18, "", icon,
+        return addRenderableWidget(new UiButton(x, y, 18, 18, "", icon,
                 UiButton.Style.BUTTON, () -> scroll(step)).accent(accent));
     }
 
@@ -128,7 +149,7 @@ final class SkinPackScreen extends UiScreen {
     }
 
     @Override public boolean mouseScrolled(double x, double y, double dx, double dy) {
-        if (x >= left && x < left + panelW && y >= py(PNG_TOP) && y < py(panelH - 26)) {
+        if (listCard.contains(x, y)) {
             scroll(-(int) Math.signum(dy));
             return true;
         }
@@ -136,18 +157,24 @@ final class SkinPackScreen extends UiScreen {
     }
 
     @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
+        int pageCount = Math.max(1, (rows.size() + visibleRows - 1) / visibleRows);
+        int curPage = Math.min(pageCount, offset / visibleRows + 1);
+        int badgeW = rows.isEmpty() ? 0
+                : UiKit.badge(gg, font, statusRect.right(), statusRect.y() + 1, curPage + "/" + pageCount, accent) + UiMetrics.GAP;
         String status = tr(folderUnavailable ? "skin_pack.folder_unavailable"
                 : ClientSkinPacks.loading() ? "skin_pack.loading"
                 : rows.isEmpty() ? "skin_pack.empty" : "skin_pack.select");
-        UiKit.text(gg, UiKit.ellipsis(Minecraft.getInstance().font, status, panelW - 2 * PAD),
-                px(PAD), py(27), UiTheme.muted);
+        UiKit.text(gg, UiKit.ellipsis(font, status, Math.max(0, statusRect.w() - badgeW)),
+                statusRect.x(), statusRect.y() + 2, UiTheme.muted);
+        UiKit.sectionCard(gg, listCard, -1);
+        UiKit.rule(gg, footerRule.x(), footerRule.y(), footerRule.w());
     }
 
     @Override protected void drawTooltips(GuiGraphics g, int mouseX, int mouseY) {
         ClientSkinPacks.Listing row = null;
-        if (mouseX >= px(PAD) && mouseX < px(panelW - PAD)) {
-            int y = mouseY - py(LIST_TOP);
-            if (y >= 0 && y % ROW_PITCH < 18) {
+        if (listInner.contains(mouseX, mouseY)) {
+            int y = mouseY - listInner.y();
+            if (y >= 0 && y % ROW_PITCH < ROW_H) {
                 int index = y / ROW_PITCH - 1;
                 if (index == -1) row = YsmClientModels.firstListing();
                 else if (index < visibleRows && index + offset < rows.size()) row = rows.get(index + offset);

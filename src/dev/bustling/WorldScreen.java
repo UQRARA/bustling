@@ -14,9 +14,9 @@ import net.minecraft.resources.ResourceLocation;
 
 /** Client-only crowd controls, organized into Core & Range and Visuals & AI tabs. */
 public final class WorldScreen extends UiScreen {
-    private static final int PAD = 8, GAP = 6;
     private static final int W = FRAME_W, H = FRAME_H;
     private static final SystemToast.SystemToastId VIEW_ACTIVITY_NOTICE = new SystemToast.SystemToastId();
+    private static final ResourceLocation TEX_HARDWARE = ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/world_hardware.png");
     private static int page;
 
     private final Screen parent;
@@ -26,9 +26,14 @@ public final class WorldScreen extends UiScreen {
     private UiButton ragdollButton, serverComputeButton;
     private UiValue radiusValue, visibleRadiusValue, totalValue, standingValue, budgetValue, pushRadiusValue;
 
-    private int columnWidth, rightColumn, fieldWidth, compactFieldWidth;
-    private int row1Y, row2Y, row3Y, row4Y, row5Y, rowHeight;
-    private int secondRuleY, presetY, presetNameX, statusY, plannerX;
+    private UiRect leftCard = UiRect.EMPTY;
+    private UiRect rightCard = UiRect.EMPTY;
+    private UiRect[] leftRows = new UiRect[0];
+    private UiRect[] rightRows = new UiRect[0];
+    private UiRect footerRule = UiRect.EMPTY;
+    private UiRect presetBand = UiRect.EMPTY;
+    private UiRect statusBand = UiRect.EMPTY;
+    private int fieldWidth, compactFieldWidth, rowHeight, presetNameX, plannerLeftX;
     private int displayedEnvironmentPercent;
     private boolean showFooter;
     private float leverPos = WorldSystem.enabled ? 1f : 0f;
@@ -50,6 +55,10 @@ public final class WorldScreen extends UiScreen {
     @Override protected String titleText() { return tr("common.settings"); }
     @Override protected Screen parentScreen() { return parent; }
 
+    // Reserve outer safe space for the left bronze gears (18px) and right 15-deg long lever (24px)
+    @Override protected int outerMarginLeft() { return 18; }
+    @Override protected int outerMarginRight() { return 24; }
+
     @Override protected void resetDefaults() { WorldSystem.resetDefaults(); syncLocks(); }
     @Override protected String resetTip() { return tr("world.reset"); }
     @Override protected boolean canReset() { return WorldSystem.performancePreset() == null; }
@@ -65,16 +74,8 @@ public final class WorldScreen extends UiScreen {
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (button == 0) {
             int hitGear = hitLeftGear(x, y);
-            if (hitGear == 0) {
-                switchPage(0);
-                ToolSounds.gear();
-                return true;
-            }
-            if (hitGear == 1) {
-                switchPage(1);
-                ToolSounds.gear();
-                return true;
-            }
+            if (hitGear == 0) { switchPage(0); ToolSounds.gear(); return true; }
+            if (hitGear == 1) { switchPage(1); ToolSounds.gear(); return true; }
             if (hitGear == 2) {
                 cancelFocusedValue();
                 ToolSounds.gear();
@@ -105,11 +106,7 @@ public final class WorldScreen extends UiScreen {
         return super.mouseClicked(x, y, button);
     }
 
-    private static final ResourceLocation TEX_HARDWARE = ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/world_hardware.png");
-
-    private int leftGearEdgeX() {
-        return Math.max(16, left);
-    }
+    private int leftGearEdgeX() { return Math.max(16, left); }
 
     private int leftGearY(int idx) {
         return switch (idx) {
@@ -119,145 +116,152 @@ public final class WorldScreen extends UiScreen {
         };
     }
 
-    private int leftGearSize(int idx) {
-        return idx == 1 ? 32 : 24;
-    }
+    private int leftGearSize(int idx) { return idx == 1 ? 32 : 24; }
 
     private int hitLeftGear(double mx, double my) {
         int edgeX = leftGearEdgeX();
         for (int i = 0; i < 3; i++) {
             int half = leftGearSize(i) / 2;
             int cy = leftGearY(i);
-            if (mx >= edgeX - half - 2 && mx <= edgeX + 2 && my >= cy - half && my <= cy + half) {
-                return i;
-            }
+            if (mx >= edgeX - half - 2 && mx <= edgeX + 2 && my >= cy - half && my <= cy + half) return i;
         }
         return -1;
     }
 
-    private int rightLeverEdgeX() {
-        return Math.min(width - 22, left + panelW - 1);
-    }
-
-    private int rightLeverPivotY() {
-        return top + 82;
-    }
+    private int rightLeverEdgeX() { return Math.min(width - 24, left + panelW - 1); }
+    private int rightLeverPivotY() { return top + 48; }
 
     private boolean overRightLever(double mx, double my) {
         int rx = rightLeverEdgeX(), py = rightLeverPivotY();
-        return mx >= rx - 2 && mx <= rx + 20 && my >= py - 26 && my <= py + 26;
+        return mx >= rx - 2 && mx <= rx + 24 && my >= py - 14 && my <= py + 60;
     }
 
     @Override protected void buildWidgets() {
         boolean narrow = panelW < 280;
-        boolean compact = panelH < 168;
-        int tabY = compact ? 23 : 26;
-        int tabH = compact ? 14 : 16;
-        int tabW = Math.max(40, (panelW - 2 * PAD - GAP) / 2);
+        UiRect area = bodyRect;
+        boolean compact = area.h() < 136;
 
-        coreTab = addRenderableWidget(new UiButton(px(PAD), py(tabY), tabW, tabH, tr("world.tab_core"),
-                UiIcons.WORLD_ACTIVE, UiButton.Style.TAB, () -> switchPage(0)).accent(accent).tip(tr("world.tab_core_tip")));
-        visualsTab = addRenderableWidget(new UiButton(px(PAD + tabW + GAP), py(tabY), tabW, tabH, tr("world.tab_visuals"),
-                UiIcons.WORLD_BEHAVIOR, UiButton.Style.TAB, () -> switchPage(1)).accent(accent).tip(tr("world.tab_visuals_tip")));
+        int tabH = compact ? 14 : UiMetrics.TAB_H;
+        UiRect tabBar = area.topSlice(tabH);
+        area = area.trimTop(tabH, compact ? 3 : 5);
+        UiRect[] tabCols = tabBar.columns(2, UiMetrics.GAP);
 
-        columnWidth = Math.max(40, (panelW - 2 * PAD - 10) / 2);
-        rightColumn = PAD + columnWidth + 10;
-        fieldWidth = Math.min(76, Math.max(54, columnWidth - 62));
-        compactFieldWidth = Math.min(58, Math.max(46, columnWidth - 68));
+        coreTab = addRenderableWidget(new UiButton(tabCols[0].x(), tabCols[0].y(), tabCols[0].w(), tabCols[0].h(),
+                tr("world.tab_core"), UiIcons.WORLD_ACTIVE, UiButton.Style.TAB, () -> switchPage(0))
+                .accent(accent).tip(tr("world.tab_core_tip")));
+        visualsTab = addRenderableWidget(new UiButton(tabCols[1].x(), tabCols[1].y(), tabCols[1].w(), tabCols[1].h(),
+                tr("world.tab_visuals"), UiIcons.WORLD_BEHAVIOR, UiButton.Style.TAB, () -> switchPage(1))
+                .accent(accent).tip(tr("world.tab_visuals_tip")));
 
-        showFooter = panelH >= 160;
-        secondRuleY = panelH - 42;
-        int bodyTop = tabY + tabH + (compact ? 4 : 6);
-        int bodyBottom = showFooter ? secondRuleY - 4 : panelH - 8;
-        int rowPitch = Math.clamp((bodyBottom - bodyTop) / 5, 13, 24);
-        rowHeight = Math.min(18, Math.max(12, rowPitch - 2));
-        int rowsSpan = 4 * rowPitch + rowHeight;
-        row1Y = bodyTop + Math.max(0, (bodyBottom - bodyTop - rowsSpan) / 2);
-        row2Y = row1Y + rowPitch;
-        row3Y = row2Y + rowPitch;
-        row4Y = row3Y + rowPitch;
-        row5Y = row4Y + rowPitch;
-
-        // Tab 0: Core switches, caps, simulation ranges, CPU budget
-        systemButton = row(PAD, row1Y, columnWidth, narrow ? tr("world.system_short") : tr("world.system"),
-                UiIcons.WORLD_POWER, () -> WorldSystem.setEnabled(!WorldSystem.enabled), tr("world.system_tip"));
-        originalButton = row(rightColumn, row1Y, columnWidth, tr("world.original"),
-                UiIcons.PARAM_DENSITY, () -> { WorldSystem.useEmitterCounts = !WorldSystem.useEmitterCounts; WorldSystem.save(); syncLocks(); },
-                tr("world.original_tip"));
-
-        activityButton = row(PAD, row2Y, columnWidth, narrow ? tr("world.active_short") : tr("world.active"),
-                UiIcons.WORLD_ACTIVE, () -> { WorldSystem.activeEnabled = !WorldSystem.activeEnabled; WorldSystem.save(); syncLocks(); },
-                tr("world.active_tip"));
-        radiusValue = value(rightColumn + columnWidth - compactFieldWidth, row2Y, compactFieldWidth,
-                1, WorldSystem.MAX_ACTIVE_RADIUS, 1, () -> WorldSystem.activeRadius, this::setActiveRadius, tr("world.radius_tip"));
-
-        standingValue = value(PAD + columnWidth - compactFieldWidth, row3Y, compactFieldWidth,
-                0, 100, 5, () -> WorldSystem.effectiveStandingFraction() * 100, v -> WorldSystem.setStandingFraction(v / 100.0),
-                tr("world.idle_tip"));
-        totalValue = value(rightColumn + columnWidth - fieldWidth, row3Y, fieldWidth,
-                0, 1000000, 16, () -> WorldSystem.maxTotal, v -> WorldSystem.setMaxTotal((int)Math.round(v)), tr("world.cap_tip"));
-
-        budgetValue = value(PAD + columnWidth - compactFieldWidth, row4Y, compactFieldWidth,
-                1, WorldSystem.MAX_NAVIGATION_BUDGET, 1, () -> WorldSystem.navigationBudget,
-                v -> { WorldSystem.navigationBudget = (int)Math.round(v); WorldSystem.save(); }, tr("world.cpu_budget_tip"));
-        visibleRadiusValue = value(rightColumn + columnWidth - compactFieldWidth, row4Y, compactFieldWidth,
-                WorldSystem.MIN_VISIBLE_RADIUS, WorldSystem.MAX_VISIBLE_RADIUS, 1, () -> WorldSystem.visibleRadius,
-                v -> { WorldSystem.visibleRadius = (int)Math.round(v); WorldSystem.save(); }, tr("world.visible_radius_tip"));
-
-        // Tab 1: Visuals, audio, avoidance, player & environment
-        shadowButton = row(PAD, row1Y, columnWidth, narrow ? tr("world.shadows_short") : tr("world.shadows"),
-                UiIcons.WORLD_SHADOW, () -> { WorldSystem.shadows = !WorldSystem.shadows; WorldSystem.save(); }, tr("world.shadows_tip"));
-        equipmentButton = row(rightColumn, row1Y, columnWidth, tr("equipment.button"),
-                UiIcons.EQUIPMENT, () -> { WorldSystem.showEquipment = !WorldSystem.showEquipment; WorldSystem.save(); },
-                tr("world.equipment_tip"));
-
-        footstepsButton = row(PAD, row2Y, columnWidth, narrow ? tr("world.footsteps_short") : tr("world.footsteps"),
-                UiIcons.WORLD_SOUND, () -> { WorldSystem.footsteps = !WorldSystem.footsteps; WorldSystem.save(); }, tr("world.footsteps_tip"));
-        avoidButton = row(rightColumn, row2Y, columnWidth, tr("world.avoid_blocks"),
-                UiIcons.BEHAVIOR_AVOID, () -> { WorldSystem.avoidBlocks = !WorldSystem.avoidBlocks; WorldSystem.save(); },
-                tr("world.avoid_blocks_tip"));
-
-        pushButton = row(PAD, row3Y, columnWidth, tr("world.avoid_players"),
-                UiIcons.BEHAVIOR_PUSH, () -> { WorldSystem.avoidPlayers = !WorldSystem.avoidPlayers; WorldSystem.save(); syncLocks(); },
-                tr("world.avoid_players_tip"));
-        pushRadiusValue = value(rightColumn + columnWidth - compactFieldWidth, row3Y, compactFieldWidth,
-                -WorldSystem.MAX_PLAYER_RADIUS, WorldSystem.MAX_PLAYER_RADIUS, 1, () -> WorldSystem.playerRadius,
-                v -> { WorldSystem.playerRadius = (int)Math.round(v); WorldSystem.save(); }, tr("world.push_radius_tip"));
-
-        environmentButton = row(PAD, row4Y, columnWidth, tr("world.environment"),
-                UiIcons.WORLD_ENVIRONMENT, () -> { WorldSystem.environmentEnabled = !WorldSystem.environmentEnabled; WorldSystem.save(); },
-                tr("world.environment_tip"));
-        environmentConfigButton = addRenderableWidget(new UiButton(px(rightColumn), py(row4Y), columnWidth, rowHeight,
-                tr("world.environment_config"), UiIcons.PARAM_DENSITY, UiButton.Style.BUTTON,
-                () -> { cancelFocusedValue(); minecraft.setScreen(new WorldEnvironmentScreen(this)); })
-                .accent(accent).tip(tr("world.environment_config_tip")));
-
-        ragdollButton = row(PAD, row5Y, columnWidth, tr("world.ragdoll"),
-                UiIcons.WORLD_BEHAVIOR, this::confirmToggleRagdoll, tr("world.ragdoll_tip"));
-        serverComputeButton = row(rightColumn, row5Y, columnWidth, tr("world.server_compute"),
-                UiIcons.WORLD_CPU, this::confirmToggleServerCompute, tr("world.server_compute_tip"));
-
-        // Shared footer: presets + map planner entry + status summary
-        int plannerSize = showFooter ? Math.min(28, Math.max(22, panelH - secondRuleY - 12)) : 22;
-        plannerX = panelW - PAD - plannerSize;
-        presetY = secondRuleY + 5;
-        statusY = panelH - 16;
+        showFooter = area.h() >= 116;
         if (showFooter) {
+            UiRect footerArea = area.bottomSlice(30);
+            area = area.trimBottom(30, 3);
+            footerRule = area.bottomSlice(2);
+            area = area.trimBottom(2, 4);
+
+            int plannerSize = Math.min(28, Math.max(22, footerArea.h() - 2));
+            UiRect plannerRect = footerArea.rightSlice(plannerSize).center(plannerSize, plannerSize);
+            plannerLeftX = plannerRect.x();
+            addRenderableWidget(new PlannerEntryButton(plannerRect.x(), plannerRect.y(), plannerSize,
+                    () -> MapPlannerScreen.open(this)));
+
+            UiRect footerLeft = footerArea.trimRight(plannerSize, UiMetrics.GAP);
+            presetBand = footerLeft.topSlice(15);
+            statusBand = footerLeft.bottomSlice(11);
+
             int presetSize = 14;
             int presetLabelW = minecraft.font.width(tr("world.presets"));
-            int firstPreset = PAD + presetLabelW + 8;
+            int firstPresetX = presetBand.x() + presetLabelW + 7;
             int presetStep = 20;
             for (var preset : PerformancePreset.values()) {
-                addRenderableWidget(new PresetButton(px(firstPreset + preset.ordinal() * presetStep),
-                        py(presetY), presetSize, preset, () -> {
+                addRenderableWidget(new PresetButton(firstPresetX + preset.ordinal() * presetStep,
+                        presetBand.y(), presetSize, preset, () -> {
                             WorldSystem.togglePreset(preset);
                             syncLocks();
                         }));
             }
-            presetNameX = firstPreset + PerformancePreset.values().length * presetStep + 4;
-            addRenderableWidget(new PlannerEntryButton(px(plannerX), py(panelH - 7 - plannerSize), plannerSize,
-                    () -> MapPlannerScreen.open(this)));
+            presetNameX = firstPresetX + PerformancePreset.values().length * presetStep + 4;
+        } else {
+            footerRule = UiRect.EMPTY;
+            presetBand = UiRect.EMPTY;
+            statusBand = UiRect.EMPTY;
+            plannerLeftX = area.right();
         }
+
+        UiRect[] cols = area.columns(2, UiMetrics.GAP);
+        leftCard = cols[0];
+        rightCard = cols[1];
+
+        UiRect leftInner = leftCard.inset(5, 4);
+        UiRect rightInner = rightCard.inset(5, 4);
+        int rowGap = leftInner.h() >= 96 ? 3 : 2;
+        leftRows = leftInner.rows(5, rowGap);
+        rightRows = rightInner.rows(5, rowGap);
+        rowHeight = Math.min(UiMetrics.ROW_H, Math.max(12, leftRows[0].h()));
+
+        fieldWidth = Math.clamp(leftInner.w() - 56, 48, 72);
+        compactFieldWidth = Math.clamp(leftInner.w() - 62, 42, 56);
+
+        // Tab 0: Core switches, caps, simulation ranges, CPU budget
+        systemButton = row(leftRows[0], narrow ? tr("world.system_short") : tr("world.system"),
+                UiIcons.WORLD_POWER, () -> WorldSystem.setEnabled(!WorldSystem.enabled), tr("world.system_tip"));
+        originalButton = row(rightRows[0], tr("world.original"),
+                UiIcons.PARAM_DENSITY, () -> { WorldSystem.useEmitterCounts = !WorldSystem.useEmitterCounts; WorldSystem.save(); syncLocks(); },
+                tr("world.original_tip"));
+
+        activityButton = row(leftRows[1], narrow ? tr("world.active_short") : tr("world.active"),
+                UiIcons.WORLD_ACTIVE, () -> { WorldSystem.activeEnabled = !WorldSystem.activeEnabled; WorldSystem.save(); syncLocks(); },
+                tr("world.active_tip"));
+        radiusValue = value(rightRows[1], compactFieldWidth,
+                1, WorldSystem.MAX_ACTIVE_RADIUS, 1, () -> WorldSystem.activeRadius, this::setActiveRadius, tr("world.radius_tip"));
+
+        standingValue = value(leftRows[2], compactFieldWidth,
+                0, 100, 5, () -> WorldSystem.effectiveStandingFraction() * 100, v -> WorldSystem.setStandingFraction(v / 100.0),
+                tr("world.idle_tip"));
+        totalValue = value(rightRows[2], fieldWidth,
+                0, 1000000, 16, () -> WorldSystem.maxTotal, v -> WorldSystem.setMaxTotal((int) Math.round(v)), tr("world.cap_tip"));
+
+        budgetValue = value(leftRows[3], compactFieldWidth,
+                1, WorldSystem.MAX_NAVIGATION_BUDGET, 1, () -> WorldSystem.navigationBudget,
+                v -> { WorldSystem.navigationBudget = (int) Math.round(v); WorldSystem.save(); }, tr("world.cpu_budget_tip"));
+        visibleRadiusValue = value(rightRows[3], compactFieldWidth,
+                WorldSystem.MIN_VISIBLE_RADIUS, WorldSystem.MAX_VISIBLE_RADIUS, 1, () -> WorldSystem.visibleRadius,
+                v -> { WorldSystem.visibleRadius = (int) Math.round(v); WorldSystem.save(); }, tr("world.visible_radius_tip"));
+
+        // Tab 1: Visuals, audio, avoidance, player & environment
+        shadowButton = row(leftRows[0], narrow ? tr("world.shadows_short") : tr("world.shadows"),
+                UiIcons.WORLD_SHADOW, () -> { WorldSystem.shadows = !WorldSystem.shadows; WorldSystem.save(); }, tr("world.shadows_tip"));
+        equipmentButton = row(rightRows[0], tr("equipment.button"),
+                UiIcons.EQUIPMENT, () -> { WorldSystem.showEquipment = !WorldSystem.showEquipment; WorldSystem.save(); },
+                tr("world.equipment_tip"));
+
+        footstepsButton = row(leftRows[1], narrow ? tr("world.footsteps_short") : tr("world.footsteps"),
+                UiIcons.WORLD_SOUND, () -> { WorldSystem.footsteps = !WorldSystem.footsteps; WorldSystem.save(); }, tr("world.footsteps_tip"));
+        avoidButton = row(rightRows[1], tr("world.avoid_blocks"),
+                UiIcons.BEHAVIOR_AVOID, () -> { WorldSystem.avoidBlocks = !WorldSystem.avoidBlocks; WorldSystem.save(); },
+                tr("world.avoid_blocks_tip"));
+
+        pushButton = row(leftRows[2], tr("world.avoid_players"),
+                UiIcons.BEHAVIOR_PUSH, () -> { WorldSystem.avoidPlayers = !WorldSystem.avoidPlayers; WorldSystem.save(); syncLocks(); },
+                tr("world.avoid_players_tip"));
+        pushRadiusValue = value(rightRows[2], compactFieldWidth,
+                -WorldSystem.MAX_PLAYER_RADIUS, WorldSystem.MAX_PLAYER_RADIUS, 1, () -> WorldSystem.playerRadius,
+                v -> { WorldSystem.playerRadius = (int) Math.round(v); WorldSystem.save(); }, tr("world.push_radius_tip"));
+
+        environmentButton = row(leftRows[3], tr("world.environment"),
+                UiIcons.WORLD_ENVIRONMENT, () -> { WorldSystem.environmentEnabled = !WorldSystem.environmentEnabled; WorldSystem.save(); },
+                tr("world.environment_tip"));
+        UiRect envCfgRow = rightRows[3];
+        environmentConfigButton = addRenderableWidget(new UiButton(envCfgRow.x(), envCfgRow.y() + (envCfgRow.h() - rowHeight) / 2,
+                envCfgRow.w(), rowHeight, tr("world.environment_config"), UiIcons.PARAM_DENSITY, UiButton.Style.BUTTON,
+                () -> { cancelFocusedValue(); minecraft.setScreen(new WorldEnvironmentScreen(this)); })
+                .accent(accent).tip(tr("world.environment_config_tip")));
+
+        ragdollButton = row(leftRows[4], tr("world.ragdoll"),
+                UiIcons.WORLD_BEHAVIOR, this::confirmToggleRagdoll, tr("world.ragdoll_tip"));
+        serverComputeButton = row(rightRows[4], tr("world.server_compute"),
+                UiIcons.WORLD_CPU, this::confirmToggleServerCompute, tr("world.server_compute_tip"));
 
         displayedEnvironmentPercent = -1;
         updateTabVisibility();
@@ -356,23 +360,24 @@ public final class WorldScreen extends UiScreen {
         }
     }
 
-    private UiButton row(int x, int y, int w, String label, int icon, UiButton.Press press, String tip) {
-        UiButton button = new UiButton(px(x), py(y), w, rowHeight, label, icon,
+    private UiButton row(UiRect r, String label, int icon, UiButton.Press press, String tip) {
+        UiButton button = new UiButton(r.x(), r.y() + (r.h() - rowHeight) / 2, r.w(), rowHeight, label, icon,
                 UiButton.Style.ROW, false, true, press).accent(accent).tip(tip);
         addRenderableWidget(button);
         return button;
     }
 
-    private UiValue value(int x, int y, int w, double min, double max, double step,
+    private UiValue value(UiRect r, int w, double min, double max, double step,
                           java.util.function.DoubleSupplier getter, java.util.function.DoubleConsumer setter, String tip) {
-        UiValue value = new UiValue(px(x), py(y), w, rowHeight, min, max, step, getter, setter, 0, w < 68).tip(tip);
+        UiValue value = new UiValue(r.right() - w, r.y() + (r.h() - rowHeight) / 2, w, rowHeight,
+                min, max, step, getter, setter, 0, w < 64).tip(tip);
         addRenderableWidget(value);
         return value;
     }
 
     private void setActiveRadius(double value) {
         boolean usedView = WorldSystem.viewPrioritizedActivity();
-        WorldSystem.activeRadius = (int)Math.round(value);
+        WorldSystem.activeRadius = (int) Math.round(value);
         WorldSystem.save();
         if (!usedView && WorldSystem.viewPrioritizedActivity()) {
             SystemToast.addOrUpdate(minecraft.getToasts(), VIEW_ACTIVITY_NOTICE,
@@ -399,39 +404,40 @@ public final class WorldScreen extends UiScreen {
         }
         syncLocks();
 
-        int labelInset = (rowHeight - 8) / 2;
+        UiKit.sectionCard(gg, leftCard, -1);
+        UiKit.sectionCard(gg, rightCard, -1);
+
         if (page == 0) {
-            label(gg, tr("world.active_radius_short"), UiIcons.WORLD_ACTIVE, rightColumn, row2Y + labelInset, compactFieldWidth);
-            label(gg, panelW < 280 ? tr("common.stand_short") : tr("common.stand_ratio"), UiIcons.WORLD_STAND, PAD, row3Y + labelInset, compactFieldWidth);
-            label(gg, tr("common.people"), UiIcons.STAT_PEOPLE, rightColumn, row3Y + labelInset, fieldWidth);
-            label(gg, tr("world.cpu_budget"), UiIcons.WORLD_CPU, PAD, row4Y + labelInset, compactFieldWidth);
-            label(gg, tr("world.visible_radius_short"), UiIcons.WORLD_SHADOW, rightColumn, row4Y + labelInset, compactFieldWidth);
+            UiKit.labeledRow(gg, font, rightRows[1], compactFieldWidth, 4, UiIcons.WORLD_ACTIVE, tr("world.active_radius_short"), UiTheme.muted, UiTheme.muted);
+            UiKit.labeledRow(gg, font, leftRows[2], compactFieldWidth, 4, UiIcons.WORLD_STAND, panelW < 280 ? tr("common.stand_short") : tr("common.stand_ratio"), UiTheme.muted, UiTheme.muted);
+            UiKit.labeledRow(gg, font, rightRows[2], fieldWidth, 4, UiIcons.STAT_PEOPLE, tr("common.people"), UiTheme.muted, UiTheme.muted);
+            UiKit.labeledRow(gg, font, leftRows[3], compactFieldWidth, 4, UiIcons.WORLD_CPU, tr("world.cpu_budget"), UiTheme.muted, UiTheme.muted);
+            UiKit.labeledRow(gg, font, rightRows[3], compactFieldWidth, 4, UiIcons.WORLD_SHADOW, tr("world.visible_radius_short"), UiTheme.muted, UiTheme.muted);
         } else {
-            label(gg, panelW < 260 ? tr("common.radius") : tr("world.push_radius"), UiIcons.BEHAVIOR_PUSH, rightColumn, row3Y + labelInset, compactFieldWidth);
+            UiKit.labeledRow(gg, font, rightRows[2], compactFieldWidth, 4, UiIcons.BEHAVIOR_PUSH, panelW < 260 ? tr("common.radius") : tr("world.push_radius"), UiTheme.muted, UiTheme.muted);
         }
 
         if (showFooter) {
-            UiKit.rule(gg, px(PAD), py(secondRuleY), panelW - 2 * PAD);
+            UiKit.rule(gg, footerRule.x(), footerRule.y(), footerRule.w());
             Font font = Minecraft.getInstance().font;
-            UiKit.text(gg, tr("world.presets"), px(PAD), py(presetY + 3), UiTheme.muted);
+            UiKit.text(gg, tr("world.presets"), presetBand.x(), presetBand.y() + 3, UiTheme.muted);
             PerformancePreset preset = WorldSystem.performancePreset();
             String presetLabel = preset == null ? tr("world.preset_custom") : tr("world.preset_" + preset.key());
             int presetColor = preset == null ? UiTheme.dim : (0xff000000 | preset.color);
-            int maxPresetNameW = plannerX - presetNameX - 8;
+            int maxPresetNameW = plannerLeftX - presetNameX - 6;
             if (maxPresetNameW >= 18) {
-                UiKit.text(gg, UiKit.ellipsis(font, presetLabel, maxPresetNameW), px(presetNameX), py(presetY + 3), presetColor);
+                UiKit.text(gg, UiKit.ellipsis(font, presetLabel, maxPresetNameW), presetNameX, presetBand.y() + 3, presetColor);
             }
 
             String state = !WorldSystem.enabled ? tr("world.disabled") : WorldSystem.activeEnabled
                     ? tr(WorldSystem.viewPrioritizedActivity() ? "world.view_active_radius" : "common.active_radius",
                             WorldSystem.activeRadius) : tr("world.static");
             String budget = tr("common.planned", WorldSystem.totalPlanned());
-            int rightLimit = plannerX - 8;
             int budgetWidth = font.width(budget);
-            int stateMaxW = Math.max(0, rightLimit - PAD - budgetWidth - 10);
-            state = UiKit.ellipsis(font, state, stateMaxW);
-            UiKit.text(gg, state, px(PAD), py(statusY), WorldSystem.enabled ? UiTheme.muted : UiTheme.dim);
-            UiKit.textRight(gg, budget, px(rightLimit), py(statusY), UiTheme.dim);
+            int stateMaxW = Math.max(0, statusBand.w() - budgetWidth - 10);
+            UiKit.text(gg, UiKit.ellipsis(font, state, stateMaxW), statusBand.x(), statusBand.y() + 2,
+                    WorldSystem.enabled ? UiTheme.muted : UiTheme.dim);
+            UiKit.textRight(gg, budget, statusBand.right(), statusBand.y() + 2, UiTheme.dim);
         }
     }
 
@@ -446,45 +452,45 @@ public final class WorldScreen extends UiScreen {
         int hoveredGear = hitLeftGear(mouseX, mouseY);
         int activeCompat = ModSupportScreen.loadedCount();
 
-        // Subtle recessed seam & copper rivets along left panel border
         UiKit.fillA(gg, leftX + 1, top + 34, 2, 92, 0x1e242e, 235);
         UiKit.fillA(gg, leftX + 2, top + 36, 2, 2, 0xc7a57f, 220);
         UiKit.fillA(gg, leftX + 2, top + 122, 2, 2, 0xc7a57f, 220);
 
         double sec = (nowMs % 360_000L) / 1000.0;
-        gg.enableScissor(0, 0, leftX + 1, height);
-        for (int i = 0; i < 3; i++) {
-            boolean over = hoveredGear == i;
-            boolean large = (i == 1);
-            int size = leftGearSize(i);
-            int u = large ? 0 : 32;
-            int cy = leftGearY(i);
-            int cx = leftX - (over ? 2 : 0);
+        try (var clip = UiScissor.push(gg, 0, 0, leftX + 1, height)) {
+            for (int i = 0; i < 3; i++) {
+                boolean over = hoveredGear == i;
+                boolean large = (i == 1);
+                int size = leftGearSize(i);
+                int u = large ? 0 : 32;
+                int cy = leftGearY(i);
+                int cx = leftX - (over ? 2 : 0);
 
-            float dir = (i == 1) ? -1.0f : 1.0f;
-            float spd = (large ? 0.65f : 0.95f) * (over ? 1.5f : 1.0f);
-            float angle = (float) (sec * spd * dir);
+                float dir = (i == 1) ? -1.0f : 1.0f;
+                float spd = (large ? 0.65f : 0.95f) * (over ? 1.5f : 1.0f);
+                float angle = (float) (sec * spd * dir);
 
-            if (over) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
-            gg.pose().pushPose();
-            gg.pose().translate(cx, cy, 0f);
-            gg.pose().mulPose(Axis.ZP.rotation(angle));
-            gg.blit(TEX_HARDWARE, -size / 2, -size / 2, u, 0, size, size, 128, 64);
-            gg.pose().popPose();
-            if (over) gg.setColor(1f, 1f, 1f, 1f);
+                if (over) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
+                gg.pose().pushPose();
+                gg.pose().translate(cx, cy, 0f);
+                gg.pose().mulPose(Axis.ZP.rotation(angle));
+                gg.blit(TEX_HARDWARE, -size / 2, -size / 2, u, 0, size, size, 128, 64);
+                gg.pose().popPose();
+                if (over) gg.setColor(1f, 1f, 1f, 1f);
 
-            // Center status jewel matching BB indicator lights
-            int cCore = switch (i) {
-                case 0 -> (page == 0 ? 0xff75f3a2 : 0xff495969);
-                case 1 -> (page == 1 ? 0xff6fbaff : 0xff495969);
-                default -> (activeCompat > 0 ? 0xff75f3a2 : 0xff6fbaff);
-            };
-            gg.fill(cx - 2, cy - 1, cx, cy + 1, cCore);
+                int cCore = switch (i) {
+                    case 0 -> (page == 0 ? 0xff75f3a2 : 0xff495969);
+                    case 1 -> (page == 1 ? 0xff6fbaff : 0xff495969);
+                    default -> (activeCompat > 0 ? 0xff75f3a2 : 0xff6fbaff);
+                };
+                gg.fill(cx - 2, cy - 1, cx, cy + 1, cCore);
+            }
+            // Subtle fixed contact shadow where gears meet the left panel seam
+            UiKit.fillA(gg, leftX - 3, top + 33, 3, 94, 0x0b0f16, 85);
         }
-        gg.disableScissor();
         gg.fill(leftX, top + 33, leftX + 1, top + 127, 0xff171b22);
 
-        // ---- Right Edge: Pull-down / Push-up Lever Handle matching client_settings.bbmodel ----
+        // ---- Right Edge: Top-pivot long lever matching client_settings.bbmodel (0 deg flush / 15 deg open) ----
         float targetLever = WorldSystem.enabled ? 1f : 0f;
         if (Math.abs(leverPos - targetLever) > 0.005f) {
             leverPos += (targetLever - leverPos) * Math.min(1f, dt * 14f);
@@ -496,21 +502,19 @@ public final class WorldScreen extends UiScreen {
         int pivotY = rightLeverPivotY();
         boolean overLever = overRightLever(mouseX, mouseY);
 
-        // Rail housing & pivot mount from world_hardware.png (64,0 16x48)
-        gg.blit(TEX_HARDWARE, rightX - 1, pivotY - 24, 64, 0, 16, 48, 128, 64);
-        // Top lamp (OFF = red) & bottom lamp (ON = green)
-        gg.fill(rightX, pivotY - 22, rightX + 5, pivotY - 16, 0xff171b22);
-        gg.fill(rightX + 1, pivotY - 21, rightX + 4, pivotY - 17, !WorldSystem.enabled ? 0xffff716b : 0xff4b2626);
-        gg.fill(rightX, pivotY + 16, rightX + 5, pivotY + 22, 0xff171b22);
-        gg.fill(rightX + 1, pivotY + 17, rightX + 4, pivotY + 21, WorldSystem.enabled ? 0xff75f3a2 : 0xff224a32);
+        // Side rail & top pivot bracket
+        gg.blit(TEX_HARDWARE, rightX - 1, pivotY - 8, 64, 0, 16, 64, 128, 64);
+        // Compact status LED cleanly mounted above the top pivot
+        gg.fill(rightX, pivotY - 14, rightX + 5, pivotY - 9, 0xff171b22);
+        gg.fill(rightX + 1, pivotY - 13, rightX + 4, pivotY - 10, WorldSystem.enabled ? 0xff75f3a2 : 0xffff716b);
 
-        // Pivoting iron arm + wooden/bronze cylindrical grip block (-38 deg OFF -> +38 deg ON)
-        float armAngle = (leverPos * 2f - 1f) * 0.66f;
+        // Top-pivot long lever: OFF = 0 deg (flush with sidebar), ON = -15 deg (swings 15 deg outward to the right)
+        float armAngle = -leverPos * (float) Math.toRadians(15.0);
         if (overLever) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
         gg.pose().pushPose();
-        gg.pose().translate(rightX + 4f, pivotY, 0f);
+        gg.pose().translate(rightX + 3f, pivotY, 0f);
         gg.pose().mulPose(Axis.ZP.rotation(armAngle));
-        gg.blit(TEX_HARDWARE, -3, -16, 80, 0, 22, 32, 128, 64);
+        gg.blit(TEX_HARDWARE, -5, -7, 80, 0, 16, 64, 128, 64);
         gg.pose().popPose();
         gg.setColor(1f, 1f, 1f, 1f);
 
@@ -526,17 +530,5 @@ public final class WorldScreen extends UiScreen {
             gg.flush();
             UiKit.tooltip(gg, tr(WorldSystem.enabled ? "world.lever_on_tip" : "world.lever_off_tip"), mouseX, mouseY);
         }
-    }
-
-    private void label(GuiGraphics gg, String label, int icon, int x, int y, int valueWidth) {
-        Font font = Minecraft.getInstance().font;
-        int space = columnWidth - valueWidth - 3;
-        int labelX = x + 1;
-        if (font.width(label) + 16 <= space) {
-            UiKit.icon(gg, icon, px(labelX), py(y - 2), UiTheme.muted);
-            labelX += 16;
-            space -= 16;
-        }
-        UiKit.text(gg, UiKit.ellipsis(font, label, space), px(labelX), py(y), UiTheme.muted);
     }
 }

@@ -74,8 +74,11 @@ final class CrowdMountScreen extends UiScreen {
         sideW = panelW - sideX - 9;
         sideY = 28;
         presetX = 11;
-        presetY = 109;
-        presetStride = Math.clamp((leftW - 4) / PRESET_COLUMNS, 18, 25);
+        // Dynamically compute presetStride and presetY so presets NEVER collide with offset row at panelH - 47
+        int availPresetH = Math.max(24, (panelH - 52) - 104);
+        int presetRows = Math.max(1, (CrowdMounts.PRESETS.size() + PRESET_COLUMNS - 1) / PRESET_COLUMNS);
+        presetStride = Math.clamp(Math.min((leftW - 4) / PRESET_COLUMNS, availPresetH / presetRows), 14, 25);
+        presetY = Math.min(109, Math.max(96, (panelH - 50) - presetRows * presetStride));
 
         int inventoryWidth = (sideW - 14) / INVENTORY_COLUMNS;
         int inventoryHeight = (panelH - inventoryY() - 32) / 4;
@@ -507,11 +510,8 @@ final class CrowdMountScreen extends UiScreen {
             if (preview != null) {
                 long now = System.currentTimeMillis();
                 float spin = (now % 5000L) * (360f / 5000f);
-                gg.enableScissor(previewBoxX + 1, previewBoxY + 1, previewBoxX + previewBoxW - 1, previewBoxY + 57);
-                try {
+                try (var clip = UiScissor.push(gg, previewBoxX + 1, previewBoxY + 1, previewBoxW - 2, 56)) {
                     ModelPreview.entity(gg, preview, previewBoxX + previewBoxW / 2.0, previewBoxY + 51.0, 12.5f, spin, now);
-                } finally {
-                    gg.disableScissor();
                 }
             }
         } else {
@@ -536,7 +536,7 @@ final class CrowdMountScreen extends UiScreen {
             }
         }
 
-        UiKit.text(gg, tr("mount.offset"), px(11), py(panelH - 43), UiTheme.muted);
+        UiKit.text(gg, UiKit.ellipsis(font, tr("mount.offset"), Math.max(0, leftW - 64)), px(11), py(panelH - 43), UiTheme.muted);
 
         UiKit.listBox(gg, px(sideX), py(sideY), sideW, panelH - sideY - 9);
         if (!editable) {

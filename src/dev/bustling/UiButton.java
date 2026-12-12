@@ -109,34 +109,36 @@ public class UiButton extends AbstractWidget {
     }
 
     private void renderRow(GuiGraphics gg, int x, int y, String label, int icon) {
-        UiKit.fillA(gg, x - 2, y, this.width + 4, this.height, UiTheme.card, 46);
-        UiKit.fillA(gg, x - 2, y, this.width + 4, 1, UiTheme.bevel, 46);
-        UiKit.fillA(gg, x - 2, y + this.height - 1, this.width + 4, 1, UiTheme.shade, 110);
+        UiKit.fillA(gg, x, y, this.width, this.height, UiTheme.card, 58);
+        UiKit.fillA(gg, x, y, this.width, 1, UiTheme.bevel, 55);
+        UiKit.fillA(gg, x, y + this.height - 1, this.width, 1, UiTheme.shade, 125);
         if (this.active && this.isHoveredOrFocused()) {
-            UiKit.fillA(gg, x - 2, y, this.width + 4, this.height, UiTheme.hover, 62);
+            UiKit.fillA(gg, x, y, this.width, this.height, UiTheme.hover, 64);
         }
         if (this.active && this.selected) {
-            UiKit.fillA(gg, x - 2, y, 2, this.height, this.accent, 200);
-            UiKit.fillA(gg, x - 2, y, this.width + 4, this.height, this.accent, 16);
+            UiKit.fillA(gg, x, y, 2, this.height, this.accent, 215);
+            UiKit.fillA(gg, x + 2, y, Math.max(0, this.width - 2), this.height, this.accent, 20);
         }
-        int iconColor = !this.active ? UiTheme.dim : (this.selected ? this.accent : UiTheme.muted);
-        if (!this.active) {
-            UiKit.lock(gg, x + 5, y + (this.height - 6) / 2, UiTheme.dim);
-        } else if (icon >= 0) {
-            UiKit.icon(gg, icon, x + 2, y + (this.height - 12) / 2, iconColor);
-        }
-        if (!label.isEmpty()) {
-            int textStart = !this.active || icon >= 0 ? 17 : 4;
-            int rightMargin = this.showLed && this.active ? 12 : 3;
-            int maxW = Math.max(0, this.width - textStart - rightMargin);
-            String drawn = UiKit.ellipsis(Minecraft.getInstance().font, label, maxW);
-            if (!drawn.isEmpty()) {
-                UiKit.text(gg, drawn, x + textStart, y + (this.height - UiKit.FONT_H) / 2,
-                        this.active ? UiTheme.muted : UiTheme.dim);
+        try (var clip = UiScissor.push(gg, x + 1, y, Math.max(0, this.width - 2), this.height)) {
+            int iconColor = !this.active ? UiTheme.dim : (this.selected ? this.accent : UiTheme.muted);
+            if (!this.active) {
+                UiKit.lock(gg, x + 5, y + (this.height - 6) / 2, UiTheme.dim);
+            } else if (icon >= 0) {
+                UiKit.icon(gg, icon, x + 4, y + (this.height - 12) / 2, iconColor);
             }
-        }
-        if (this.showLed && this.active) {
-            UiKit.led(gg, x + this.width - 10, y + (this.height - 6) / 2, this.selected, this.accent);
+            if (!label.isEmpty()) {
+                int textStart = !this.active || icon >= 0 ? 19 : 5;
+                int rightMargin = this.showLed && this.active ? 13 : 4;
+                int maxW = Math.max(0, this.width - textStart - rightMargin);
+                String drawn = UiKit.ellipsis(Minecraft.getInstance().font, label, maxW);
+                if (!drawn.isEmpty()) {
+                    UiKit.text(gg, drawn, x + textStart, y + (this.height - UiKit.FONT_H) / 2,
+                            !this.active ? UiTheme.dim : (this.selected ? UiTheme.text : UiTheme.muted));
+                }
+            }
+            if (this.showLed && this.active) {
+                UiKit.led(gg, x + this.width - 10, y + (this.height - 6) / 2, this.selected, this.accent);
+            }
         }
     }
 

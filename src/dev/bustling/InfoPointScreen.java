@@ -1,6 +1,7 @@
 package dev.bustling;
 
 import static dev.bustling.Texts.tr;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoubleConsumer;
@@ -15,13 +16,18 @@ final class InfoPointScreen extends UiScreen {
     private static final InfoPoints.SpawnMode[] SPAWN_MODES = InfoPoints.SpawnMode.values();
     private static final int OPTION_HEIGHT = 16;
     private static final int MAX_VISIBLE_OPTIONS = 8;
+
     private final CrowdEdits.Key key;
     private final Screen parent;
     private UiButton type, duration, targetBtn, spawnModeBtn, routeBtn, loopBtn, menuSource;
     private UiValue weight, radius, yawVal, spawnCountVal, waypointOrderVal;
     private List<SpawnPoints.TargetOption> cachedTargets = List.of();
     private List<String> cachedChains = List.of();
-    private int row, activeOption, menuScroll;
+    private UiRect formCard = UiRect.EMPTY;
+    private UiRect warnRect = UiRect.EMPTY;
+    private UiRect[] rows = new UiRect[0];
+    private int fieldWidth;
+    private int activeOption, menuScroll;
     private boolean choosing;
     private InfoPoints.Type layoutType;
     private CrowdData.Emitter displayed;
@@ -33,14 +39,14 @@ final class InfoPointScreen extends UiScreen {
     }
 
     @Override protected Screen parentScreen() { return parent; }
-    @Override protected int nominalWidth() { return 256; }
+    @Override protected int nominalWidth() { return 262; }
     @Override protected int nominalHeight() {
         var current = point();
         var activeType = current == null ? InfoPoints.Type.INTEREST : InfoPoints.type(current);
         return switch (activeType) {
-            case SPAWN -> 182;
-            case WAYPOINT -> 138;
-            default -> 136;
+            case SPAWN -> 186;
+            case WAYPOINT -> 142;
+            default -> 142;
         };
     }
     @Override protected int accentColor() { return 0x8bd8a5; }
@@ -80,46 +86,65 @@ final class InfoPointScreen extends UiScreen {
     }
 
     @Override protected void buildWidgets() {
-        row = panelH >= 105 ? 30 : 24;
         choosing = false;
         menuScroll = 0;
         var current = point();
         layoutType = current == null ? InfoPoints.Type.INTEREST : InfoPoints.type(current);
-        int fieldWidth = Math.min(126, (panelW - 26) / 2);
 
-        type = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row), fieldWidth, 16, "", -1,
-                UiButton.Style.BUTTON, this::toggleTypeMenu));
+        UiRect area = bodyRect;
+        if (area.h() >= 88) {
+            warnRect = area.bottomSlice(11);
+            formCard = area.trimBottom(11, 3);
+        } else {
+            warnRect = UiRect.EMPTY;
+            formCard = area;
+        }
+
+        int rowCount = layoutType == InfoPoints.Type.SPAWN ? 6 : 4;
+        UiRect inner = formCard.inset(6, 5);
+        int gap = inner.h() >= rowCount * 18 ? 4 : 2;
+        rows = inner.rows(rowCount, gap);
+        fieldWidth = Math.min(126, Math.max(60, inner.w() / 2));
+
+        type = addRowButton(rows[0], this::toggleTypeMenu);
 
         if (layoutType == InfoPoints.Type.SPAWN) {
-            yawVal = value(row + 20, fieldWidth, 0, 355, 15,
+            yawVal = addRowValue(rows[1], 0, 355, 15,
                     () -> displayed == null ? 0 : InfoPoints.yawDegrees(displayed),
                     input -> save(point -> point.pointYaw = ((input % 360) + 360) % 360), tr("point.spawn_yaw_tip"));
-            targetBtn = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row + 40), fieldWidth, 16, "", -1,
-                    UiButton.Style.BUTTON, this::toggleTargetMenu));
-            spawnCountVal = value(row + 60, fieldWidth, 1, InfoPoints.MAX_SPAWN_COUNT, 1,
+            targetBtn = addRowButton(rows[2], this::toggleTargetMenu);
+            spawnCountVal = addRowValue(rows[3], 1, InfoPoints.MAX_SPAWN_COUNT, 1,
                     () -> displayed == null ? 1 : InfoPoints.spawnCount(displayed),
-                    input -> save(point -> point.spawnCount = Math.max(1, (int)Math.round(input))), tr("point.spawn_count_tip"));
-            spawnModeBtn = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row + 80), fieldWidth, 16, "", -1,
-                    UiButton.Style.BUTTON, this::toggleSpawnModeMenu));
-            routeBtn = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row + 100), fieldWidth, 16, "", -1,
-                    UiButton.Style.BUTTON, this::toggleRouteMenu));
+                    input -> save(point -> point.spawnCount = Math.max(1, (int) Math.round(input))), tr("point.spawn_count_tip"));
+            spawnModeBtn = addRowButton(rows[4], this::toggleSpawnModeMenu);
+            routeBtn = addRowButton(rows[5], this::toggleRouteMenu);
         } else if (layoutType == InfoPoints.Type.WAYPOINT) {
-            routeBtn = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row + 20), fieldWidth, 16, "", -1,
-                    UiButton.Style.BUTTON, this::toggleRouteMenu));
-            waypointOrderVal = value(row + 40, fieldWidth, 1, 512, 1,
+            routeBtn = addRowButton(rows[1], this::toggleRouteMenu);
+            waypointOrderVal = addRowValue(rows[2], 1, 512, 1,
                     () -> displayed == null ? 1 : Math.max(1, InfoPoints.waypointOrder(displayed)),
-                    input -> save(point -> point.waypointOrder = Math.max(1, (int)Math.round(input))), tr("point.waypoint_order_tip"));
-            loopBtn = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row + 60), fieldWidth, 16, "", -1,
-                    UiButton.Style.BUTTON, this::toggleLoop).tip(tr("point.waypoint_loop_tip")));
+                    input -> save(point -> point.waypointOrder = Math.max(1, (int) Math.round(input))), tr("point.waypoint_order_tip"));
+            loopBtn = addRowButton(rows[3], this::toggleLoop).tip(tr("point.waypoint_loop_tip"));
         } else {
-            weight = value(row + 20, fieldWidth, 0, 100, 5, () -> displayed == null ? 0 : InfoPoints.weight(displayed) * 100,
+            weight = addRowValue(rows[1], 0, 100, 5, () -> displayed == null ? 0 : InfoPoints.weight(displayed) * 100,
                     input -> save(point -> point.pointWeight = input / 100), tr("point.weight_tip"));
-            radius = value(row + 40, fieldWidth, 1, InfoPoints.MAX_RADIUS, 1, () -> displayed == null ? 1 : InfoPoints.radius(displayed),
+            radius = addRowValue(rows[2], 1, InfoPoints.MAX_RADIUS, 1, () -> displayed == null ? 1 : InfoPoints.radius(displayed),
                     input -> save(point -> point.pointRadius = input), tr("point.radius_tip"));
-            duration = addRenderableWidget(new UiButton(px(panelW - 12 - fieldWidth), py(row + 60), fieldWidth, 16, "", -1,
-                    UiButton.Style.BUTTON, () -> choose(duration, durationIndex())));
+            duration = addRowButton(rows[3], () -> choose(duration, durationIndex()));
         }
         sync();
+    }
+
+    private UiButton addRowButton(UiRect row, UiButton.Press press) {
+        int h = Math.min(16, Math.max(12, row.h()));
+        int y = row.y() + (row.h() - h) / 2;
+        return addRenderableWidget(new UiButton(row.right() - fieldWidth, y, fieldWidth, h, "", -1,
+                UiButton.Style.BUTTON, press));
+    }
+
+    private UiValue addRowValue(UiRect row, int min, int max, int step, DoubleSupplier read, DoubleConsumer write, String tip) {
+        int h = Math.min(16, Math.max(12, row.h()));
+        int y = row.y() + (row.h() - h) / 2;
+        return addRenderableWidget(new UiValue(row.right() - fieldWidth, y, fieldWidth, h, min, max, step, read, write, 0, fieldWidth < 68).tip(tip));
     }
 
     private void rebuildLayout() {
@@ -201,10 +226,9 @@ final class InfoPointScreen extends UiScreen {
         return Math.min(MAX_VISIBLE_OPTIONS, optionCount());
     }
 
-    private int optionsY() {
-        int below = menuSource.getY() + menuSource.getHeight() + 2;
-        int needed = visibleOptions() * OPTION_HEIGHT;
-        return below + needed <= height - 2 ? below : Math.max(2, menuSource.getY() - needed - 2);
+    private UiRect dropdownRect() {
+        UiRect anchor = UiRect.of(menuSource.getX(), menuSource.getY(), menuSource.getWidth(), menuSource.getHeight());
+        return UiRect.placeDropdown(anchor, anchor.w(), visibleOptions() * OPTION_HEIGHT, 2, safeViewport());
     }
 
     private void selectOption(int index) {
@@ -268,10 +292,6 @@ final class InfoPointScreen extends UiScreen {
             });
             rebuildLayout();
         }
-    }
-
-    private UiValue value(int y, int w, int min, int max, int step, DoubleSupplier read, DoubleConsumer write, String tip) {
-        return addRenderableWidget(new UiValue(px(panelW - 12 - w), py(y), w, 16, min, max, step, read, write, 0).tip(tip));
     }
 
     private void sync() {
@@ -354,43 +374,40 @@ final class InfoPointScreen extends UiScreen {
 
     @Override protected void drawContent(GuiGraphics graphics, int mouseX, int mouseY, float frame) {
         sync();
-        label(graphics, row, "point.type", UiIcons.ACT_PICK);
+        UiKit.sectionCard(graphics, formCard, accent);
+        label(graphics, rows[0], "point.type", UiIcons.ACT_PICK);
         if (layoutType == InfoPoints.Type.SPAWN) {
-            label(graphics, yawVal.getY() - top, "point.spawn_yaw", UiIcons.SPAWN_YAW);
-            label(graphics, targetBtn.getY() - top, "point.spawn_target", UiIcons.STAT_PEOPLE);
-            label(graphics, spawnCountVal.getY() - top, "point.spawn_count", UiIcons.PARAM_DENSITY);
-            label(graphics, spawnModeBtn.getY() - top, "point.spawn_mode", UiIcons.MODE_WALK);
-            if (routeBtn.visible) label(graphics, routeBtn.getY() - top, "point.spawn_route", UiIcons.MODE_PATH);
-            if (displayed != null && !PointCoverage.reachable(displayed) && panelH >= 105) {
-                UiKit.text(graphics, tr("point.unreachable"), px(12),
-                        (routeBtn.visible ? routeBtn : spawnModeBtn).getY() + 18, InfoPoints.UNREACHABLE_COLOR);
-            }
+            label(graphics, rows[1], "point.spawn_yaw", UiIcons.SPAWN_YAW);
+            label(graphics, rows[2], "point.spawn_target", UiIcons.STAT_PEOPLE);
+            label(graphics, rows[3], "point.spawn_count", UiIcons.PARAM_DENSITY);
+            label(graphics, rows[4], "point.spawn_mode", UiIcons.MODE_WALK);
+            if (routeBtn.visible) label(graphics, rows[5], "point.spawn_route", UiIcons.MODE_PATH);
         } else if (layoutType == InfoPoints.Type.WAYPOINT) {
-            label(graphics, routeBtn.getY() - top, "point.waypoint_chain", UiIcons.MODE_PATH);
-            label(graphics, waypointOrderVal.getY() - top, "point.waypoint_order", UiIcons.WAYPOINT_ORDER);
-            label(graphics, loopBtn.getY() - top, "point.waypoint_loop", UiIcons.ACT_RESET);
-            if (displayed != null && !PointCoverage.reachable(displayed) && panelH >= 105) {
-                UiKit.text(graphics, tr("point.unreachable"), px(12), loopBtn.getY() + 18, InfoPoints.UNREACHABLE_COLOR);
-            }
+            label(graphics, rows[1], "point.waypoint_chain", UiIcons.MODE_PATH);
+            label(graphics, rows[2], "point.waypoint_order", UiIcons.WAYPOINT_ORDER);
+            label(graphics, rows[3], "point.waypoint_loop", UiIcons.ACT_RESET);
         } else {
-            label(graphics, weight.getY() - top, "point.weight", UiIcons.PARAM_DENSITY);
-            label(graphics, radius.getY() - top, "point.radius", UiIcons.STAT_AREA);
-            if (duration.visible) label(graphics, duration.getY() - top, "point.duration", UiIcons.BEHAVIOR_SLOW);
-            if (displayed != null && !PointCoverage.reachable(displayed) && panelH >= 105) {
-                UiKit.text(graphics, tr("point.unreachable"), px(12), (duration.visible ? duration : radius).getY() + 18, InfoPoints.UNREACHABLE_COLOR);
-            }
+            label(graphics, rows[1], "point.weight", UiIcons.PARAM_DENSITY);
+            label(graphics, rows[2], "point.radius", UiIcons.STAT_AREA);
+            if (duration.visible) label(graphics, rows[3], "point.duration", UiIcons.BEHAVIOR_SLOW);
+        }
+        if (displayed != null && !PointCoverage.reachable(displayed) && !warnRect.isEmpty()) {
+            UiKit.text(graphics, UiKit.ellipsis(font, tr("point.unreachable"), warnRect.w()),
+                    warnRect.x(), warnRect.y() + 2, InfoPoints.UNREACHABLE_COLOR);
         }
     }
 
     @Override protected void drawOverlay(GuiGraphics graphics, int mouseX, int mouseY) {
         if (!choosing || optionCount() == 0) return;
         graphics.flush();
-        int x = menuSource.getX(), y = optionsY(), w = menuSource.getWidth();
+        UiRect menu = dropdownRect();
+        int x = menu.x(), y = menu.y(), w = menu.w();
         int count = visibleOptions();
         graphics.pose().pushPose();
         try {
             graphics.pose().translate(0, 0, 400);
-            graphics.fill(x - 1, y - 1, x + w + 1, y + count * OPTION_HEIGHT + 1, 0xff141922);
+            graphics.fill(x - 1, y - 1, x + w + 1, y + menu.h() + 1, 0xff141922);
+            UiKit.fillA(graphics, x, y - 1, w, 1, UiTheme.copper, 160);
             for (int rowIdx = 0; rowIdx < count; rowIdx++) {
                 int i = menuScroll + rowIdx;
                 int y0 = y + rowIdx * OPTION_HEIGHT;
@@ -399,7 +416,7 @@ final class InfoPointScreen extends UiScreen {
                 int color = optionColor(i);
                 String label = optionLabel(i);
                 graphics.fill(x + 4, y0 + 5, x + 9, y0 + 10, 0xff000000 | color);
-                UiKit.text(graphics, UiKit.ellipsis(font, label, w - 19), x + 15, y0 + 4, UiTheme.text);
+                UiKit.text(graphics, UiKit.ellipsis(font, label, Math.max(0, w - 19)), x + 15, y0 + 4, UiTheme.text);
             }
             graphics.flush();
         } finally {
@@ -435,11 +452,9 @@ final class InfoPointScreen extends UiScreen {
 
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (!choosing) return super.mouseClicked(x, y, button);
-        int top = optionsY();
-        int count = visibleOptions();
-        if (button == 0 && x >= menuSource.getX() && x < menuSource.getX() + menuSource.getWidth()
-                && y >= top && y < top + count * OPTION_HEIGHT) {
-            selectOption(menuScroll + (int)((y - top) / OPTION_HEIGHT));
+        UiRect menu = dropdownRect();
+        if (button == 0 && menu.contains(x, y)) {
+            selectOption(menuScroll + (int) ((y - menu.y()) / OPTION_HEIGHT));
         } else choosing = false;
         return true;
     }
@@ -468,8 +483,7 @@ final class InfoPointScreen extends UiScreen {
         return true;
     }
 
-    private void label(GuiGraphics graphics, int y, String key, int icon) {
-        UiKit.icon(graphics, icon, px(12), py(y + 3), accent);
-        UiKit.text(graphics, tr(key), px(29), py(y + 5), UiTheme.muted);
+    private void label(GuiGraphics graphics, UiRect row, String key, int icon) {
+        UiKit.labeledRow(graphics, font, row, fieldWidth, 4, icon, tr(key), accent, UiTheme.muted);
     }
 }

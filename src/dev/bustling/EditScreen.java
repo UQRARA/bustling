@@ -851,9 +851,12 @@ public final class EditScreen extends UiScreen {
     private void showGroupMenu(List<GroupAction> actions, int x, int y) {
         groupMenu = actions;
         menuWidth = menuWidth();
-        menuX = Math.clamp(x, 4, width - menuWidth - 4);
-        int bottom = Math.min(height - 4, py(ruleY) - 3);
-        menuY = Math.clamp(y, 4, Math.max(4, bottom - menuHeight()));
+        UiRect safe = UiRect.fromBounds(UiMetrics.OVERLAY_MARGIN, UiMetrics.OVERLAY_MARGIN,
+                Math.max(UiMetrics.OVERLAY_MARGIN, width - UiMetrics.OVERLAY_MARGIN),
+                Math.max(UiMetrics.OVERLAY_MARGIN, Math.min(height - UiMetrics.OVERLAY_MARGIN, py(ruleY) - 3)));
+        UiRect placed = UiRect.placeNearCursor(x, y, menuWidth, menuHeight(), 0, safe);
+        menuX = placed.x();
+        menuY = placed.y();
     }
 
     private int menuWidth() { return Math.min(120, width - 8); }
@@ -1152,10 +1155,12 @@ public final class EditScreen extends UiScreen {
         }
 
         hoverRow = -1;
-        if (page == 0) {
-            drawMobRows(gg, emitter, mouseX, mouseY);
-        } else {
-            drawGroundRows(gg, emitter, mouseX, mouseY);
+        try (var clip = UiScissor.push(gg, listX + 1, listY + 1, Math.max(0, listWidth - 2), Math.max(0, listHeight - 2))) {
+            if (page == 0) {
+                drawMobRows(gg, emitter, mouseX, mouseY);
+            } else {
+                drawGroundRows(gg, emitter, mouseX, mouseY);
+            }
         }
         drawScrollbar(gg);
         drawPreviewPane(gg, emitter);

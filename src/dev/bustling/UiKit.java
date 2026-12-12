@@ -111,6 +111,11 @@ public final class UiKit {
         fillA(gg, x + 2, y + 2, 1, 3, UiTheme.copper, 150);
         fillA(gg, x + w - 5, y + 2, 3, 1, UiTheme.copper, 110);
         fillA(gg, x + w - 3, y + 2, 1, 3, UiTheme.copper, 110);
+        // Subtle bottom copper corner ticks balancing the top industrial brackets
+        fillA(gg, x + 2, y + h - 3, 3, 1, UiTheme.copper, 80);
+        fillA(gg, x + 2, y + h - 5, 1, 3, UiTheme.copper, 80);
+        fillA(gg, x + w - 5, y + h - 3, 3, 1, UiTheme.copper, 80);
+        fillA(gg, x + w - 3, y + h - 5, 1, 3, UiTheme.copper, 80);
     }
 
     public static void border(GuiGraphics gg, int x, int y, int w, int h, int rgb, int inset) {
@@ -283,8 +288,63 @@ public final class UiKit {
     }
 
     public static void rule(GuiGraphics gg, int x, int y, int w) {
+        if (w <= 4) return;
         fillA(gg, x + 2, y, w - 4, 1, UiTheme.copper, 150);
         fillA(gg, x + 2, y + 1, w - 4, 1, UiTheme.shade, 120);
+        // Crisp 1px copper rivet dots at rule ends
+        fillA(gg, x, y, 1, 1, UiTheme.copper, 110);
+        fillA(gg, x + w - 1, y, 1, 1, UiTheme.copper, 110);
+    }
+
+    /** Recessed dark-slate grouping card with subtle bevel and optional left accent rail. */
+    public static void sectionCard(GuiGraphics gg, UiRect rect, int accent) {
+        if (rect == null || rect.isEmpty()) return;
+        int x = rect.x(), y = rect.y(), w = rect.w(), h = rect.h();
+        fillA(gg, x, y, w, h, UiTheme.card, 110);
+        fillA(gg, x, y, w, 1, UiTheme.bevel, 65);
+        fillA(gg, x, y + h - 1, w, 1, UiTheme.shade, 150);
+        fillA(gg, x, y, 1, h, UiTheme.bevel, 45);
+        fillA(gg, x + w - 1, y, 1, h, UiTheme.shade, 120);
+        if (accent >= 0 && h > 4) {
+            fillA(gg, x + 1, y + 2, 2, h - 4, accent, 175);
+        }
+    }
+
+    /**
+     * Draws a safe-width left label (optional 12x12 icon + truncated text) paired with a right-aligned control.
+     * Automatically drops the icon when tight so text never collides with the control.
+     */
+    public static void labeledRow(GuiGraphics gg, Font font, UiRect row, int controlW, int gap,
+                                  int icon, String label, int iconColor, int textColor) {
+        if (row == null || row.isEmpty() || label == null || label.isEmpty()) return;
+        UiRect labelArea = row.trimRight(controlW, gap);
+        if (labelArea.w() <= 4) return;
+        try (var clip = UiScissor.push(gg, labelArea)) {
+            int tx = labelArea.x();
+            int avail = labelArea.w();
+            if (icon >= 0 && font.width(label) + ICON_ADVANCE + 1 <= avail) {
+                icon(gg, icon, tx, labelArea.y() + (labelArea.h() - ICON_SIZE) / 2, iconColor);
+                tx += ICON_ADVANCE + 1;
+                avail -= ICON_ADVANCE + 1;
+            }
+            String fitted = ellipsis(font, label, avail);
+            if (!fitted.isEmpty()) {
+                text(gg, fitted, tx, labelArea.y() + (labelArea.h() - FONT_H) / 2, textColor);
+            }
+        }
+    }
+
+    /** Draws a compact right-aligned status pill badge. Returns the drawn width. */
+    public static int badge(GuiGraphics gg, Font font, int rightX, int y, String label, int accent) {
+        if (label == null || label.isEmpty()) return 0;
+        int tw = font.width(label);
+        int bw = tw + 8;
+        int bx = rightX - bw;
+        fillA(gg, bx, y, bw, 11, UiTheme.field, 210);
+        fillA(gg, bx, y, bw, 11, accent, 42);
+        gg.renderOutline(bx, y, bw, 11, UiTheme.alpha(accent, 155));
+        text(gg, label, bx + 4, y + 2, accent);
+        return bw;
     }
 
     public static void led(GuiGraphics gg, int x, int y, boolean on, int accent) {
