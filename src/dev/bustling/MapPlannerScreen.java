@@ -559,8 +559,7 @@ final class MapPlannerScreen extends UiScreen {
         updateControls();
         g.fill(mapX - 1, mapY - 1, mapX + mapW + 1, mapY + mapH + 1, 0xff1b2127);
         g.fill(mapX, mapY, mapX + mapW, mapY + mapH, 0xff263645);
-        g.enableScissor(mapX, mapY, mapX + mapW, mapY + mapH);
-        try {
+        try (var clip = UiScissor.push(g, mapX, mapY, mapW, mapH)) {
             terrain.draw(g, centerX, centerZ, zoom, mapX, mapY, mapW, mapH, ceiling);
             grid(g);
             for (var row : CrowdData.EMITTERS) {
@@ -585,8 +584,6 @@ final class MapPlannerScreen extends UiScreen {
             if (boxing) drawBox(g);
             marker(g, new double[]{minecraft.player.getX(), 0, minecraft.player.getZ()}, 0xffa4ead7, 3);
             drawPoints(g, mx, my);
-        } finally {
-            g.disableScissor();
         }
         drawSidebar(g);
         drawStatus(g, mx, my);

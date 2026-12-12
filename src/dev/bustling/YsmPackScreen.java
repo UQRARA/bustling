@@ -14,9 +14,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 
 final class YsmPackScreen extends UiScreen {
-    private static final int PAD = 6;
-    private static final int LIST_TOP = 42;
-    private static final int ROW_PITCH = 22;
+    private static final int ROW_H = 18;
+    private static final int ROW_PITCH = 21;
     private static final long DOUBLE_CLICK_MS = 350;
 
     private final Screen parent;
@@ -28,6 +27,10 @@ final class YsmPackScreen extends UiScreen {
     private List<Entry> entries = List.of();
     private Entry selected;
     private UiButton addButton;
+    private UiRect statusRect = UiRect.EMPTY;
+    private UiRect listCard = UiRect.EMPTY;
+    private UiRect listInner = UiRect.EMPTY;
+    private UiRect footerRule = UiRect.EMPTY;
     private int revision;
     private int offset;
     private int visibleRows;
@@ -75,7 +78,18 @@ final class YsmPackScreen extends UiScreen {
         revision = YsmClientModels.revision();
         entries = entries(YsmClientModels.models(), prefix);
         if (selected != null && !entries.contains(selected)) selected = null;
-        visibleRows = Math.max(1, (panelH - LIST_TOP - 28) / ROW_PITCH);
+
+        UiRect area = bodyRect;
+        statusRect = area.topSlice(13);
+        area = area.trimTop(13, 4);
+
+        UiRect footerBar = area.bottomSlice(UiMetrics.ROW_H);
+        area = area.trimBottom(UiMetrics.ROW_H, 4);
+        footerRule = area.bottomSlice(2);
+        listCard = area.trimBottom(2, 4);
+        listInner = listCard.inset(5, 4);
+
+        visibleRows = Math.max(1, (listInner.h() + 3) / ROW_PITCH);
         offset = Math.clamp(offset, 0, maxOffset());
         rowButtons.clear();
         var font = Minecraft.getInstance().font;
@@ -83,8 +97,8 @@ final class YsmPackScreen extends UiScreen {
             Entry entry = entries.get(i + offset);
             String text = entry.folder() == null ? entry.label()
                     : tr("ysm_pack.folder_row", entry.label(), entry.models().size());
-            String label = UiKit.ellipsis(font, text, panelW - 2 * PAD - 28);
-            UiButton button = new UiButton(px(PAD), py(LIST_TOP + ROW_PITCH * i), panelW - 2 * PAD, 18,
+            String label = UiKit.ellipsis(font, text, Math.max(0, listInner.w() - 28));
+            UiButton button = new UiButton(listInner.x(), listInner.y() + ROW_PITCH * i, listInner.w(), ROW_H,
                     label, entry.folder() == null ? UiIcons.APPEARANCE_SKIN : UiIcons.ACT_FOLDER,
                     UiButton.Style.BUTTON, () -> select(entry));
             button.accent(accent);
@@ -92,19 +106,22 @@ final class YsmPackScreen extends UiScreen {
             rowButtons.put(entry, addRenderableWidget(button));
         }
 
-        int footer = panelH - 24;
-        int buttonWidth = Math.min(100, (panelW - 58 - 2 * PAD) / 3);
-        addButton = addRenderableWidget(new UiButton(px(PAD), py(footer), buttonWidth, 18,
+        int navSpan = 18 * 2 + UiMetrics.GAP_TIGHT;
+        UiRect actionsArea = footerBar.trimRight(navSpan, UiMetrics.GAP);
+        UiRect[] cols = actionsArea.columns(3, UiMetrics.GAP_TIGHT);
+        addButton = addRenderableWidget(new UiButton(cols[0].x(), cols[0].y(), cols[0].w(), ROW_H,
                 tr("ysm_pack.add"), UiIcons.ACT_PICK, UiButton.Style.BUTTON, this::addSelected).accent(accent));
-        addRenderableWidget(new UiButton(px(2 * PAD + buttonWidth), py(footer), buttonWidth, 18,
+        addRenderableWidget(new UiButton(cols[1].x(), cols[1].y(), cols[1].w(), ROW_H,
                 tr("ysm_pack.open_folder"), UiIcons.ACT_FOLDER, UiButton.Style.BUTTON, this::openFolder).accent(accent)
                 .tip(tr("ysm_pack.folder_path")));
         boolean local = Minecraft.getInstance().getSingleplayerServer() != null;
-        addRenderableWidget(new UiButton(px(3 * PAD + 2 * buttonWidth), py(footer), buttonWidth, 18,
+        addRenderableWidget(new UiButton(cols[2].x(), cols[2].y(), cols[2].w(), ROW_H,
                 tr("skin_pack.reload"), UiIcons.ACT_RESET, UiButton.Style.BUTTON, YsmClientModels::reloadLocalModels)
                 .accent(accent)).lock(!local, tr("ysm_pack.server_reload"));
-        arrow(UiIcons.NAV_LEFT, panelW - 46, footer, -visibleRows).lock(offset == 0, "");
-        arrow(UiIcons.NAV_RIGHT, panelW - 24, footer, visibleRows).lock(offset == maxOffset(), "");
+
+        UiRect navArea = footerBar.rightSlice(navSpan);
+        arrow(UiIcons.NAV_LEFT, navArea.x(), navArea.y(), -visibleRows).lock(offset == 0, "");
+        arrow(UiIcons.NAV_RIGHT, navArea.x() + 18 + UiMetrics.GAP_TIGHT, navArea.y(), visibleRows).lock(offset == maxOffset(), "");
         syncSelection();
     }
 
@@ -151,7 +168,7 @@ final class YsmPackScreen extends UiScreen {
     }
 
     private UiButton arrow(int icon, int x, int y, int change) {
-        return addRenderableWidget(new UiButton(px(x), py(y), 18, 18, "", icon, UiButton.Style.BUTTON,
+        return addRenderableWidget(new UiButton(x, y, 18, 18, "", icon, UiButton.Style.BUTTON,
                 () -> scroll(change)).accent(accent));
     }
 
@@ -174,27 +191,35 @@ final class YsmPackScreen extends UiScreen {
     }
 
     @Override public boolean mouseScrolled(double x, double y, double dx, double dy) {
-        if (x >= left && x < left + panelW && y >= py(LIST_TOP) && y < py(panelH - 26)) {
-            scroll(-(int)Math.signum(dy));
+        if (listCard.contains(x, y)) {
+            scroll(-(int) Math.signum(dy));
             return true;
         }
         return super.mouseScrolled(x, y, dx, dy);
     }
 
     @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
+        int pageCount = Math.max(1, (entries.size() + visibleRows - 1) / visibleRows);
+        int curPage = Math.min(pageCount, offset / visibleRows + 1);
+        int badgeW = entries.isEmpty() ? 0
+                : UiKit.badge(gg, font, statusRect.right(), statusRect.y() + 1, curPage + "/" + pageCount, accent) + UiMetrics.GAP;
         String status = folderUnavailable ? tr("skin_pack.folder_unavailable")
                 : entries.isEmpty() ? tr("ysm_pack.empty")
                 : prefix.isEmpty() ? tr("ysm_pack.select") : prefix;
-        UiKit.text(gg, UiKit.ellipsis(Minecraft.getInstance().font, status, panelW - 2 * PAD),
-                px(PAD), py(27), UiTheme.muted);
+        UiKit.text(gg, UiKit.ellipsis(font, status, Math.max(0, statusRect.w() - badgeW)),
+                statusRect.x(), statusRect.y() + 2, UiTheme.muted);
+        UiKit.sectionCard(gg, listCard, -1);
+        UiKit.rule(gg, footerRule.x(), footerRule.y(), footerRule.w());
     }
 
     @Override protected void drawTooltips(GuiGraphics g, int mouseX, int mouseY) {
         ClientSkinPacks.Listing row = null;
-        int y = mouseY - py(LIST_TOP);
-        if (mouseX >= px(PAD) && mouseX < px(panelW - PAD) && y >= 0 && y % ROW_PITCH < 18) {
-            int index = y / ROW_PITCH;
-            if (index < visibleRows && index + offset < entries.size()) row = entries.get(index + offset).models().getFirst().listing();
+        if (listInner.contains(mouseX, mouseY)) {
+            int y = mouseY - listInner.y();
+            if (y >= 0 && y % ROW_PITCH < ROW_H) {
+                int index = y / ROW_PITCH;
+                if (index < visibleRows && index + offset < entries.size()) row = entries.get(index + offset).models().getFirst().listing();
+            }
         }
         if (!preview.draw(g, mouseX, mouseY, row)) super.drawTooltips(g, mouseX, mouseY);
     }

@@ -12,10 +12,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * 所有柔和像素面板的基类：背景、边框、标题 banner、关闭按钮、悬浮提示。
+ * 所有柔和像素面板的基类：背景、边框、标题 banner、关闭按钮、安全框与悬浮提示。
  *
  * <p>子类只关心内容布局（{@link #buildWidgets()} + {@link #drawContent}）。
- * 版面统一单位 6px：面板内边距 6、分组间距 6、标题 banner 内缩 3。</p>
+ * 提供标准 {@link #panelRect} / {@link #headerRect} / {@link #bodyRect} 安全框几何区域，
+ * 同时兼容历史相对坐标 {@link #px(int)} / {@link #py(int)}。</p>
  */
 public abstract class UiScreen extends Screen {
     protected int left;
@@ -23,9 +24,14 @@ public abstract class UiScreen extends Screen {
     protected int panelW;
     protected int panelH;
     protected int accent;
-    public static final int FRAME_W=336, FRAME_H=216;
+    protected UiRect panelRect = UiRect.EMPTY;
+    protected UiRect headerRect = UiRect.EMPTY;
+    protected UiRect bodyRect = UiRect.EMPTY;
+    public static final int FRAME_W = 336, FRAME_H = 216;
     protected UiButton headerReset;
-    protected static final int HEADER_GAP=4, HEADER_BUTTON_W=14, HEADER_BUTTON_H=14;
+    protected static final int HEADER_GAP = UiMetrics.HEADER_BTN_GAP;
+    protected static final int HEADER_BUTTON_W = UiMetrics.HEADER_BTN_W;
+    protected static final int HEADER_BUTTON_H = UiMetrics.HEADER_BTN_H;
 
     protected UiScreen(String title) {
         super(Component.literal(title));
@@ -39,7 +45,7 @@ public abstract class UiScreen extends Screen {
 
     protected abstract int accentColor();
 
-    /** 建立控件（已确定 left/top/panelW/panelH）。 */
+    /** 建立控件（已确定 left/top/panelW/panelH 与 panelRect/headerRect/bodyRect）。 */
     protected abstract void buildWidgets();
 
     /** 绘制面板内容（在控件之前）。 */
@@ -57,8 +63,29 @@ public abstract class UiScreen extends Screen {
 
     /** 标题 banner 相对面板边缘的内缩。 */
     protected int bannerInset() {
-        return 3;
+        return UiMetrics.BANNER_INSET;
     }
+
+    /** 面板外侧相对屏幕边缘的安全留白（支持左右外挂机械件时按需覆写）。 */
+    protected int outerMarginLeft() { return UiMetrics.OUTER_MARGIN; }
+    protected int outerMarginTop() { return UiMetrics.OUTER_MARGIN; }
+    protected int outerMarginRight() { return UiMetrics.OUTER_MARGIN; }
+    protected int outerMarginBottom() { return UiMetrics.OUTER_MARGIN; }
+
+    /** 内容区（bodyRect）内边距。 */
+    protected int bodyPad() { return UiMetrics.PAD; }
+
+    /** 是否绘制模式背景贴图与右下角水印（轻量模态弹窗可关闭）。 */
+    protected boolean drawBackdrop() { return true; }
+
+    /** 是否在标题栏显示返回父页面按钮。 */
+    protected boolean showHeaderBack() { return parentScreen() != null; }
+
+    /** 标题栏关闭按钮提示文本。 */
+    protected String headerCloseTip() { return tr("common.close_panels"); }
+
+    /** 点击标题栏关闭按钮的动作。 */
+    protected void onHeaderClose() { closePanels(); }
 
     /** 画在控件之上的一层（悬浮预览等）。 */
     protected void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
@@ -74,19 +101,31 @@ public abstract class UiScreen extends Screen {
     protected String backgroundMode() { return "world"; }
     protected int addHeaderTools(int nextX) { return nextX; }
     private int headerContentRight;
-    private static final java.util.Map<String,ResourceLocation> BACKDROPS=new java.util.HashMap<>();
-    private static final java.util.Map<String,ResourceLocation> WATERMARKS=new java.util.HashMap<>();
+    private static final java.util.Map<String, ResourceLocation> BACKDROPS = new java.util.HashMap<>();
+    private static final java.util.Map<String, ResourceLocation> WATERMARKS = new java.util.HashMap<>();
+
+    /** 屏幕浮层安全区（用于下拉菜单、右键菜单、悬浮预览的边界夹紧）。 */
+    protected UiRect safeViewport() {
+        return UiRect.of(UiMetrics.OVERLAY_MARGIN, UiMetrics.OVERLAY_MARGIN,
+                Math.max(0, this.width - 2 * UiMetrics.OVERLAY_MARGIN),
+                Math.max(0, this.height - 2 * UiMetrics.OVERLAY_MARGIN));
+    }
 
     /** Original native-resolution artwork stays anchored without enlarging toolbar glyphs. */
     protected void drawModeBackground(GuiGraphics gg) {
-        ResourceLocation backdrop=BACKDROPS.computeIfAbsent(backgroundMode(),key->ResourceLocation.fromNamespaceAndPath("bustling","textures/gui/background_"+key+".png"));
-        ResourceLocation watermark=WATERMARKS.computeIfAbsent(backgroundMode(),key->ResourceLocation.fromNamespaceAndPath("bustling","textures/gui/watermark_"+key+".png"));
-        gg.setColor(1,1,1,1);
-        gg.blit(backdrop,left+4,top+23,4f,23f,panelW-8,panelH-27,FRAME_W,FRAME_H);
-        gg.enableScissor(left+4,top+23,left+panelW-4,top+panelH-4);
-        try {
-            gg.blit(watermark,left+panelW-114,top+panelH-116,0f,0f,104,104,104,104);
-        } finally {gg.disableScissor();}
+        if (!drawBackdrop()) return;
+        ResourceLocation backdrop = BACKDROPS.computeIfAbsent(backgroundMode(),
+                key -> ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/background_" + key + ".png"));
+        ResourceLocation watermark = WATERMARKS.computeIfAbsent(backgroundMode(),
+                key -> ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/watermark_" + key + ".png"));
+        gg.setColor(1, 1, 1, 1);
+        int bgW = Math.max(0, panelW - 8);
+        int bgH = Math.max(0, panelH - 27);
+        if (bgW <= 0 || bgH <= 0) return;
+        gg.blit(backdrop, left + 4, top + 23, 4f, 23f, bgW, bgH, FRAME_W, FRAME_H);
+        try (var clip = UiScissor.push(gg, left + 4, top + 23, bgW, bgH)) {
+            gg.blit(watermark, left + panelW - 114, top + panelH - 116, 0f, 0f, 104, 104, 104, 104);
+        }
     }
 
     // —— 生命周期 ——
@@ -95,14 +134,26 @@ public abstract class UiScreen extends Screen {
     protected void init() {
         UiTheme.reloadIfChanged();
         this.accent = accentColor();
-        this.panelW = Math.min(nominalWidth(), this.width - 12);
-        this.panelH = Math.min(nominalHeight(), this.height - 12);
-        this.left = (this.width - panelW) / 2;
-        this.top = (this.height - panelH) / 2;
+        this.panelRect = UiRect.fitCentered(nominalWidth(), nominalHeight(), this.width, this.height,
+                outerMarginLeft(), outerMarginTop(), outerMarginRight(), outerMarginBottom());
+        this.left = panelRect.x();
+        this.top = panelRect.y();
+        this.panelW = panelRect.w();
+        this.panelH = panelRect.h();
+
+        int inset = bannerInset();
+        this.headerRect = UiRect.of(left + inset, top + inset,
+                Math.max(0, panelW - 2 * inset), UiMetrics.BANNER_H);
+        int bodyTopOffset = inset + UiMetrics.BANNER_H + 1;
+        UiRect innerBody = UiRect.of(left, top + bodyTopOffset, panelW, Math.max(0, panelH - bodyTopOffset));
+        int pad = bodyPad();
+        this.bodyRect = innerBody.inset(pad, Math.min(pad, 6), pad, pad);
+
         this.buildWidgets();
-        int closeX=left+panelW-6-HEADER_BUTTON_W;
+
+        int closeX = left + panelW - 6 - HEADER_BUTTON_W;
         int headerStep = HEADER_BUTTON_W + HEADER_GAP;
-        addHeaderButton(closeX, UiIcons.ACT_CLOSE, tr("common.close_panels"), this::closePanels);
+        addHeaderButton(closeX, UiIcons.ACT_CLOSE, headerCloseTip(), this::onHeaderClose);
         int nextX = closeX - headerStep;
         headerReset = null;
         if (showReset()) {
@@ -118,7 +169,7 @@ public abstract class UiScreen extends Screen {
             nextX -= headerStep;
         }
         nextX = addHeaderTools(nextX);
-        if (parentScreen() != null) {
+        if (showHeaderBack()) {
             addHeaderButton(nextX, UiIcons.NAV_LEFT, tr("common.back"), this::returnToParent);
             nextX -= headerStep;
         }
@@ -160,7 +211,7 @@ public abstract class UiScreen extends Screen {
                 button.accent(this.accent);
             }
         }
-        if (headerReset != null) headerReset.lock(!canReset(),resetLockReason());
+        if (headerReset != null) headerReset.lock(!canReset(), resetLockReason());
         // 背景（模糊）只做一次：不能调用 super.render()，否则它会再次执行
         // renderBackground 的模糊 pass，把我们刚画好的面板糊掉。
         this.renderBackground(gg, mouseX, mouseY, partialTick);
@@ -183,10 +234,10 @@ public abstract class UiScreen extends Screen {
         if (icon >= 0) {
             UiKit.icon(gg, icon, left + inset + 5, top + inset + 3, accent);
         }
-        int titleLeft=left+inset+24;
+        int titleLeft = left + inset + (icon >= 0 ? 24 : 8);
         int titleRight = headerContentRight;
-        String title=UiKit.ellipsis(Minecraft.getInstance().font,titleText(),Math.max(0,titleRight-titleLeft));
-        UiKit.textCenter(gg,title,(titleLeft+titleRight)/2,top+inset+(18-8)/2,UiTheme.text);
+        String title = UiKit.ellipsis(Minecraft.getInstance().font, titleText(), Math.max(0, titleRight - titleLeft));
+        UiKit.textCenter(gg, title, (titleLeft + titleRight) / 2, top + inset + (UiMetrics.BANNER_H - UiKit.FONT_H) / 2, UiTheme.text);
     }
 
     protected void drawTooltips(GuiGraphics gg, int mouseX, int mouseY) {
@@ -194,8 +245,8 @@ public abstract class UiScreen extends Screen {
             if (!(renderable instanceof AbstractWidget widget)) {
                 continue;
             }
-            if (!widget.visible || mouseX < widget.getX() || mouseX >= widget.getX()+widget.getWidth()
-                    || mouseY < widget.getY() || mouseY >= widget.getY()+widget.getHeight()) {
+            if (!widget.visible || mouseX < widget.getX() || mouseX >= widget.getX() + widget.getWidth()
+                    || mouseY < widget.getY() || mouseY >= widget.getY() + widget.getHeight()) {
                 continue;
             }
             String tip = null;

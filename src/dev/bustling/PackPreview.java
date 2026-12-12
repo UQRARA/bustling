@@ -4,11 +4,10 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
-/** One transient model tooltip per picker. */
+/** One transient model tooltip per picker, clamped inside the screen safe viewport. */
 final class PackPreview {
     private static final String PROXY = "ysm-pack-picker";
     private static final int GAP = 10;
-    private static final int MARGIN = 4;
     private static final int HOVER_DELAY = 140;
     private ClientSkinPacks.Listing hovered;
     private long entered;
@@ -22,31 +21,33 @@ final class PackPreview {
             entered = now;
         }
         if (row == null || now - entered < HOVER_DELAY) return false;
-        int w = Math.min(104, g.guiWidth() - 2 * MARGIN);
-        int h = Math.min(111, g.guiHeight() - 2 * MARGIN);
+        UiRect safe = UiRect.of(UiMetrics.OVERLAY_MARGIN, UiMetrics.OVERLAY_MARGIN,
+                Math.max(0, g.guiWidth() - 2 * UiMetrics.OVERLAY_MARGIN),
+                Math.max(0, g.guiHeight() - 2 * UiMetrics.OVERLAY_MARGIN));
+        int w = Math.min(104, safe.w());
+        int h = Math.min(111, safe.h());
         if (w < 48 || h < 54) return false;
-        int left = Math.clamp(mouseX + GAP + w <= g.guiWidth() - MARGIN ? mouseX + GAP : mouseX - GAP - w,
-                MARGIN, g.guiWidth() - w - MARGIN);
-        int top = Math.clamp(mouseY + GAP + h <= g.guiHeight() - MARGIN ? mouseY + GAP : mouseY - GAP - h,
-                MARGIN, g.guiHeight() - h - MARGIN);
+        UiRect box = UiRect.placeNearCursor(mouseX, mouseY, w, h, GAP, safe);
         g.flush();
         var pose = g.pose();
         pose.pushPose();
         try {
             pose.translate(0, 0, 400);
-            drawTooltip(g, row, left, top, w, h, now);
+            drawTooltip(g, row, box, now);
         } finally {
             pose.popPose();
         }
         return true;
     }
 
-    private void drawTooltip(GuiGraphics g, ClientSkinPacks.Listing row, int left, int top, int w, int h, long now) {
-        int center = left + w / 2;
+    private void drawTooltip(GuiGraphics g, ClientSkinPacks.Listing row, UiRect box, long now) {
+        int left = box.x(), top = box.y(), w = box.w(), h = box.h();
+        int center = box.centerX();
         var font = Minecraft.getInstance().font;
         g.fill(left, top, left + w, top + h, 0xFF19232E);
         g.renderOutline(left, top, w, h, 0xFF60798A);
         g.fill(left + 1, top + 1, left + w - 1, top + 16, 0xFF2A3B49);
+        UiKit.fillA(g, left + 1, top + 16, w - 2, 1, UiTheme.copper, 130);
         UiKit.textCenter(g, UiKit.ellipsis(font, row.name(), w - 8), center, top + 5, UiTheme.text);
         boolean details = !row.description().isBlank() && h >= 72;
         int bottom = top + h - (details ? 15 : 2);
@@ -54,14 +55,11 @@ final class PackPreview {
         float spin = 24 + (now - entered - HOVER_DELAY) % 6800 * (360f / 6800);
         g.flush();
         boolean rendered = false;
-        g.enableScissor(left + 1, top + 17, left + w - 1, bottom);
-        try {
+        try (var clip = UiScissor.push(g, left + 1, top + 17, Math.max(0, w - 2), Math.max(0, bottom - (top + 17)))) {
             if (!failed) rendered = drawModel(g, row, center, bottom - 10, scale, spin, now);
         } catch (RuntimeException | LinkageError failure) {
             failed = true;
             Bustling.LOGGER.warn("Could not preview skin pack {}", row.rowId(), failure);
-        } finally {
-            g.disableScissor();
         }
         if (!rendered) UiKit.textCenter(g, Texts.tr("edit.no_preview"), center, (top + 17 + bottom) / 2, UiTheme.dim);
         if (details) UiKit.textCenter(g, UiKit.ellipsis(font, row.description(), w - 8), center, top + h - 12, UiTheme.muted);

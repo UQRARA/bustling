@@ -104,8 +104,8 @@ final class ModPerfHud {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen == null && !mc.options.hideGui) {
             GuiGraphics gg = event.getGuiGraphics();
-            int boxW = computeWidth(mc.font);
-            int x = Math.max(6, gg.guiWidth() - boxW - 8);
+            int boxW = Math.min(computeWidth(mc.font), Math.max(80, gg.guiWidth() - 2 * UiMetrics.OUTER_MARGIN));
+            int x = Math.max(UiMetrics.OUTER_MARGIN, gg.guiWidth() - boxW - 8);
             drawPanel(gg, mc.font, x, 8, boxW);
         }
     }
@@ -217,6 +217,8 @@ final class ModPerfHud {
         gg.fill(x, y, x + w, y + h, 0xec182028);
         gg.fill(x, y, x + w, y + 2, accent);
         gg.fill(x, y + 15, x + w, y + 16, 0xff2a3342);
+        UiKit.fillA(gg, x + 2, y + h - 2, 3, 1, UiTheme.copper, 100);
+        UiKit.fillA(gg, x + w - 5, y + h - 2, 3, 1, UiTheme.copper, 100);
 
         String title = Texts.tr("perf.title");
         String modeStr = Texts.tr(ragdoll ? "perf.mode_ragdoll" : "perf.mode_standard");

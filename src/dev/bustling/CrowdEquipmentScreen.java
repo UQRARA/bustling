@@ -263,10 +263,12 @@ final class CrowdEquipmentScreen extends UiScreen {
         if (!editable) {
             UiKit.text(graphics, tr("equipment.unavailable"), px(sideX + 7), py(sideY + 12), UiTheme.muted);
         } else if (view == View.OVERVIEW) {
-            UiKit.text(graphics, tr("equipment.each_total"), px(sideX + 8), py(sideY + 10), accent);
-            var lines = font.split(Component.literal(tr("equipment.overview")), sideW - 17);
-            for (int i = 0; i < lines.size(); i++) {
-                graphics.drawString(font, lines.get(i), px(sideX + 8), py(sideY + 29 + 12 * i), UiTheme.muted, false);
+            try (var clip = UiScissor.push(graphics, px(sideX + 2), py(sideY + 2), Math.max(0, sideW - 4), Math.max(0, panelH - sideY - 13))) {
+                UiKit.text(graphics, UiKit.ellipsis(font, tr("equipment.each_total"), Math.max(0, sideW - 16)), px(sideX + 8), py(sideY + 10), accent);
+                var lines = font.split(Component.literal(tr("equipment.overview")), Math.max(24, sideW - 17));
+                for (int i = 0; i < lines.size(); i++) {
+                    graphics.drawString(font, lines.get(i), px(sideX + 8), py(sideY + 29 + 12 * i), UiTheme.muted, false);
+                }
             }
         } else {
             String label = tr("equipment." + selected.name().toLowerCase(Locale.ROOT));

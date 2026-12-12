@@ -1,6 +1,7 @@
 package dev.bustling;
 
 import static dev.bustling.Texts.tr;
+
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -16,10 +17,16 @@ final class CrowdSeatScreen extends UiScreen {
     private static final int COLUMNS = 9;
     private static final int SEAT_COLUMNS = 4;
     private static final int PAGE_SIZE = SEAT_COLUMNS * 3;
-    private static final int GRID_Y = 47;
+    private static final int VALUE_W = 64;
+    private static final int SUFFIX_W = 10;
+
     private final Screen parent;
-    private int stride, seatX, inventoryX, hotbarY, page;
-    private List<String> configured;
+    private UiRect seatCard = UiRect.EMPTY;
+    private UiRect invCard = UiRect.EMPTY;
+    private UiRect tipRect = UiRect.EMPTY;
+    private UiRect footerCard = UiRect.EMPTY;
+    private int stride, seatGridX, invGridX, gridTopY, hotbarY, page;
+    private List<String> configured = List.of();
     private UiButton previous, next;
 
     CrowdSeatScreen(Screen parent) {
@@ -30,25 +37,51 @@ final class CrowdSeatScreen extends UiScreen {
     @Override protected Screen parentScreen() { return parent; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected boolean showReset() { return false; }
-    @Override protected int nominalWidth() { return 277; }
-    @Override protected int nominalHeight() { return 169; }
+    @Override protected int nominalWidth() { return 292; }
+    @Override protected int nominalHeight() { return 182; }
     @Override protected int titleIcon() { return UiIcons.WORLD_BEHAVIOR; }
     @Override protected int accentColor() { return 0x86b6d6; }
 
     @Override protected void buildWidgets() {
-        stride = Math.clamp(Math.min((panelW - 29) / 13, (panelH - GRID_Y - 44) / 4), 9, 18);
-        seatX = 11;
-        inventoryX = panelW - 11 - COLUMNS * stride;
-        hotbarY = GRID_Y + 3 * stride + 5;
+        UiRect area = bodyRect;
+        footerCard = area.bottomSlice(22);
+        area = area.trimBottom(22, 3);
+        tipRect = area.bottomSlice(10);
+        area = area.trimBottom(10, 4);
+
+        // Compute optimal slot stride so both 4-col seats and 9-col inventory fit cleanly inside their cards
+        int cardPadX = 6, cardPadTop = 15, cardPadBottom = 6;
+        int maxStrideW = (area.w() - UiMetrics.GAP - 4 * cardPadX) / (SEAT_COLUMNS + COLUMNS);
+        int maxStrideH = (area.h() - cardPadTop - cardPadBottom - 5) / 4;
+        stride = Math.clamp(Math.min(maxStrideW, maxStrideH), 9, 18);
+
+        int seatCardW = SEAT_COLUMNS * stride + 2 * cardPadX;
+        int invCardW = COLUMNS * stride + 2 * cardPadX;
+        int totalCardsW = seatCardW + UiMetrics.GAP + invCardW;
+        UiRect cardsBand = area.center(Math.min(area.w(), totalCardsW), area.h());
+        seatCard = cardsBand.leftSlice(Math.min(cardsBand.w(), seatCardW));
+        invCard = cardsBand.rightSlice(Math.min(cardsBand.w(), invCardW));
+
+        seatGridX = seatCard.x() + (seatCard.w() - SEAT_COLUMNS * stride) / 2;
+        invGridX = invCard.x() + (invCard.w() - COLUMNS * stride) / 2;
+        gridTopY = seatCard.y() + cardPadTop;
+        hotbarY = gridTopY + 3 * stride + 5;
+
         configured = CrowdSeat.configuredBlocks();
         page = Math.min(page, lastPage());
-        previous = addRenderableWidget(new UiButton(px(seatX), py(hotbarY), 17, 16, "",
-                UiIcons.NAV_LEFT, UiButton.Style.BUTTON, () -> changePage(-1)));
-        next = addRenderableWidget(new UiButton(px(seatX + SEAT_COLUMNS * stride - 17), py(hotbarY), 17, 16, "",
-                UiIcons.NAV_RIGHT, UiButton.Style.BUTTON, () -> changePage(1)));
-        addRenderableWidget(new UiValue(px(panelW - 81), py(panelH - 28), 69, 17, 0, 100, 5, CrowdSeat::chance,
+        int navH = Math.min(16, Math.max(12, stride - 1));
+        previous = addRenderableWidget(new UiButton(seatGridX, hotbarY, 16, navH, "",
+                UiIcons.NAV_LEFT, UiButton.Style.BUTTON, () -> changePage(-1)).accent(accent));
+        next = addRenderableWidget(new UiButton(seatGridX + SEAT_COLUMNS * stride - 16, hotbarY, 16, navH, "",
+                UiIcons.NAV_RIGHT, UiButton.Style.BUTTON, () -> changePage(1)).accent(accent));
+
+        UiRect footerInner = footerCard.inset(UiMetrics.GAP, 3);
+        int valH = Math.min(16, Math.max(12, footerInner.h()));
+        int valY = footerInner.y() + (footerInner.h() - valH) / 2;
+        addRenderableWidget(new UiValue(footerInner.right() - SUFFIX_W - VALUE_W, valY, VALUE_W, valH, 0, 100, 5,
+                CrowdSeat::chance,
                 value -> {
-                    CrowdSeat.setChance((int)value);
+                    CrowdSeat.setChance((int) value);
                     WorldSystem.save();
                 }, 0, true));
     }
@@ -57,15 +90,15 @@ final class CrowdSeatScreen extends UiScreen {
     private void changePage(int offset) { page = Math.clamp(page + offset, 0, lastPage()); }
 
     private int cellAt(double x, double y, int startX, int startY, int columns, int rows) {
-        int dx = (int)Math.floor(x - px(startX)), dy = (int)Math.floor(y - py(startY));
+        int dx = (int) Math.floor(x - startX), dy = (int) Math.floor(y - startY);
         if (dx < 0 || dy < 0 || dx >= columns * stride || dy >= rows * stride
                 || dx % stride == stride - 1 || dy % stride == stride - 1) return -1;
         return dy / stride * columns + dx / stride;
     }
 
     private int inventoryAt(double x, double y) {
-        int slot = cellAt(x, y, inventoryX, GRID_Y, COLUMNS, 3);
-        return slot >= 0 ? slot + COLUMNS : cellAt(x, y, inventoryX, hotbarY, COLUMNS, 1);
+        int slot = cellAt(x, y, invGridX, gridTopY, COLUMNS, 3);
+        return slot >= 0 ? slot + COLUMNS : cellAt(x, y, invGridX, hotbarY, COLUMNS, 1);
     }
 
     private ItemStack inventoryStack(int slot) {
@@ -91,7 +124,7 @@ final class CrowdSeatScreen extends UiScreen {
             return true;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-            int slot = cellAt(x, y, seatX, GRID_Y, SEAT_COLUMNS, 3);
+            int slot = cellAt(x, y, seatGridX, gridTopY, SEAT_COLUMNS, 3);
             int index = page * PAGE_SIZE + slot;
             if (slot < 0 || index >= configured.size()) return false;
             String id = configured.get(index);
@@ -107,33 +140,41 @@ final class CrowdSeatScreen extends UiScreen {
     }
 
     @Override protected void drawContent(GuiGraphics gg, int x, int y, float tick) {
-        UiKit.text(gg, tr("seat.blocks"), px(seatX), py(GRID_Y - 12), UiTheme.text);
-        UiKit.text(gg, tr("seat.inventory"), px(inventoryX), py(GRID_Y - 12), UiTheme.text);
-        int selected = cellAt(x, y, seatX, GRID_Y, SEAT_COLUMNS, 3);
+        UiKit.sectionCard(gg, seatCard, accent);
+        UiKit.sectionCard(gg, invCard, -1);
+        UiKit.sectionCard(gg, footerCard, -1);
+
+        UiKit.text(gg, UiKit.ellipsis(font, tr("seat.blocks"), seatCard.w() - 12), seatGridX, seatCard.y() + 4, UiTheme.text);
+        UiKit.text(gg, UiKit.ellipsis(font, tr("seat.inventory"), invCard.w() - 12), invGridX, invCard.y() + 4, UiTheme.text);
+
+        int selected = cellAt(x, y, seatGridX, gridTopY, SEAT_COLUMNS, 3);
         for (int i = 0; i < PAGE_SIZE; i++) {
             int index = page * PAGE_SIZE + i;
             String id = index < configured.size() ? configured.get(index) : null;
-            drawSlot(gg, seatX + i % SEAT_COLUMNS * stride, GRID_Y + i / SEAT_COLUMNS * stride,
+            drawSlot(gg, seatGridX + i % SEAT_COLUMNS * stride, gridTopY + i / SEAT_COLUMNS * stride,
                     id == null ? ItemStack.EMPTY : seatStack(id), i == selected && id != null, true, id != null);
         }
         int hovered = inventoryAt(x, y);
         for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
             ItemStack stack = inventoryStack(i);
-            int rowY = i < COLUMNS ? hotbarY : GRID_Y + (i / COLUMNS - 1) * stride;
+            int rowY = i < COLUMNS ? hotbarY : gridTopY + (i / COLUMNS - 1) * stride;
             boolean block = stack.getItem() instanceof BlockItem;
-            drawSlot(gg, inventoryX + i % COLUMNS * stride, rowY, stack, block && hovered == i, block, false);
+            drawSlot(gg, invGridX + i % COLUMNS * stride, rowY, stack, block && hovered == i, block, false);
         }
+
         previous.active = page > 0;
         next.active = page < lastPage();
-        UiKit.textCenter(gg, (page + 1) + "/" + (lastPage() + 1), px(seatX + SEAT_COLUMNS * stride / 2),
-                py(hotbarY + 4), UiTheme.muted);
-        UiKit.text(gg, UiKit.ellipsis(font, tr("seat.pick_tip"), panelW - 22), px(11), py(panelH - 42), UiTheme.muted);
-        UiKit.text(gg, tr("seat.chance"), px(11), py(panelH - 23), UiTheme.text);
+        UiKit.textCenter(gg, (page + 1) + "/" + (lastPage() + 1), seatGridX + SEAT_COLUMNS * stride / 2,
+                hotbarY + Math.max(0, (previous.getHeight() - UiKit.FONT_H) / 2), UiTheme.muted);
+        UiKit.text(gg, UiKit.ellipsis(font, tr("seat.pick_tip"), tipRect.w()), tipRect.x(), tipRect.y() + 1, UiTheme.muted);
+
+        UiRect footerInner = footerCard.inset(UiMetrics.GAP, 3);
+        UiKit.labeledRow(gg, font, footerInner, VALUE_W + SUFFIX_W + 2, UiMetrics.GAP_TIGHT, -1,
+                tr("seat.chance"), accent, UiTheme.text);
+        UiKit.textRight(gg, "%", footerInner.right(), footerInner.y() + (footerInner.h() - UiKit.FONT_H) / 2, UiTheme.muted);
     }
 
     private void drawSlot(GuiGraphics gg, int x, int y, ItemStack stack, boolean hovered, boolean enabled, boolean configured) {
-        x = px(x);
-        y = py(y);
         int size = stride - 1;
         UiKit.field(gg, x, y, size, size, UiTheme.field);
         if (!stack.isEmpty()) {
@@ -151,7 +192,7 @@ final class CrowdSeatScreen extends UiScreen {
     }
 
     @Override protected void drawOverlay(GuiGraphics gg, int x, int y) {
-        int slot = cellAt(x, y, seatX, GRID_Y, SEAT_COLUMNS, 3);
+        int slot = cellAt(x, y, seatGridX, gridTopY, SEAT_COLUMNS, 3);
         int index = page * PAGE_SIZE + slot;
         if (slot >= 0 && index < configured.size()) {
             String id = configured.get(index);

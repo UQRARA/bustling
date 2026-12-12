@@ -8,14 +8,19 @@ import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.network.chat.Component;
 
 final class CopyFilterScreen extends UiScreen {
-    private static final int OPTIONS_TOP = 42;
-    private int optionStride, columnWidth;
+    private UiRect hintRect = UiRect.EMPTY;
+    private UiRect leftCard = UiRect.EMPTY;
+    private UiRect rightCard = UiRect.EMPTY;
+    private UiRect footerRule = UiRect.EMPTY;
+    private UiRect sharedHeader = UiRect.EMPTY;
+    private UiRect pathHeader = UiRect.EMPTY;
+    private UiRect deviceHeader = UiRect.EMPTY;
 
     CopyFilterScreen() { super(tr("copy.title")); }
 
@@ -36,30 +41,60 @@ final class CopyFilterScreen extends UiScreen {
     }
 
     @Override protected void buildWidgets() {
-        optionStride = Math.clamp((panelH - OPTIONS_TOP - 28) / 9, 10, 17);
-        columnWidth = (panelW - 24) / 2;
-        int right = 15 + columnWidth;
-        addOptions(CrowdSettings.Scope.SHARED, 9, 1);
-        addOption(CrowdSettings.Field.WIDTH, right, 1);
-        addOptions(CrowdSettings.Scope.DEVICE, right, 3);
-        int buttonWidth = (panelW - 26) / 3;
-        bulkButton(9, buttonWidth, "copy.all", () -> update(CrowdSettings.copyOptions()));
-        bulkButton(13 + buttonWidth, buttonWidth, "copy.none", () -> update(EnumSet.noneOf(CrowdSettings.Field.class)));
-        bulkButton(17 + 2 * buttonWidth, buttonWidth, "copy.invert", () -> update(WorldSystem.disabledCopyFields()));
+        UiRect area = bodyRect;
+        hintRect = area.topSlice(13);
+        area = area.trimTop(13, 4);
+
+        UiRect footerBar = area.bottomSlice(UiMetrics.ROW_H_COMPACT);
+        area = area.trimBottom(UiMetrics.ROW_H_COMPACT, 4);
+        footerRule = area.bottomSlice(2);
+        area = area.trimBottom(2, 4);
+
+        UiRect[] cols = area.columns(2, UiMetrics.GAP);
+        leftCard = cols[0];
+        rightCard = cols[1];
+
+        UiRect leftInner = leftCard.inset(5, 4);
+        UiRect rightInner = rightCard.inset(5, 4);
+        int sharedCount = countScope(CrowdSettings.Scope.SHARED);
+        int deviceCount = countScope(CrowdSettings.Scope.DEVICE);
+        int maxRows = Math.max(sharedCount + 1, deviceCount + 3);
+        int stride = Math.clamp(leftInner.h() / Math.max(1, maxRows), 10, 16);
+
+        sharedHeader = UiRect.of(leftInner.x(), leftInner.y(), leftInner.w(), stride);
+        addOptions(CrowdSettings.Scope.SHARED, leftInner, 1, stride);
+
+        pathHeader = UiRect.of(rightInner.x(), rightInner.y(), rightInner.w(), stride);
+        addOption(CrowdSettings.Field.WIDTH, rightInner, 1, stride);
+        deviceHeader = UiRect.of(rightInner.x(), rightInner.y() + 2 * stride, rightInner.w(), stride);
+        addOptions(CrowdSettings.Scope.DEVICE, rightInner, 3, stride);
+
+        UiRect[] btnCols = footerBar.columns(3, UiMetrics.GAP_TIGHT);
+        bulkButton(btnCols[0], "copy.all", () -> update(CrowdSettings.copyOptions()));
+        bulkButton(btnCols[1], "copy.none", () -> update(EnumSet.noneOf(CrowdSettings.Field.class)));
+        bulkButton(btnCols[2], "copy.invert", () -> update(WorldSystem.disabledCopyFields()));
     }
 
-    private void addOptions(CrowdSettings.Scope scope, int x, int row) {
+    private static int countScope(CrowdSettings.Scope scope) {
+        int n = 0;
+        for (var field : CrowdSettings.copyOptions()) if (field.scope() == scope) n++;
+        return n;
+    }
+
+    private void addOptions(CrowdSettings.Scope scope, UiRect col, int row, int stride) {
         for (var field : CrowdSettings.copyOptions()) {
-            if (field.scope() == scope) addOption(field, x, row++);
+            if (field.scope() == scope) addOption(field, col, row++, stride);
         }
     }
 
-    private void addOption(CrowdSettings.Field field, int x, int row) {
-        addRenderableWidget(new Option(px(x), py(OPTIONS_TOP + row * optionStride), columnWidth, optionStride, field));
+    private void addOption(CrowdSettings.Field field, UiRect col, int row, int stride) {
+        int y = col.y() + row * stride;
+        if (y + stride > col.bottom() + 2) return;
+        addRenderableWidget(new Option(col.x(), y, col.w(), stride, field));
     }
 
-    private void bulkButton(int x, int width, String text, UiButton.Press action) {
-        addRenderableWidget(new UiButton(px(x), py(panelH - 23), width, 16, tr(text), -1,
+    private void bulkButton(UiRect rect, String text, UiButton.Press action) {
+        addRenderableWidget(new UiButton(rect.x(), rect.y(), rect.w(), rect.h(), tr(text), -1,
                 UiButton.Style.BUTTON, false, false, action).accent(accent));
     }
 
@@ -71,16 +106,24 @@ final class CopyFilterScreen extends UiScreen {
     }
 
     @Override protected void drawContent(GuiGraphics g, int mx, int my, float frame) {
-        UiKit.text(g, UiKit.ellipsis(font, tr("copy.hint"), panelW - 18), px(9), py(28), UiTheme.muted);
-        section(g, "copy.shared", 9, 0);
-        section(g, "common.path", 15 + columnWidth, 0);
-        section(g, "common.device", 15 + columnWidth, 2);
-        UiKit.rule(g, px(9), py(panelH - 27), panelW - 18);
+        int total = CrowdSettings.copyOptions().size();
+        int badgeW = UiKit.badge(g, font, hintRect.right(), hintRect.y() + 1,
+                WorldSystem.copyFields.size() + "/" + total, accent);
+        UiKit.text(g, UiKit.ellipsis(font, tr("copy.hint"), Math.max(0, hintRect.w() - badgeW - UiMetrics.GAP)),
+                hintRect.x(), hintRect.y() + 2, UiTheme.muted);
+
+        UiKit.sectionCard(g, leftCard, -1);
+        UiKit.sectionCard(g, rightCard, -1);
+        section(g, "copy.shared", sharedHeader);
+        section(g, "common.path", pathHeader);
+        section(g, "common.device", deviceHeader);
+        UiKit.rule(g, footerRule.x(), footerRule.y(), footerRule.w());
     }
 
-    private void section(GuiGraphics g, String key, int x, int row) {
-        UiKit.text(g, UiKit.ellipsis(font, tr(key), columnWidth), px(x), py(OPTIONS_TOP + row * optionStride + 1),
-                UiTheme.muted);
+    private void section(GuiGraphics g, String key, UiRect rect) {
+        if (rect.isEmpty()) return;
+        UiKit.text(g, UiKit.ellipsis(font, tr(key), rect.w()), rect.x(), rect.y() + Math.max(0, (rect.h() - UiKit.FONT_H) / 2),
+                accent);
     }
 
     private final class Option extends AbstractWidget {
@@ -110,17 +153,17 @@ final class CopyFilterScreen extends UiScreen {
             boolean checked = WorldSystem.copyFields.contains(field);
             boolean highlighted = isHoveredOrFocused();
             if (highlighted) g.fill(x, getY(), x + getWidth(), getY() + getHeight(), 0x80394250);
-            g.fill(x, y, x + 9, y + 9, highlighted ? 0xffe3b681 : 0xff6f7580);
-            g.fill(x + 1, y + 1, x + 8, y + 8, checked ? 0xff634d3c : 0xff29303b);
+            g.fill(x + 1, y, x + 10, y + 9, highlighted ? 0xffe3b681 : 0xff6f7580);
+            g.fill(x + 2, y + 1, x + 9, y + 8, checked ? 0xff634d3c : 0xff29303b);
             if (checked) {
                 int mark = 0xfff3d6ab;
-                g.fill(x + 2, y + 4, x + 3, y + 6, mark);
-                g.fill(x + 3, y + 5, x + 4, y + 7, mark);
-                g.fill(x + 4, y + 4, x + 5, y + 6, mark);
-                g.fill(x + 5, y + 3, x + 6, y + 5, mark);
-                g.fill(x + 6, y + 2, x + 7, y + 4, mark);
+                g.fill(x + 3, y + 4, x + 4, y + 6, mark);
+                g.fill(x + 4, y + 5, x + 5, y + 7, mark);
+                g.fill(x + 5, y + 4, x + 6, y + 6, mark);
+                g.fill(x + 6, y + 3, x + 7, y + 5, mark);
+                g.fill(x + 7, y + 2, x + 8, y + 4, mark);
             }
-            UiKit.text(g, UiKit.ellipsis(font, getMessage().getString(), getWidth() - 13), x + 13, y,
+            UiKit.text(g, UiKit.ellipsis(font, getMessage().getString(), Math.max(0, getWidth() - 14)), x + 14, y,
                     checked ? UiTheme.text : UiTheme.muted);
         }
 

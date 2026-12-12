@@ -158,6 +158,8 @@ public final class ToolHud {
         gg.fill(left,top,left+width,bottom,OUTLINE);
         gg.fill(left+1,top+1,left+width-1,bottom-1,tint(color));
         gg.fill(left+1,top+1,left+width-1,top+2,color);
+        UiKit.fillA(gg, left + 2, bottom - 2, 2, 1, UiTheme.copper, 120);
+        UiKit.fillA(gg, left + width - 4, bottom - 2, 2, 1, UiTheme.copper, 120);
         int stateY=bottom-13;
         gg.drawString(mc.font,first,(gg.guiWidth()-mc.font.width(first))/2,stateY,color,false);
         if(!second.isEmpty())gg.drawString(mc.font,second,(gg.guiWidth()-mc.font.width(second))/2,stateY-13,TEXT,false);

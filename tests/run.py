@@ -22,7 +22,7 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     str(here/"CrowdRoutesRegression.java"), str(here/"CrowdEquipmentRegression.java"),
                     str(here/"NodeGeometryRegression.java"), str(here/"PlannerRegression.java"),
                     str(here/"PathBranchRegression.java"), str(here/"PointNavigationRegression.java"), str(here/"CrowdSpeedAndObjectsRegression.java"),
-                    str(here/"LayoutHistoryRegression.java"), str(here/"LayoutTransferRegression.java")], check=True)
+                    str(here/"LayoutHistoryRegression.java"), str(here/"LayoutTransferRegression.java"), str(here/"UiLayoutRegression.java")], check=True)
     subprocess.run(["java", "-Xverify:all", f"-Dbustling.qa.config={config}", "-cp",
                     join([classes, *cp]), "ToolAndDeviceRegression"], check=True)
     environment = ["java", "-Xverify:all", f"-Dbustling.qa.config={root / 'environment-config'}", "-cp",
@@ -63,6 +63,8 @@ with TemporaryDirectory(prefix="bustling-regression-") as temp:
                     "-cp", join([classes, *cp]), "dev.bustling.CrowdSpeedAndObjectsRegression"], check=True)
     subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
                     "dev.bustling.PointNavigationRegression"], check=True)
+    subprocess.run(["java", "-Xverify:all", "-cp", join([classes, *cp]),
+                    "dev.bustling.UiLayoutRegression"], check=True)
     subprocess.run(["java", "-cp", join([tooling/"asm.jar", tooling/"asm-tree.jar"]),
                     str(here/"ServerIsolation.java"), str(original)], check=True)
     game_cp = join([loose, original, (loose/"test-runtime.classpath").read_text()])
