@@ -84,7 +84,6 @@ public final class CrowdRagdolls {
     private static final float LIMB_OVERFLOW_THRESHOLD = 8.0f;
     private static final float CORE_OVERFLOW_THRESHOLD = 22.0f;
     private static final double SABLE_HIT_SPEED_THRESHOLD = 0.20; // blocks/tick (~4.0 m/s)
-    private static final double FEAR_RADIUS = 12.0;
     private static final int MAX_RAGDOLLS = 64;
     private static final int MAX_PROXIES = 64;
     private static final int MAX_SHARDS = 160;
@@ -564,42 +563,20 @@ public final class CrowdRagdolls {
         }
     }
 
-    private static boolean computeFear(CrowdData.Emitter emitter, double x, double y, double z, double[] outDxDz) {
+    private static boolean computeFear(CrowdData.Emitter emitter, double x, double y, double z, CrowdFear.Field field) {
+        field.reset();
         if (!combatActive() || emitter == null) return false;
         Map<Integer, DeathSite> sites = DEAD_SITES.get(emitter);
         if (sites == null || sites.isEmpty()) return false;
         Map<Integer, Long> days = DEAD_DAY.get(emitter);
-        double fx = 0, fz = 0;
-        double minDistSq = FEAR_RADIUS * FEAR_RADIUS;
-        boolean found = false;
+        if (days == null) return false;
         for (var entry : sites.entrySet()) {
-            if (days == null || !Long.valueOf(activeDay).equals(days.get(entry.getKey()))) continue;
-            DeathSite s = entry.getValue();
-            if (Math.abs(y - s.y()) >= 4.0) continue;
-            double dx = x - s.x();
-            double dz = z - s.z();
-            double d2 = dx * dx + dz * dz;
-            if (d2 >= FEAR_RADIUS * FEAR_RADIUS) continue;
-            found = true;
-            if (d2 < minDistSq) minDistSq = d2;
-            double dist = Math.max(0.35, Math.sqrt(d2));
-            double weight = (FEAR_RADIUS - dist) / (FEAR_RADIUS * dist);
-            if (d2 < 1e-4) {
-                double ang = (entry.getKey() * 2.3999632297);
-                fx += Math.sin(ang) * weight;
-                fz += Math.cos(ang) * weight;
-            } else {
-                fx += dx * weight;
-                fz += dz * weight;
-            }
+            Long day = days.get(entry.getKey());
+            if (day == null || day != activeDay) continue;
+            DeathSite site = entry.getValue();
+            field.add(x - site.x(), y - site.y(), z - site.z());
         }
-        if (!found) return false;
-        double len = Math.hypot(fx, fz);
-        if (len < 1e-6) return false;
-        outDxDz[0] = fx / len;
-        outDxDz[1] = fz / len;
-        outDxDz[2] = Math.clamp(1.0 - Math.sqrt(minDistSq) / FEAR_RADIUS, 0.20, 1.0);
-        return true;
+        return field.strength > 0;
     }
 
     private static float[] partPool(CrowdData.Emitter emitter, int index) {

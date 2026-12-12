@@ -505,7 +505,9 @@ public final class LevelNavigation {
         boolean blocked = false;
         for (VoxelShape shape : shapes) {
             for (AABB box : shape.toAabbs()) {
-                if (box.maxX <= x - radius || box.minX >= x + radius || box.maxZ <= z - radius || box.minZ >= z + radius) {
+                // Match LandSweep.clear: roundoff at wall contact is not a buried actor.
+                if (box.maxX <= x - radius + 1e-7 || box.minX >= x + radius - 1e-7
+                        || box.maxZ <= z - radius + 1e-7 || box.minZ >= z + radius - 1e-7) {
                     continue;
                 }
                 if (box.maxY > y + .025 && box.minY < y + height - .001) {

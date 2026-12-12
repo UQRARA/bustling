@@ -63,6 +63,7 @@ public final class CrowdNavigation {
     private static final List<CrowdSpacing.Body> NEIGHBORS = new ArrayList<>(), SHOVE_CANDIDATES = new ArrayList<>();
     private static final Map<CrowdSpacing.Body, Agent> WALKERS = new IdentityHashMap<>();
     private static final Set<BlockPos> OCCUPIED_BEDS = new HashSet<>();
+    private static final CrowdSpacing.Traffic TRAFFIC = new CrowdSpacing.Traffic();
     private static final double[] PRESSURE = new double[2];
     private static final double[] YIELD = new double[2];
     private static final double[] DIRECT_TURN = {0};
@@ -206,8 +207,7 @@ public final class CrowdNavigation {
         boolean hadLos;
         double lastEscapeX = Double.NaN, lastEscapeZ = Double.NaN;
         long escapeStallTick = Long.MIN_VALUE;
-        long fearStickyUntil = Long.MIN_VALUE;
-        double fearDirX, fearDirZ;
+        final CrowdFear fear = new CrowdFear();
     }
 
     static final class MotionPose {
@@ -304,7 +304,7 @@ public final class CrowdNavigation {
 
     @FunctionalInterface
     interface FearHook {
-        boolean flee(CrowdData.Emitter emitter, double x, double y, double z, double[] outDxDz);
+        boolean flee(CrowdData.Emitter emitter, double x, double y, double z, CrowdFear.Field field);
     }
 
     @FunctionalInterface
@@ -348,7 +348,7 @@ public final class CrowdNavigation {
     static volatile LineOfSightHook lineOfSightHook;
     static volatile java.util.function.LongConsumer perfTickHook;
     private static int cachedActiveCount, cachedSpawnedCount;
-    private static final double[] FEAR_RESULT = new double[3];
+    private static final CrowdFear.Field FEAR_RESULT = new CrowdFear.Field();
     private static final double[] TARGET_XYZ = new double[3];
     private static final int[] MAG_META = new int[3];
     private static final Map<String, ServerGroupSnapshot> SERVER_SNAPSHOTS = new HashMap<>();
@@ -2226,17 +2226,8 @@ public final class CrowdNavigation {
                             }
                         }
                         boolean fearful = WorldSystem.ragdollCombat && !isAggroed(a, tick) && fearHook != null
-                                && fearHook.flee(e, a.x, a.y, a.z, FEAR_RESULT);
-                        if (fearful) {
-                            a.fearDirX = FEAR_RESULT[0];
-                            a.fearDirZ = FEAR_RESULT[1];
-                            a.fearStickyUntil = tick + 34;
-                        } else if (tick <= a.fearStickyUntil && (a.fearDirX != 0 || a.fearDirZ != 0)) {
-                            FEAR_RESULT[0] = a.fearDirX;
-                            FEAR_RESULT[1] = a.fearDirZ;
-                            FEAR_RESULT[2] = 0.65;
-                            fearful = true;
-                        }
+                                && fearHook.flee(e, a.x, a.y, a.z, FEAR_RESULT)
+                                && a.fear.react(FEAR_RESULT, tick, g.idx(), a.flow.heading, e.isLine());
                         if (createThreat != null || isAggroed(a, tick) || fearful) { a.sittingUntil = 0; a.sleepingUntil = 0; a.seat = null; a.bed = null; }
                         if (!isAggroed(a, tick) && !fearful && standingThreat == null && (createThreat == null || a.bed != null)
                                 && a.seat == null && sleepInBed(e, a, g.idx(), influence, time)) {
@@ -2261,7 +2252,7 @@ public final class CrowdNavigation {
                             if (!a.hidden) { group.output[read] = g; group.activeCount++; }
                             continue;
                         }
-                        if (fearful && fleeFromDeath(e, a, g.idx(), r, h, FEAR_RESULT[0], FEAR_RESULT[1], FEAR_RESULT[2], time, dt)) {
+                        if (fearful && fleeFromDeath(e, a, g.idx(), r, h, a.fear.dx(), a.fear.dz(), a.fear.intensity, time, dt)) {
                             SPACING.reserve(a.body, a.fx, a.fz);
                             a.x = a.fx; a.y = a.fy; a.z = a.fz;
                             a.tick = tick;
@@ -4904,6 +4895,24 @@ public final class CrowdNavigation {
             velocity[0] += dx / distance * strength;
             velocity[1] += dz / distance * strength;
         }
+        if (nearest == null && walking && !NEIGHBORS.isEmpty() && !a.floating && a.bypass == null) {
+            double raw = Math.hypot(velocity[0],velocity[1]);
+            var pass = a.body.passage;
+            if (raw > .05 && pass.plan(a.body, NEIGHBORS, a.x,a.z,velocity[0]/raw,velocity[1]/raw,
+                    Math.min(raw*dt,.20),tick,(px,pz) -> Double.isFinite(trace(a.x,y,a.z,px,pz,r,h,e.ground,null)))) {
+                double tx = a.x+pass.stepX, tz = a.z+pass.stepZ;
+                holdPosition(a);
+                if ((pass.stepX != 0 || pass.stepZ != 0)
+                        && CrowdSpacing.permits(a.body,NEIGHBORS,a.x,a.z,pass.stepX,pass.stepZ)) {
+                    double floor = trace(a.x,y,a.z,tx,tz,r,h,e.ground,a);
+                    if (Double.isFinite(floor)) {
+                        a.fx = tx; a.fy = floor; a.fz = tz;
+                        transition(a,time,Math.hypot(pass.stepX,pass.stepZ)/dt);
+                    }
+                }
+                return;
+            }
+        }
         velocity[0] += PRESSURE[0] / dt;
         velocity[1] += PRESSURE[1] / dt;
         double limit = CrowdSpeed.ranged(e) ? CrowdSpeed.MAX : 5;
@@ -4952,8 +4961,9 @@ public final class CrowdNavigation {
         double passTurn = 0;
         if (nearest == null && !a.standing && avoidZone == null) {
             int preferredSide = tick <= a.crowdPassUntil ? a.crowdPassSide : 0;
-            passTurn = CrowdSpacing.overtakeTurn(a.body, NEIGHBORS, a.x, a.z,
+            passTurn = TRAFFIC.steer(a.body, NEIGHBORS, a.x, a.z,
                     Math.sin(desired), Math.cos(desired), speed, preferredSide);
+            speed *= TRAFFIC.paceScale();
             if (passTurn != 0 && !a.freeRoute) {
                 double probe = Math.min(.85, speed * dt + r);
                 if (!PathBranches.insideTravelArea(e, a.x + Math.sin(desired + passTurn) * probe,
@@ -5824,8 +5834,9 @@ public final class CrowdNavigation {
             a.panicBias = ((seed / 1023.0) - 0.5) * 1.45;
             a.panicBiasUntil = simulationTick + 24 + (index & 15);
         }
-        double speed = Math.clamp(3.0 + intensity * 1.65, 3.0, 4.65);
-        a.runEffort = Math.max(a.runEffort, Math.clamp(intensity * 1.1, 0.45, 1.0));
+        double base = Math.clamp(e.speed, .65, 2.6);
+        double speed = base + (4.65 - base) * intensity;
+        a.runEffort = Math.max(a.runEffort, Math.clamp(intensity * 1.1, 0.0, 1.0));
         return escapeSteer(e, a, index, r, h, fleeX / len, fleeZ / len, a.panicBias, speed, time, dt);
     }
 
@@ -5986,21 +5997,25 @@ public final class CrowdNavigation {
             }
         }
 
-        // Pass C: Relax spacing only if completely hemmed in by crowd peers
-        for (double off : tightScan) {
-            double hTry = desiredHeading + off;
-            double tx = a.x + Math.sin(hTry) * (step * 0.65);
-            double tz = a.z + Math.cos(hTry) * (step * 0.65);
-            double floor = probeEscapeStep(e, a, tx, tz, r, h, false);
-            if (Double.isFinite(floor)) {
-                a.escapeHeading = hTry;
-                a.escapeHeadingUntil = simulationTick + 14;
-                a.fx = tx;
-                a.fy = floor;
-                a.fz = tz;
-                a.flow.heading = hTry;
-                transition(a, time, speed);
-                return true;
+        // Only relax contact if this step reduces an existing overlap.
+        double overlap = CrowdSpacing.pressure(a.body, NEIGHBORS, a.x, a.z, PRESSURE);
+        if (overlap > 0) {
+            for (double off : tightScan) {
+                double hTry = desiredHeading + off;
+                double tx = a.x + Math.sin(hTry) * (step * 0.65);
+                double tz = a.z + Math.cos(hTry) * (step * 0.65);
+                if (!CrowdSpacing.permits(a.body, NEIGHBORS, a.x, a.z, tx-a.x, tz-a.z, overlap)) continue;
+                double floor = probeEscapeStep(e, a, tx, tz, r, h, false);
+                if (Double.isFinite(floor)) {
+                    a.escapeHeading = hTry;
+                    a.escapeHeadingUntil = simulationTick + 14;
+                    a.fx = tx;
+                    a.fy = floor;
+                    a.fz = tz;
+                    a.flow.heading = hTry;
+                    transition(a, time, speed);
+                    return true;
+                }
             }
         }
 

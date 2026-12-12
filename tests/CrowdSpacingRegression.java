@@ -106,11 +106,46 @@ public final class CrowdSpacingRegression {
         var flankBlocker = new CrowdSpacing.Body(5);
         grid.add(flankBlocker, 1.05, 0, .9, .30, 1.8, 1.05, .9);
         grid.nearby(actor, 0, 0, 0, 1.6, nearby);
-        double overtake = CrowdSpacing.overtakeTurn(actor, nearby, 0, 0, 0, 1, 4.0, 1);
+        var traffic = new CrowdSpacing.Traffic();
+        double overtake = traffic.steer(actor, nearby, 0, 0, 0, 1, 4.0, 1);
         require(overtake < -.25, "fast actor steers toward the less crowded side around a slower blocker");
         grid.reserve(neighbor, 0, 1.35);
-        require(CrowdSpacing.overtakeTurn(actor, nearby, 0, 0, 0, 1, 2.5, 0) == 0,
+        require(traffic.steer(actor, nearby, 0, 0, 0, 1, 2.5, 0) == 0,
                 "do not swerve when the ahead neighbor is already moving faster away");
+        var field = new CrowdFear.Field();
+        var fear = new CrowdFear();
+        field.add(-3,0,0);
+        field.add(3,0,0);
+        require(fear.react(field,10,0,Math.PI/2,false) && Math.abs(fear.dz()) > .99,
+                "opposing sources must allow a lateral exit");
+        double side = fear.dz();
+        for (int t=11;t<=120;t++) {
+            field.reset();
+            field.add((t&1)==0 ? 3 : -3,0,0);
+            boolean running = fear.react(field,t,0,Math.PI/2,false);
+            if (t < 25) require(running && side == fear.dz(), "do not reverse between sites");
+            if (t >= 85) require(!running, "continuous exposure must expire");
+        }
+        require(fear.react(field,170,0,0,true), "a new encounter after leaving can trigger fear");
+        field.reset();
+        field.add(12,0,0);
+        field.add(1,5,0);
+        require(!fear.react(field,171,0,0,true), "ignore distant sites and other floors");
+        field.add(0,0,0);
+        require(fear.react(field,230,0,0,true) && Double.isFinite(fear.dx()) && fear.dz() > .99,
+                "coincident site must have a finite escape direction");
+
+        traffic.begin(1,0,1.6);
+        traffic.observe(1.7,0,-1.6,0,.6);
+        double outbound = traffic.turn(0);
+        traffic.begin(-1,0,1.6);
+        traffic.observe(-1.7,0,1.6,0,.6);
+        require(outbound > 0 && traffic.turn(0) > 0, "opposing flows choose the same relative side");
+        traffic.begin(1,0,1.6);
+        traffic.observe(.8,0,.1,0,.6);
+        traffic.observe(.4,.65,0,0,.6);
+        traffic.observe(.4,-.65,0,0,.6);
+        require(traffic.turn(0)==0 && traffic.paceScale()<.5, "slow down between occupied flanks");
         System.out.println("PASS crowd body clearance, swept reservations, vertical layers, overlap recovery and player exit priority");
     }
 

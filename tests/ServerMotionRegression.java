@@ -91,6 +91,77 @@ final class ServerMotionRegression {
         }
     }
 
+    // Two opposed columns on the same centreline. Check every actor, so one
+    // walker looping across the counting line cannot mask a blocked tail.
+    @SuppressWarnings("unchecked")
+    void crossing(boolean area, boolean fear, boolean combat, boolean door) throws ReflectiveOperationException {
+        var server = level.getServer();
+        ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
+        ServerCrowdCompute.setRagdollMode(server,combat);
+        try {
+            for (int z=3;z<=13;z++) for (int y=90;y<=93;y++)
+                level.setBlockAndUpdate(new BlockPos(8,y,z), (door && z!=8 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+            LevelNavigation.invalidateCaches();
+            if (area) {
+                road.type = "region";
+                road.a = new double[]{1.5,90,4.5};
+                road.b = new double[]{15,90,12.5};
+                road.path = List.of();
+            }
+            if (fear) {
+                var pos = Class.forName(ServerCrowdCompute.class.getName()+"$DeathPos")
+                        .getDeclaredConstructor(double.class,double.class,double.class);
+                pos.setAccessible(true);
+                for (int id : new int[]{40,41}) {
+                    ((Map<Integer,Object>)field(groupType,"deadSites").get(group)).put(id,pos.newInstance(id==40?5.5:11.5,90,8.5));
+                    ((Map<Integer,Long>)field(groupType,"deadDay").get(group)).put(id,0L);
+                }
+            }
+            var ac = actorType.getDeclaredConstructor(int.class,double.class,double.class,double.class,float.class,boolean.class);
+            ac.setAccessible(true);
+            Map<Integer,Object> actors = (Map<Integer,Object>)field(groupType,"actors").get(group);
+            int count = fear ? 1 : 12;
+            boolean[] passed = new boolean[count];
+            for (int i=0;i<count;i++) {
+                int dir = i%2==0 ? 1 : -1;
+                double px = fear ? 8.5 : 8.5-dir*(1.05+.8*(i/2));
+                var body = ac.newInstance(i,px,90,8.5,(float)(dir*Math.PI/2),false);
+                actors.put(i,body);
+                field(actorType,"heading").setDouble(body,dir*Math.PI/2);
+                field(actorType,"roadProgress").setDouble(body,px-2.5);
+                field(actorType,"roadDirection").setInt(body,dir);
+                field(actorType,"goalX").setDouble(body,8.5+dir*6);
+                field(actorType,"goalZ").setDouble(body,8.5);
+                field(actorType,"goalUntil").setLong(body,Long.MAX_VALUE);
+            }
+            Field x = field(actorType,"x"), z = field(actorType,"z");
+            double minGap = Double.POSITIVE_INFINITY;
+            Field hidden = field(actorType,"hidden");
+            int through = 0;
+            for (int t=0;t<(door?400:180);t++) {
+                advance(1,count);
+                for (int i=0;i<count;i++) {
+                    Object a = actors.get(i);
+                    if (hidden.getBoolean(a)) throw new AssertionError("hidden at "+t+" actor "+i+" pos "+x.getDouble(a)+","+z.getDouble(a));
+                    double dx = x.getDouble(a)-8.5, dz = z.getDouble(a)-8.5;
+                    if (!passed[i] && (fear ? (area ? Math.hypot(dx,dz) : Math.abs(dx))>3.5
+                            : dx*(i%2==0?1:-1)>1.5)) {
+                        passed[i]=true;
+                        through++;
+                    }
+                    for(int j=0;j<i;j++) minGap = Math.min(minGap,Math.hypot(x.getDouble(actors.get(j))-x.getDouble(a),
+                            z.getDouble(actors.get(j))-z.getDouble(a)));
+                }
+            }
+            if (through < count || count > 1 && minGap < (combat ? .599 : .35))
+                throw new AssertionError("crossing: "+through+"/"+count+" gap="+minGap);
+            System.out.println("PASS " + (area ? "area" : "road") + (fear ? " midpoint escape" :
+                    (door ? " single opening" : " open crossing") + " combat=" + combat + " passed=" + through + " minGap=" + minGap));
+        } finally {
+            ServerCrowdCompute.setEnabled(server,false,server.createCommandSourceStack());
+        }
+    }
+
     void endpoint() throws ReflectiveOperationException {
         advance(35,1);
         double z = field(actorType,"z").getDouble(actor);

@@ -68,12 +68,13 @@ public final class ServerCrowdCompute {
     private static final int SERVER_BASE_BUDGET = 320;
     private static final int IDLE_UNLOAD_TICKS = 600;
     private static final int MAX_DETOURS_PER_TICK = 16;
-    private static final double FEAR_RADIUS = 12.0;
+    private static final CrowdFear.Field FEAR = new CrowdFear.Field();
     private static final ResourceKey<net.minecraft.world.damagesource.DamageType> TACZ_BULLET_DAMAGE =
             ResourceKey.create(Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath("tacz", "bullet"));
     private static final Map<Integer, Long> SERVER_MONSTER_HIT_CD = new HashMap<>();
     private static final CrowdSpacing SERVER_SPACING = new CrowdSpacing();
     private static final List<CrowdSpacing.Body> NEIGHBORS = new ArrayList<>();
+    private static final CrowdSpacing.Traffic TRAFFIC = new CrowdSpacing.Traffic();
     private static final double[] PRESSURE = new double[2];
     private static final double[] AVOID_TURNS = {0, .25, -.25, .50, -.50, .78, -.78, 1.15, -1.15};
     private static final double[] AVOID_TURNS_LEFT = {0, -.25, .25, -.50, .50, -.78, .78, -1.15, 1.15};
@@ -181,6 +182,7 @@ public final class ServerCrowdCompute {
         long detourCooldown = Long.MIN_VALUE;
         int stuckTicks;
         int crowdWait;
+        final CrowdFear fear = new CrowdFear();
         CrowdSpacing.Body body;
         CrowdNpcEntity entity;
         ServerTeam team;
@@ -1465,14 +1467,17 @@ public final class ServerCrowdCompute {
     private static long bucket(int x, int z) { return (long)x << 32 | (z & 0xffffffffL); }
 
     // Social steering has no hitboxes. Keep this independent of optional combat bodies.
-    private static void socialPressure(ServerGroup g, ServerActor actor, double radius) {
+    private static void socialPressure(ServerGroup g, ServerActor actor, double radius, double heading, double speed) {
+        TRAFFIC.begin(Math.sin(heading), Math.cos(heading), speed);
         int bx = (int)Math.floor(actor.x), bz = (int)Math.floor(actor.z);
         double reach = Math.min(1.0, 2 * radius + .1);
-        for (int x = bx - 1; x <= bx + 1; x++) for (int z = bz - 1; z <= bz + 1; z++) {
+        for (int x = bx - 2; x <= bx + 2; x++) for (int z = bz - 2; z <= bz + 2; z++) {
             int sampled = 0;
             for (var peer = g.walkingBuckets.get(bucket(x, z)); peer != null && sampled++ < 8; peer = peer.nextInBucket) {
                 if (peer == actor || Math.abs(peer.y - actor.y) > 1) continue;
                 double dx = actor.x - peer.x, dz = actor.z - peer.z, dist = Math.hypot(dx, dz);
+                if (dist <= 2.8) TRAFFIC.observe(-dx, -dz, Math.sin(peer.heading)*peer.speed,
+                        Math.cos(peer.heading)*peer.speed, 2 * radius);
                 if (dist < .001 || dist >= reach) continue;
                 double weight = .035 * (reach - dist) / (reach * dist);
                 PRESSURE[0] += dx * weight;
@@ -1883,41 +1888,39 @@ public final class ServerCrowdCompute {
             if (a.team != null) continue;
             if (a.idleSpawn) { dbgIdle++; a.speed = 0f; continue; }
 
-            double fx = 0, fz = 0;
-            boolean fearful = false;
+            FEAR.reset();
             for (var entry : g.deadSites.entrySet()) {
                 Long d = g.deadDay.get(entry.getKey());
                 if (d == null || d != worldDay) continue;
-                DeathPos s = entry.getValue();
-                if (Math.abs(a.y - s.y()) >= 4.0) continue;
-                double dx = a.x - s.x(), dz = a.z - s.z();
-                double d2 = dx * dx + dz * dz;
-                if (d2 >= FEAR_RADIUS * FEAR_RADIUS) continue;
-                fearful = true;
-                double dist = Math.max(0.35, Math.sqrt(d2));
-                double w = (FEAR_RADIUS - dist) / (FEAR_RADIUS * dist);
-                fx += dx * w; fz += dz * w;
+                DeathPos site = entry.getValue();
+                FEAR.add(a.x - site.x(), a.y - site.y(), a.z - site.z());
             }
-            if (fearful && Math.hypot(fx, fz) > 1e-5) {
+            if (a.fear.react(FEAR, serverTick, a.index, a.heading, g.source.isLine())) {
+                double fx = a.fear.dx(), fz = a.fear.dz();
+                double fleeSpeed = baseSpeed + (3.6 - baseSpeed) * a.fear.intensity;
                 if (g.source.isLine() && !roads.isEmpty()) {
-                    double[] fwd = peekRoadTarget(roads, a.roadIdx, a.roadProgress, 1, a.laneOffset, 2.4);
-                    double[] bwd = peekRoadTarget(roads, a.roadIdx, a.roadProgress, -1, a.laneOffset, 2.4);
-                    double df = (fwd[0] - a.x) * fx + (fwd[2] - a.z) * fz;
-                    double db = (bwd[0] - a.x) * fx + (bwd[2] - a.z) * fz;
-                    int dir = df >= db ? 1 : -1;
-                    if (a.stuckTicks >= 6) dir = -dir;
-                    a.roadDirection = dir;
-                    if (walkRoad(level, g, zones, roads, a, a.roadIdx, a.roadProgress,
-                            a.roadDirection, a.laneOffset, 3.3, dt, (progress, direction) -> {
+                    if (a.fear.direction == 0) {
+                        double[] fwd = peekRoadTarget(roads, a.roadIdx, a.roadProgress, 1, a.laneOffset, 2.4);
+                        double[] bwd = peekRoadTarget(roads, a.roadIdx, a.roadProgress, -1, a.laneOffset, 2.4);
+                        double df = (fwd[0] - a.x) * fx + (fwd[2] - a.z) * fz;
+                        double db = (bwd[0] - a.x) * fx + (bwd[2] - a.z) * fz;
+                        a.fear.direction = df >= db ? 1 : -1;
+                        a.roadDirection = a.fear.direction;
+                        a.detour.clear();
+                    }
+                    boolean moved = walkRoad(level, g, zones, roads, a, a.roadIdx, a.roadProgress,
+                            a.roadDirection, a.laneOffset, fleeSpeed, dt, (progress, direction) -> {
                                 a.roadProgress = progress; a.roadDirection = direction;
-                            })) continue;
+                            });
+                    if (shouldReverseBlockedRoad(a, moved)) a.roadDirection = -a.roadDirection;
+                    continue;
                 } else {
                     if (serverTick >= a.panicBiasUntil) {
                         a.panicBias = 0.0;
                     }
                     double fearAngle = Math.atan2(fx, fz) + a.panicBias;
                     double[] safeFear = clampInsideServerArea(g.source, zones, a.x + Math.sin(fearAngle) * 8.0, a.y, a.z + Math.cos(fearAngle) * 8.0);
-                    if (navigateActorToward(level, g, zones, a, safeFear[0], safeFear[1], 3.3, dt, spatial, true)) {
+                    if (navigateActorToward(level, g, zones, a, safeFear[0], safeFear[1], fleeSpeed, dt, spatial, true)) {
                         continue;
                     }
                     if (a.stuckTicks < 10) {
@@ -2105,12 +2108,14 @@ public final class ServerCrowdCompute {
         NEIGHBORS.clear();
         PRESSURE[0] = PRESSURE[1] = 0.0;
         double overlap = 0.0;
-        if (a.period == 1 && combatActive() && a.body != null && ignoredGrid == null && a.team == null) {
-            SERVER_SPACING.nearby(a.body, a.x, a.y, a.z, effSpeed * dt + 0.15, NEIGHBORS);
+        boolean softTraffic = a.period <= 2 && a.team == null;
+        if (a.period <= 2 && combatActive() && a.body != null && ignoredGrid == null && a.team == null) {
+            softTraffic = false;
+            SERVER_SPACING.nearby(a.body, a.x, a.y, a.z, 1.2, NEIGHBORS);
             overlap = CrowdSpacing.pressure(a.body, NEIGHBORS, a.x, a.z, PRESSURE);
         }
 
-        else if (a.period <= 2 && a.team == null) socialPressure(group, a, radius);
+        else if (softTraffic) socialPressure(group, a, radius, Math.atan2(targetX - a.x, targetZ - a.z), effSpeed);
         if (a.period > 1) a.detour.clear();
 
         // Follow active 0.5m CrowdDetour route first, identical to client followDetour
@@ -2168,6 +2173,25 @@ public final class ServerCrowdCompute {
             a.speed = 0f;
             return false;
         }
+        if (!NEIGHBORS.isEmpty() && a.period == 1 && overlap == 0 && a.followingId < 0
+                && a.aggroUntil < serverTick && a.body.passage.plan(a.body, NEIGHBORS, a.x, a.z,
+                dx/dist, dz/dist, effSpeed*dt, serverTick, (px,pz) -> Double.isFinite(
+                LevelNavigation.trace(level, row, zones, groundIds, a.x, a.y, a.z, px, pz, radius, height, row.ground, false, false)))) {
+            var pass = a.body.passage;
+            double tx = a.x + pass.stepX, tz = a.z + pass.stepZ;
+            a.speed = 0;
+            if ((pass.stepX != 0 || pass.stepZ != 0) && CrowdSpacing.permits(a.body, NEIGHBORS,
+                    a.x, a.z, pass.stepX, pass.stepZ)) {
+                double floor = traceStep(level,row,zones,groundIds,a,tx,tz,radius,height,row.ground,false,false);
+                if (Double.isFinite(floor)) {
+                    a.x = tx; a.y = floor; a.z = tz;
+                    a.speed = (float)(Math.hypot(pass.stepX,pass.stepZ) / dt);
+                }
+            }
+            a.crowdWait = a.stuckTicks = 0;
+            SERVER_SPACING.reserve(a.body,a.x,a.z);
+            return true;
+        }
         double vx = (dx / dist) * effSpeed + PRESSURE[0] / dt;
         double vz = (dz / dist) * effSpeed + PRESSURE[1] / dt;
         double vLen = Math.hypot(vx, vz);
@@ -2183,10 +2207,11 @@ public final class ServerCrowdCompute {
                 a.invertedSideUntil = serverTick + 24;
             }
         }
-        if (a.team == null && !NEIGHBORS.isEmpty()) {
+        if (softTraffic || !NEIGHBORS.isEmpty()) {
             int prefSide = serverTick <= a.crowdPassUntil ? a.crowdPassSide : 0;
-            double passTurn = CrowdSpacing.overtakeTurn(a.body, NEIGHBORS, a.x, a.z,
+            double passTurn = softTraffic ? TRAFFIC.turn(prefSide) : TRAFFIC.steer(a.body, NEIGHBORS, a.x, a.z,
                     Math.sin(desiredHeading), Math.cos(desiredHeading), effSpeed, prefSide);
+            effSpeed *= TRAFFIC.paceScale();
             if (passTurn != 0.0) {
                 a.crowdPassSide = passTurn < 0 ? -1 : 1;
                 a.crowdPassUntil = serverTick + 16;
