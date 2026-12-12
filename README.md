@@ -1,30 +1,45 @@
-# 熙熙攘攘 · Bustling
+<p align="center">
+  <img src="resources/assets/bustling/icon.png" width="112" alt="Bustling">
+</p>
 
-![Bustling](resources/assets/bustling/icon.png)
+<h1 align="center">Bustling · 熙熙攘攘</h1>
 
-为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.21.1 · NeoForge 21.1.x**。
+<p align="center">在 Minecraft 里画出行人走的路、停留的广场和经过的路口。</p>
+<p align="center">
+  <a href="https://github.com/UQRARA/bustling/releases">下载</a> ·
+  <a href="docs/guide.md">使用指南</a> ·
+  <a href="docs/modrinth-en.md">English</a> ·
+  <a href="docs/build.md">构建</a> ·
+  <a href="https://github.com/UQRARA/bustling/issues">反馈</a>
+</p>
 
-[下载 0.18.0](https://github.com/UQRARA/bustling/releases/tag/v0.18.0) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+Bustling 为街道、车站和建筑群添加可编辑的人流。你可以让乘客沿站台行走，让游客在摊位前停留，也可以用红石控制一处入口的人数。默认的人流由客户端模拟和绘制，无需为每个行人生成一个原版实体。
 
-## 使用
+## 选择版本
 
-1. 将 JAR 放进 `mods`。工具位于创造模式的「熙熙攘攘」分页。
-2. 手持**区域编辑器**，按住 Alt 滚动切换模式。左键放置节点，右键完成。路径放两个点形成条带，三个及以上可闭合成环。节点模式下，左键点线插入节点。选中角点后，按住 Alt 左右拖动调整圆角，左键确认。
-3. 用**对象编辑器**设置白模、实体和皮肤包。支持原版实体、内置皮肤包和可选的 Yes Steve Model 2.6.5。在皮肤包列表悬停可查看立体预览。
-4. 空手右键**扩散装置**，可设置范围、密度、衰减和红石控制。**复制工具**可在不同布局间复制共通设置，Alt＋右键打开复制选项。
-5. **客户端设置**可调整人数上限、站立比例、活跃半径、CPU 预算、互动、阴影和脚步声。绿色、蓝色和红色按钮分别选择性能、均衡、质量预设，再点一次恢复自定义。互动半径一直可调。
-6. 从**客户端设置**打开**地图规划**。地图内用滚轮缩放、中键拖动平移，右侧设置可滚动查看。选择模式下点击路径或区域可改设置，点节点可拖动或用 `Delete` 删除。用透切查看下层，`Ctrl+Z` 和 `Ctrl+Y` 撤销和重做。
+| Minecraft Java 版 | 加载器 | 发行包 | 源码 |
+| --- | --- | --- | --- |
+| 1.21.1 | NeoForge 21.1.x | [下载 0.18.0](https://github.com/UQRARA/bustling/releases/tag/v0.18.0) | [main](https://github.com/UQRARA/bustling/tree/main) |
+| 1.20.1 | Forge 47.3.0 至 47.x | [下载 Forge 版](https://github.com/UQRARA/bustling/releases/tag/v0.18.0-forge-1.20.1) | [forge-1.20.1](https://github.com/UQRARA/bustling/tree/forge-1.20.1) |
+| 1.20.1 | Fabric（Beta 27 功能基线） | [下载 Fabric 版](https://github.com/UQRARA/bustling/releases/tag/v0.18.0-fabric-1.20.1) | [fabric-1.20.1](https://github.com/UQRARA/bustling/tree/fabric-1.20.1) |
 
-互动值为正时恐惧，为负时吸引，为零时关闭。在人流范围内停留时，屏幕顶部显示圆形进度提示。恐惧为红色，耗时 5 秒。吸引为白色，耗时 10 秒。少部分个体会提前反应，人流需看见玩家才会开始靠拢或躲避。
+**联机测试**　需要让多位玩家看到相同行人位置时，请看 [NeoForge 1.21.1 服务端开发分支](https://github.com/UQRARA/bustling/tree/server-neoforge-1.21.1)。该分支沿用 0.18.0 版本号，包含新版设置界面和位置同步改动。联调时请在两端使用同一份开发构建。
 
-本地皮肤包位于 `config/bustling/skin-packs/`。YSM 模型可放入 `config/yes_steve_model/custom/`，然后在对象编辑器的皮肤包列表里打开「YSM 皮肤包」。[皮肤包示例](examples/README.txt)
+## 试着布置一座车站
 
-使用 Sable 或《机械动力：航空学》时，先组装移动结构，再在结构上放置扩散装置。人流、边界和阴影随结构移动，并会自动绕开其他移动结构的实体方块。路径和区域可布置在静态地形上。
+1. **画出站台上的动线。** 把对应加载器的 JAR 放进 `mods/`，进入创造模式，从「熙熙攘攘」分页取出区域编辑器。按住 `Alt` 滚动至路径模式，沿站台左键放置至少两个节点，右键完成。
+2. **给候车大厅添加人群。** 切换到区域模式，沿大厅边缘放点并闭合。右键打开设置，调整人数和行走速度。想让人群集中在入口附近，也可以直接放置扩散装置。
+3. **让行人停在售票处。** 用点工具在区域内放一个兴趣点，右键调整影响半径、权重和停留时间。只想让人经过检票口时，改用引导点。
+4. **更换乘客外观。** 用对象编辑器右键选中人流，切到实体模式，打开皮肤包。可以混合多种外观，为同行的队伍配置编队和装备。
 
-## 联机
+## 继续编辑
 
-服务端保存和同步布局，各客户端自行模拟和渲染人流。联机编辑时，客户端与服务端应使用同一发行版。未安装模组的客户端可加入服务器，扩散装置显示为刷怪笼。
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 调整转角、连接支路、从俯视图修改节点 | [路径与地图规划](docs/guide.md) |
+| 自定义居民外观，给服务器分发皮肤 | [皮肤包说明](examples/README.md) · [运河市集示例](examples/canal_market) |
+| 让建筑在放置或自然生成时自带人流 | [结构方块与数据包](docs/structures.md) |
+| 调整计算距离、排查联机差异、备份布局 | [设置与存档](docs/guide.md#联机与备份) |
+| 修改源码、模型或运行回归测试 | [仓库目录与构建方法](docs/build.md) |
 
-服务端的布局存档位于当前世界的 `data/bustling.json`，运行期间的已保存编辑记录在同目录的 `bustling.json.journal`。重启会恢复日志中的完整编辑，正常停服会把这些编辑合并到主文件。备份运行中的服务器时，两份文件需一起保存。首次迁移会保留原文件。
-
-结构方块可同时导出建筑和人流布局。数据包也能给自然生成的结构登记布局。[结构与人流布局](docs/structures.md)
+使用指南以 NeoForge 1.21.1 为准。其他加载器的安装要求请查看相应发行页。
