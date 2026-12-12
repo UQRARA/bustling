@@ -124,7 +124,11 @@ public abstract class UiScreen extends Screen {
         if (bgW <= 0 || bgH <= 0) return;
         gg.blit(backdrop, left + 4, top + 23, 4f, 23f, bgW, bgH, FRAME_W, FRAME_H);
         try (var clip = UiScissor.push(gg, left + 4, top + 23, bgW, bgH)) {
-            gg.blit(watermark, left + panelW - 114, top + panelH - 116, 0f, 0f, 104, 104, 104, 104);
+            boolean area = "area".equals(backgroundMode());
+            if (!area || panelH >= 192 && panelW >= 248) {
+                int bottomInset = area ? 30 : 12;
+                gg.blit(watermark, left + panelW - 114, top + panelH - bottomInset - 104, 0f, 0f, 104, 104, 104, 104);
+            }
         }
     }
 

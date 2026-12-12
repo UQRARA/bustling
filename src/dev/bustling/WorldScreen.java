@@ -38,7 +38,7 @@ public final class WorldScreen extends UiScreen {
     private boolean showFooter;
     private float leverPos = WorldSystem.enabled ? 1f : 0f;
     private long lastOverlayMs;
-    private final float[] gearAngles = new float[3];
+    private final float[] gearAngles = { (float)Math.PI / 8, 0, (float)Math.PI / 8 };
 
     public WorldScreen() { this(null); }
     public WorldScreen(Screen parent) { super(tr("common.settings")); this.parent = parent; }
@@ -111,9 +111,9 @@ public final class WorldScreen extends UiScreen {
 
     private int leftGearY(int idx) {
         return switch (idx) {
-            case 0 -> top + 46;
+            case 0 -> top + 53;
             case 1 -> top + 78;
-            default -> top + 110;
+            default -> top + 103;
         };
     }
 
@@ -492,7 +492,7 @@ public final class WorldScreen extends UiScreen {
                 int cx = leftX - (over ? 2 : 0);
 
                 float dir = (i == 1) ? -1.0f : 1.0f;
-                float spd = (large ? 0.65f : 0.95f) * (over ? 1.5f : 1.0f);
+                float spd = (large ? 0.65f : 0.975f) * (over ? 1.5f : 1.0f);
                 // Integrate speed changes so hovering never jumps to a different tooth.
                 gearAngles[i] = (gearAngles[i] + dt * spd * dir) % (float) (2 * Math.PI);
                 float angle = gearAngles[i];
