@@ -1,24 +1,25 @@
-Bustling adds decorative crowds to Minecraft. Use paths, polygonal areas, or redstone-controlled Diffusion Devices to place crowds in streets, stations, and plazas.
+# Bustling
 
-## Main features
+Bustling adds pedestrian traffic to Minecraft. Draw a route along a station platform, fill a market square with shoppers or guide a crowd through an entrance. By default, each client simulates and renders the walkers without spawning a Minecraft entity for every pedestrian.
 
-- **Crowd layouts.** Draw open paths and closed loops, scatter crowds inside polygonal areas, or place a Diffusion Device with a configurable radius, population limit, and drop-off in density toward the edge.
-- **Crowd appearance.** Choose plain white models or configure a weighted mix of entities and skins in the Object Editor. The included skin packs are **Medieval Townsfolk** and **Modern City Residents**. You can also add your own.
-- **Reusable settings.** Use the Copy Tool to transfer shared settings between paths, areas, and Diffusion Devices. These include crowd density, step height, ground filters, and model selections with their weights.
-- **Local crowd controls.** Set a population cap, standing share, active simulation radius, and CPU budget. Optional footsteps use the sound of the block underfoot. Time of day and weather can gradually change the target population. Population changes from weather and time happen out of view. Layout edits update the preview immediately.
+[NeoForge 1.21.1](https://github.com/UQRARA/bustling/releases/tag/v0.18.0) · [Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.18.0-forge-1.20.1) · [Fabric 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.18.0-fabric-1.20.1)
 
-## Getting started
+## Build your first route
 
-1. Find the tools in the **Bustling** tab of the Creative inventory.
-2. With the **Region Editor** in hand, hold Alt and scroll to switch modes. In Area or Path mode, left-click to place points and right-click to finish.
-3. Right-click a crowd with the **Object Editor** to configure its appearance. To edit a placed **Diffusion Device**, right-click the block with an empty hand.
-4. With the **Copy Tool**, left-click a layout or device to copy its settings and right-click another to paste them.
-5. Open **Map Planner** from **Client Settings** to edit layouts from above. Scroll to zoom, middle-drag to pan, or scroll over the sidebar to see more settings. Use the cutaway slider to work on lower levels.
+1. Install the JAR for your Minecraft version and loader. Open the **Bustling** tab in the Creative inventory.
+2. Hold the **Region Editor** and use **Alt + scroll** to select Path mode. Left-click at least two points along a street, then right-click to finish. Use Area mode to outline a plaza.
+3. Right-click the layout with the **Object Editor**. Mix models and skin packs by weight, or group walkers into formations.
+4. Use the **Point Tool** to draw people toward a stall, keep them away from a work site or guide them through a gate. Open **Map Planner** from **Client Settings** to move nodes from above.
 
-## Compatibility
+## Customize the scene
 
-Requires **Minecraft Java Edition 1.21.1** and **NeoForge 21.1.x**. In multiplayer, the server stores and synchronizes crowd layouts and Diffusion Device settings. Each client simulates and renders its own crowds. Multiplayer editors need the same release on both client and server.
+- **Diffusion Devices** spread pedestrians around a block. Right-click with an empty hand to adjust the radius, density falloff and redstone controls.
+- **Copy Tool** transfers shared settings between layouts. Left-click to copy, right-click to paste and use Alt + right-click to select which properties to transfer.
+- **Appearance** includes four built-in packs covering medieval townsfolk, children, soldiers and modern residents. You can import [custom skins and layered outfits](https://github.com/UQRARA/bustling/tree/main/examples) or select compatible Yes Steve Model characters when available.
+- **Client Settings** control simulation distance, visible distance, performance presets, shadows and footsteps. Weather and time of day can vary the population.
 
-**Optional integration.** With **Yes Steve Model 2.6.5** installed, available YSM models can be selected from the skin pack picker in the Object Editor.
+## Multiplayer
 
-[Download 0.18.0](https://github.com/UQRARA/bustling/releases/tag/v0.18.0)
+The server shares layouts. With local simulation, walkers can be in different places on different screens. For shared positions, see the [NeoForge server development branch](https://github.com/UQRARA/bustling/tree/server-neoforge-1.21.1). Its development builds currently share the 0.18.0 version number with the release. Install the same build on both sides.
+
+This guide covers Minecraft Java Edition 1.21.1 with NeoForge 21.1.x. Check each 1.20.1 release for its own feature set. The Fabric port follows the Beta 27 feature set.
