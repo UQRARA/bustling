@@ -36,5 +36,5 @@ python3 tools/export_bb_models.py validate
 Linux 环境可另外运行真实维度与服务端配额回归。将第一个参数指向已安装且已接受 EULA 的 NeoForge 21.1.x 服务端。脚本借用其 libraries，在临时世界内启动专用服并向测试 JAR 副本加入探针，结束后清理。
 
 ```sh
-python3 tests/run_dedicated.py /path/to/server build/bustling-0.18.0.jar /path/to/build-tools
+python3 tests/run_dedicated.py /path/to/server build/bustling-0.2.0.jar /path/to/build-tools
 ```
