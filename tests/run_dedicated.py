@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("server", type=Path, help="installed Linux dedicated server with an accepted eula.txt")
 parser.add_argument("jar", type=Path, help="production jar to test")
 parser.add_argument("tools", type=Path, help="build tools containing ecj.jar")
+parser.add_argument("--tacz", type=Path, help="optional NeoForge 1.21.1 TaCZ JAR for the common data regression")
 args = parser.parse_args()
 here = Path(__file__).resolve().parent
 server = args.server.resolve()
@@ -24,6 +25,8 @@ with TemporaryDirectory(prefix="bustling-world-regression-") as tmp:
     subprocess.run(["java","-jar",str(args.tools/"ecj.jar"),"-21","-proc:none","-nowarn","-cp",classpath,
                     "-d",str(compiled),str(here/"ServerWorldRegression.java"),str(here/"ServerMotionRegression.java")],check=True)
     (root/"mods").mkdir()
+    if args.tacz:
+        shutil.copyfile(args.tacz, root/"mods"/"tacz.jar")
     jar = root/"mods"/args.jar.name
     shutil.copyfile(args.jar, jar)
     with ZipFile(jar, "a") as archive:
@@ -36,5 +39,5 @@ with TemporaryDirectory(prefix="bustling-world-regression-") as tmp:
     run = subprocess.run(["java","-Xmx1100M","-XX:ActiveProcessorCount=2","@"+str(argfiles[0].relative_to(server)),
                           "nogui"], cwd=root, stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
     print("\n".join(line for line in run.stdout.splitlines() if line.startswith(("PASS ", "FAIL ", "java.lang.AssertionError"))))
-    if run.returncode or "PASS dedicated regression" not in run.stdout:
+    if run.returncode or "PASS dedicated regression" not in run.stdout or (args.tacz and "PASS TaCZ common" not in run.stdout):
         raise SystemExit(run.stdout[-3500:] or "Dedicated regression failed")

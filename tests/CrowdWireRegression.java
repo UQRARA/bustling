@@ -42,6 +42,7 @@ class CrowdWireRegression {
         check(far.update(d,g,2,0,3,100,64,0,hit,List.of()).actors().equals(List.of(hit.get(0))), "urgent hit/aggro");
         var dead = List.of(new LayoutPayloads.SyncDeath(0, 1.2, 64, 0));
         check(far.update(d,g,2,0,4,100,64,0,List.of(start.get(1)),dead).full(), "death");
+        check(!far.hasActor(0) && far.hasActor(1), "previously removed member still considered visible");
         check(far.update(d,g,2,0,5,100,64,0,List.of(start.get(1)),dead) == null, "idle");
         check(far.update(d,g,2,0,24,100,64,0,List.of(start.get(1)),dead).full(), "heartbeat");
         check(far.update(d,g,2,1,25,100,64,0,start,List.of()).full(), "day rollover");
@@ -103,6 +104,11 @@ class CrowdWireRegression {
     }
 
     public static void main(String[] args) {
+        for (int r : new int[] {-30,0,30}) {
+            var msg = new LayoutPayloads.PlayerInfluence(r);
+            var result = roundTrip(LayoutPayloads.PlayerInfluence.CODEC, msg, msg.type().id().toString().length()+2);
+            check(result.radius()==r, "signed player influence");
+        }
         playback();
         scheduling();
         quantization();

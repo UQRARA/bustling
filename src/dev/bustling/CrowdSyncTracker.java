@@ -13,6 +13,8 @@ final class CrowdSyncTracker {
     private long day, lastFull;
     private List<SyncDeath> deaths = List.of();
 
+    boolean hasActor(int index) { return sent.containsKey(index); }
+
     CrowdComputeSync update(String dim, String id, int count, long worldDay, long tick,
                             double px, double py, double pz, List<SyncActor> actors, List<SyncDeath> dead) {
         boolean full = count != total || worldDay != day || tick - lastFull >= 20

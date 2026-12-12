@@ -26,6 +26,11 @@ final class LayoutPayloads {
         var registrar = event.registrar("1").optional();
         registrar.playToClient(Sync.TYPE, Sync.CODEC, (payload, context) ->
                 context.enqueueWork(() -> ClientCrowdStore.applyPart(payload.part())));
+        registrar.playToServer(PlayerInfluence.TYPE, PlayerInfluence.CODEC, (payload, context) ->
+                context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player)
+                        ServerCrowdCompute.setInfluence(player, payload.radius());
+                }));
         registrar.playToServer(Edit.TYPE, Edit.CODEC, (payload, context) -> context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) receiveEdit(player, payload.part());
         }));
@@ -346,6 +351,31 @@ final class LayoutPayloads {
                 (buf, state) -> { buf.writeBoolean(state.enabled()); buf.writeBoolean(state.mayManage()); },
                 buf -> new RagdollState(buf.readBoolean(), buf.readBoolean()));
         @Override public Type<RagdollState> type() { return TYPE; }
+    }
+
+    record PlayerInfluence(int radius) implements CustomPacketPayload {
+        static final Type<PlayerInfluence> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "player_influence"));
+        static final StreamCodec<FriendlyByteBuf, PlayerInfluence> CODEC = StreamCodec.of(
+                (buf, v) -> buf.writeByte(v.radius), buf -> new PlayerInfluence(buf.readByte()));
+        @Override public Type<PlayerInfluence> type() { return TYPE; }
+    }
+
+    private static int sentRadius = Integer.MIN_VALUE;
+    private static long nextRefresh;
+    private static int sentPlayer;
+    static void updateInfluence(Minecraft mc, long tick) {
+        var conn = mc.getConnection();
+        if (!WorldSystem.serverComputeActive || conn == null || mc.player == null || !conn.hasChannel(PlayerInfluence.TYPE)) {
+            sentRadius = Integer.MIN_VALUE;
+            return;
+        }
+        int radius = WorldSystem.enabled && WorldSystem.activeEnabled && WorldSystem.avoidPlayers
+                ? Math.clamp(WorldSystem.playerRadius, -30, 30) : 0;
+        if (radius == sentRadius && sentPlayer == mc.player.getId() && tick < nextRefresh && nextRefresh - tick <= 100) return;
+        PacketDistributor.sendToServer(new PlayerInfluence(radius));
+        sentRadius = radius;
+        sentPlayer = mc.player.getId();
+        nextRefresh = tick + 100;
     }
 
     record RagdollCombatMode(boolean enabled) implements CustomPacketPayload {

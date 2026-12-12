@@ -65,6 +65,32 @@ final class ServerMotionRegression {
 
     private double x() throws ReflectiveOperationException { return field(actorType,"x").getDouble(actor); }
 
+    void influence() throws ReflectiveOperationException {
+        var server = level.getServer();
+        ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
+        ServerCrowdCompute.setRagdollMode(server,true);
+        try {
+            player.setPos(4,90,9.2);
+            field(actorType,"x").setDouble(actor,10);
+            field(actorType,"yaw").setFloat(actor,(float)-Math.PI/2);
+            field(actorType,"heading").setDouble(actor,-Math.PI/2);
+            ServerCrowdCompute.setInfluence(player,-30);
+            advance(24,1);
+            double near = x();
+            if (near >= 9.35 || field(actorType,"followingId").getInt(actor)!=player.getId())
+                throw new AssertionError("signed attraction "+near);
+            ServerCrowdCompute.setInfluence(player,30);
+            advance(35,1);
+            if (x() < near + .5) throw new AssertionError("signed avoidance "+x());
+            ServerCrowdCompute.setInfluence(player,0);
+            advance(1,1);
+            if (field(actorType,"followingId").getInt(actor)!=-1) throw new AssertionError("stale visitor");
+        } finally {
+            ServerCrowdCompute.setInfluence(player,0);
+            ServerCrowdCompute.setEnabled(server,false,server.createCommandSourceStack());
+        }
+    }
+
     void endpoint() throws ReflectiveOperationException {
         advance(35,1);
         double z = field(actorType,"z").getDouble(actor);
@@ -196,6 +222,30 @@ final class ServerMotionRegression {
         field(actorType,"team").set(actor,tc.newInstance(new int[]{0},CrowdTeams.pattern(CrowdTeams.Mode.COLUMN,1),1.4));
         ServerCrowdCompute.handleWalkerStrike(player,strike);
         if (target.getHealth()>=before) throw new AssertionError("formation attack was lost");
+        target.setPos(18,90,24);
+        advance(23,1);
+        if (field(actorType,"aggroPlayerId").getInt(actor)!=-1) throw new AssertionError("retained out-of-area target");
+        field(actorType,"aggroPlayerId").setInt(actor,target.getId());
+        field(actorType,"aggroUntil").setLong(actor,tick.getLong(null)+40);
+        target.setPos(11,90,9);
+        field(actorType,"aggroUntil").setLong(actor,tick.getLong(null)+3);
+        advance(5,1);
+        if (field(actorType,"aggroPlayerId").getInt(actor)!=-1) throw new AssertionError("idle timer refreshed itself");
+        field(actorType,"aggroPlayerId").setInt(actor,target.getId());
+        field(actorType,"aggroUntil").setLong(actor,tick.getLong(null)+40);
+        target.discard();
+        advance(1,1);
+        if (field(actorType,"aggroPlayerId").getInt(actor)!=-1) throw new AssertionError("retargeted observer");
+        var environment = new LayoutPayloads.CrowdHitRequest(dim,road.id,0,1,6f,1f,false,false,(byte)2,5,90,8,1,0,0);
+        ServerCrowdCompute.handleClientHit(player,environment);
+        if (field(actorType,"aggroPlayerId").getInt(actor)!=-1) throw new AssertionError("environment triggered retaliation");
+        long recover = field(actorType,"recoverAt").getLong(actor);
+        if (recover != tick.getLong(null)+50) throw new AssertionError("wrong recovery time");
+        double proneX = x();
+        advance(49,1);
+        if (x()!=proneX || field(actorType,"stepSeconds").getDouble(actor)!=0) throw new AssertionError("prone actor moving");
+        advance(2,1);
+        if (field(actorType,"stepSeconds").getDouble(actor)<=0) throw new AssertionError("actor never got up");
         ServerCrowdCompute.setRagdollMode(server,false);
         if (!hp.isEmpty() || !ServerCrowdCompute.isEnabled()) throw new AssertionError("position-only transition lost");
         ServerCrowdCompute.setRagdollMode(server,true);

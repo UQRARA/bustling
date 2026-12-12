@@ -53,26 +53,17 @@ final class CrowdEquipmentRender {
 
     /** Returns true when this walker carries a TaCZ firearm in MAINHAND. */
     static boolean hasTaczGun(CrowdData.Emitter row, int member) {
-        if (row == null || !WorldSystem.showEquipment || WorldSystem.isCompatDisabled("tacz")) return false;
-        var group = CrowdRoster.equipment(row, member);
-        if (row.equipment == null && group == null) return false;
-        var choices = CrowdLoadouts.row(group, CrowdLoadouts.Slot.MAINHAND);
-        if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, CrowdLoadouts.Slot.MAINHAND);
-        var choice = CrowdLoadouts.pick(choices, row.id, member, CrowdLoadouts.Slot.MAINHAND);
+        if (row == null || WorldSystem.isCompatDisabled("tacz")) return false;
+        var choice = TaczProfile.choice(row, member);
         if (choice == null || choice.empty()) return false;
         if (choice.gun() != null || choice.item().startsWith("tacz:")) return true;
-        var stack = item(choice);
-        return stack != null && TaczEquipment.isGunItem(stack);
+        return TaczEquipment.isGunItem(item(choice));
     }
 
-    /** Returns the rebuilt ItemStack in MAINHAND for a walker, or EMPTY. */
+    /** Simulation and audio must not depend on a viewer's cosmetic equipment toggle. */
     static ItemStack mainHandStack(CrowdData.Emitter row, int member) {
-        if (row == null || !WorldSystem.showEquipment) return ItemStack.EMPTY;
-        var group = CrowdRoster.equipment(row, member);
-        if (row.equipment == null && group == null) return ItemStack.EMPTY;
-        var choices = CrowdLoadouts.row(group, CrowdLoadouts.Slot.MAINHAND);
-        if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, CrowdLoadouts.Slot.MAINHAND);
-        var choice = CrowdLoadouts.pick(choices, row.id, member, CrowdLoadouts.Slot.MAINHAND);
+        if (row == null) return ItemStack.EMPTY;
+        var choice = TaczProfile.choice(row, member);
         if (choice == null || choice.empty()) return ItemStack.EMPTY;
         var stack = item(choice);
         return stack == null ? ItemStack.EMPTY : stack;

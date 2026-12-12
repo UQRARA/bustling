@@ -990,16 +990,21 @@ public final class CrowdRagdolls {
         boolean isPlayerTarget = target instanceof Player;
         ItemStack gunStack = CrowdEquipmentRender.mainHandStack(row, actorIndex);
         TaczEquipment.GunSpec spec = TaczEquipment.queryCombatSpec(gunStack);
-        int rpmTicks = spec != null ? spec.rpmTicks() : 10;
-        float baseDamage = isPlayerTarget
-                ? (spec != null ? Math.clamp(spec.damage() * 0.55f, 1.5f, 3.8f) : 2.5f)
-                : (spec != null ? Math.clamp(spec.damage() * 0.85f, 3.0f, 8.0f) : 5.0f);
-        int pellets = spec != null ? Math.min(6, spec.bullets()) : 1;
-        float kb = spec != null ? Math.clamp(spec.knockback() * 0.18f, 0.01f, 0.06f) : 0.03f;
-        float accuracy = isPlayerTarget ? 0.30f : 0.55f;
-        if (outMagMeta != null && outMagMeta.length >= 2) {
-            outMagMeta[0] = spec != null ? spec.magSize() : 24;
-            outMagMeta[1] = spec != null ? spec.reloadTicks() : 50;
+        TaczProfile profile = TaczProfile.lookup(row, actorIndex);
+        if (profile == null) return -1;
+        int rpmTicks = Math.max(1, Math.round(1200f / profile.rpm()));
+        float baseDamage = isPlayerTarget ? Math.clamp(profile.damage() * .55f, 1.5f, 3.8f)
+                : Math.clamp(profile.damage() * .85f, 3f, 8f);
+        int pellets = Math.min(6, profile.pellets());
+        float kb = Math.clamp(profile.impulse() * .045f, 0f, .018f);
+        double range = targetCenter.distanceTo(muzzle);
+        double hitChance = (isPlayerTarget ? .17 : .36) * Math.clamp(1.12 - range * .029, .3, 1);
+        // One probability per attack, so extra visual pellets do not multiply the hit chance.
+        boolean accurate = RNG.nextDouble() < hitChance;
+        if (outMagMeta != null && outMagMeta.length >= 3) {
+            outMagMeta[0] = profile.capacity();
+            outMagMeta[1] = profile.reloadTicks();
+            outMagMeta[2] = profile.rpm();
         }
 
         TaczEquipment.playShootSound(mc.level, muzzle.x, muzzle.y, muzzle.z, spec);
@@ -1023,7 +1028,7 @@ public final class CrowdRagdolls {
         Vec3 lastEnd = targetCenter;
         BlockHitResult lastBlockHit = null;
         for (int pIdx = 0; pIdx < pellets; pIdx++) {
-            boolean directHit = RNG.nextFloat() < accuracy;
+            boolean directHit = accurate && (pIdx == 0 || RNG.nextBoolean());
             Vec3 endPos;
             if (directHit) {
                 endPos = targetCenter.add(
@@ -1064,9 +1069,6 @@ public final class CrowdRagdolls {
                 ? (pellets > 1 ? Math.clamp((baseDamage / pellets) * hitsLanded * 1.4f, 1.5f, 3.8f) : baseDamage)
                 : (pellets > 1 ? Math.clamp((baseDamage / pellets) * hitsLanded * 1.6f, 3.0f, 8.0f) : baseDamage);
         if (target instanceof Player p) {
-            p.push(aimDir.x * kb, 0.0, aimDir.z * kb);
-            p.hurtMarked = true;
-            p.animateHurt(0f);
             if (!p.isCreative() && !p.isSpectator()) {
                 if (LayoutPayloads.canSendStrike(mc) && row != null) {
                     LayoutPayloads.sendWalkerStrike(row.dim, row.id, actorIndex, targetEntityId,
@@ -1078,7 +1080,7 @@ public final class CrowdRagdolls {
                     server.execute(() -> {
                         var sp = server.getPlayerList().getPlayer(pid);
                         if (sp != null && sp.isAlive() && !sp.isCreative() && !sp.isSpectator()) {
-                            sp.hurt(sp.damageSources().generic(), totalDmg);
+                            if (sp.hurt(sp.damageSources().generic(), totalDmg)) profile.apply(sp);
                         }
                     });
                 }
@@ -1098,7 +1100,7 @@ public final class CrowdRagdolls {
                         Entity srv = lvl.getEntity(uid);
                         if (srv instanceof LivingEntity le && le.isAlive()) {
                             if (le.invulnerableTime > 12) le.invulnerableTime = 12;
-                            le.hurt(le.damageSources().generic(), totalDmg);
+                            if (le.hurt(le.damageSources().generic(), totalDmg)) profile.apply(le);
                             le.push(aimDir.x * kb, 0.0, aimDir.z * kb);
                             le.hurtMarked = true;
                             break;
@@ -1408,7 +1410,7 @@ public final class CrowdRagdolls {
                 return;
             }
         }
-        int attackerId = mc.player != null ? mc.player.getId() : -1;
+        int attackerId = bloodKind != BloodKind.EXPLOSION && mc.player != null ? mc.player.getId() : -1;
         applyImpactLocal(mc, hit, sourcePos, dir, damage, kbFactor, allowDismember, explosive, bloodKind,
                 attackerId, false, Float.NaN, false);
     }
@@ -2748,7 +2750,7 @@ public final class CrowdRagdolls {
             Object ammo = taczApi.hitBlockAmmo.invoke(event);
             Object hitRes = taczApi.hitBlockResult.invoke(event);
             if (!(ammo instanceof Entity bullet) || !(hitRes instanceof BlockHitResult bhr)
-                    || TaczEquipment.isVisualBullet(bullet)) return;
+                    || !localProjectile(mc, bullet) || TaczEquipment.isVisualBullet(bullet)) return;
             Vec3 end = bhr.getLocation();
             BulletTrace trace = BULLETS.get(bullet.getId());
             Vec3 prev = trace != null ? trace.pos() : new Vec3(bullet.xo, bullet.yo, bullet.zo);
@@ -2763,12 +2765,18 @@ public final class CrowdRagdolls {
         } catch (ReflectiveOperationException | RuntimeException ignored) {}
     }
 
+    // Never submit another player's projectile under the observing client's identity.
+    private static boolean localProjectile(Minecraft mc, Entity e) {
+        return mc.player != null && e instanceof net.minecraft.world.entity.projectile.Projectile p
+                && p.getOwner() == mc.player;
+    }
+
     private static void sweepTaczBullets(Minecraft mc) {
         if (taczApi == null) return;
         Set<Integer> liveIds = new HashSet<>();
         boolean sawNewLocalBullet = false;
         for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!taczApi.bulletClass.isInstance(entity) || !entity.isAlive()
+            if (!taczApi.bulletClass.isInstance(entity) || !entity.isAlive() || !localProjectile(mc, entity)
                     || TaczEquipment.isVisualBullet(entity)) continue;
             int id = entity.getId();
             liveIds.add(id);

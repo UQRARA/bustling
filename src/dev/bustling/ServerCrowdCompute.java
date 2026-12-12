@@ -115,6 +115,17 @@ public final class ServerCrowdCompute {
     private static final Map<UUID, Boolean> ragdollPermissions = new HashMap<>();
     private static final Map<String, ServerGroup> GROUPS = new HashMap<>();
 
+    private static final Map<UUID, Integer> INFLUENCE = new HashMap<>();
+    static void setInfluence(ServerPlayer player, int signedRadius) {
+        int radius = Math.clamp(signedRadius, -30, 30);
+        UUID id = player.getUUID();
+        int previous = INFLUENCE.getOrDefault(id, 0);
+        if (Integer.signum(previous) != Integer.signum(radius))
+            for (ServerGroup g : GROUPS.values()) g.entered.remove(id);
+        if (radius == 0) INFLUENCE.remove(id);
+        else INFLUENCE.put(id, radius);
+    }
+
     private record DeathPos(double x, double y, double z) {}
 
     private static final class ServerActor {
@@ -127,11 +138,17 @@ public final class ServerCrowdCompute {
         long hurtUntil = Long.MIN_VALUE;
         long aggroUntil = Long.MIN_VALUE;
         int aggroPlayerId = -1;
+        long outsideSince = -1;
+        int observedId = -1;
+        long checkSight;
+        boolean canSee;
+        int followingId = -1, interactionMode;
         double escapeHeading = Double.NaN;
         long escapeHeadingUntil = Long.MIN_VALUE;
         double panicBias;
         long panicBiasUntil = Long.MIN_VALUE;
         long collisionCooldown = Long.MIN_VALUE;
+        long recoverAt = Long.MIN_VALUE;
         float speed;
         long nextTurnTick;
         boolean formation;
@@ -236,6 +253,7 @@ public final class ServerCrowdCompute {
         int targetLimit;
         int activeLimit;
         long emptyTicks;
+        final Map<UUID, Long> entered = new HashMap<>();
         final Map<UUID, CrowdSyncTracker> viewers = new HashMap<>();
         final Set<UUID> syncedPlayers = new HashSet<>();
         // Packed X/Z coordinates have strongly correlated halves along rows and diagonals.
@@ -348,6 +366,7 @@ public final class ServerCrowdCompute {
     private static void resetRuntime() {
         discardAllEntities();
         GROUPS.clear();
+        INFLUENCE.clear();
         SERVER_MONSTER_HIT_CD.clear();
         SERVER_SPACING.clear();
         CrowdDoors.clearServer();
@@ -455,7 +474,7 @@ public final class ServerCrowdCompute {
             for (ServerGroup g : GROUPS.values()) {
                 g.hp.clear(); g.deadDay.clear(); g.deadSites.clear(); g.viewers.clear();
                 for (ServerActor actor : g.actors.values()) {
-                    actor.hurtUntil = actor.aggroUntil = actor.collisionCooldown = Long.MIN_VALUE;
+                    actor.hurtUntil = actor.aggroUntil = actor.collisionCooldown = actor.recoverAt = Long.MIN_VALUE;
                     actor.aggroPlayerId = -1;
                     actor.body = null;
                 }
@@ -493,6 +512,7 @@ public final class ServerCrowdCompute {
             ragdollsEnabled = false;
             discardAllEntities();
             GROUPS.clear();
+            INFLUENCE.clear();
             SERVER_SPACING.clear();
             SERVER_MONSTER_HIT_CD.clear();
             lastRequestedTotal = 0;
@@ -667,6 +687,8 @@ public final class ServerCrowdCompute {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         UUID uid = player.getUUID();
         ragdollPermissions.remove(uid);
+        INFLUENCE.remove(uid);
+        for (ServerGroup group : GROUPS.values()) group.entered.remove(uid);
         for (ServerGroup g : GROUPS.values()) {
             g.syncedPlayers.remove(uid);
             g.viewers.remove(uid);
@@ -1575,12 +1597,21 @@ public final class ServerCrowdCompute {
         double height = LevelNavigation.actorHeight(g.source);
         double climb = DiffuserData.climb(g.source);
 
+        updateVisitors(g, players);
         g.walkingBuckets.clear();
         for (ServerActor a : g.actors.values()) {
             if (a.index >= activeLimit) continue;
             Long dead = g.deadDay.get(a.index);
             if (dead != null && dead == worldDay) continue;
             if (a.entity != null && a.entity.isAlive()) continue;
+            checkAggro(level, g, a);
+            if (serverTick < a.recoverAt) {
+                a.stepSeconds = 0;
+                a.speed = 0;
+                a.lastStep = serverTick;
+                a.period = 0;
+                continue;
+            }
             a.period = simulationPeriod(players, a);
             a.stepSeconds = 0;
             if (a.period == 0) {
@@ -1615,7 +1646,7 @@ public final class ServerCrowdCompute {
                 Long d = g.deadDay.get(idx);
                 if (d != null && d == worldDay) continue;
                 if (m.aggroUntil >= serverTick) { inCombat = true; break; }
-                if (lead == null && !m.needsGroundSnap && !m.hidden && !m.falling) lead = m;
+                if (lead == null && serverTick >= m.recoverAt && !m.needsGroundSnap && !m.hidden && !m.falling) lead = m;
             }
             if (inCombat || lead == null || team.idleSpawn) continue;
             if (team.leaderIndex != lead.index) {
@@ -1636,7 +1667,11 @@ public final class ServerCrowdCompute {
             if (lead.stepSeconds > 0) {
                 double dt = lead.stepSeconds;
                 boolean teamMoved = false;
-                if (!team.route.isEmpty()) {
+                if (team.route.isEmpty() && !g.source.isLine() && (!INFLUENCE.isEmpty() || lead.followingId >= 0)
+                        && interact(level, g, zones, lead, players, baseSpeed, dt)) {
+                    // Only the leader steers. Followers continue to sample its trail.
+                    teamMoved = lead.speed > 0;
+                } else if (!team.route.isEmpty()) {
                     double[] wp = team.route.get(team.wpIdx);
                     double wdx = wp[0] - team.x, wdz = wp[2] - team.z;
                     if (Math.hypot(wdx, wdz) <= 1.2) {
@@ -1720,19 +1755,19 @@ public final class ServerCrowdCompute {
                         Vec3 dir = new Vec3(dx, 0, dz);
                         dir = dir.lengthSqr() < 1e-5 ? sp.getForward() : dir.normalize();
                         float collideDmg = (float) Math.clamp(1.5 + pSpeed * 8.0, 1.5, 5.5);
-                        applyServerHitInternal(level, g, a, sp.getId(), 1, collideDmg, (float) Math.clamp(0.7 + pSpeed * 2.0, 0.7, 2.0),
+                        applyServerHitInternal(level, g, a, -1, 1, collideDmg, (float) Math.clamp(0.7 + pSpeed * 2.0, 0.7, 2.0),
                                 false, false, (byte) 0, new Vec3(sp.getX(), sp.getY() + 1.0, sp.getZ()), dir, players);
                     }
                 }
             }
-            if (g.deadDay.get(a.index) != null) continue;
+            if (serverTick < a.recoverAt || Objects.equals(g.deadDay.get(a.index), worldDay)) continue;
 
             boolean inCombat = combat && a.aggroUntil >= serverTick;
             if (inCombat) {
                 Entity targetEnt = level.getEntity(a.aggroPlayerId);
                 LivingEntity attacker = targetEnt instanceof LivingEntity le && le.isAlive()
                         && (!(le instanceof ServerPlayer sp) || !sp.isSpectator()) ? le : null;
-                if (attacker == null) attacker = nearestPlayer(players, a.x, a.z);
+
                 if (attacker != null && attacker.isAlive()) {
                     if (a.team != null) {
                         int squadSlot = a.index & 7;
@@ -1744,20 +1779,20 @@ public final class ServerCrowdCompute {
                         double dy = attacker.getY() - a.y;
                         double dist = Math.hypot(tx - a.x, tz - a.z);
                         if (rawDist <= 38.0) {
-                            if (rawDist <= 2.35 && Math.abs(dy) <= 2.4 && serverTick >= a.collisionCooldown) {
+                            if (rawDist <= 2.35 && Math.abs(dy) <= 2.4 && serverTick >= a.collisionCooldown
+                                    && canReachTarget(level, g, a, attacker)) {
                                 a.collisionCooldown = serverTick + 20;
-                                boolean canHurt = !(attacker instanceof ServerPlayer sp) || (!sp.isCreative() && !sp.isSpectator());
-                                if (canHurt) attacker.hurt(attackDamageSource(level, false, a.x, a.y + 1.4, a.z), 2.5f);
-                                double len = Math.max(1e-4, rawDist);
-                                attacker.push((rawDx / len) * 0.22, 0.12, (rawDz / len) * 0.22);
-                                attacker.hurtMarked = true;
+                                if (attacker.hurt(attackDamageSource(level, false, a.x, a.y + 1.4, a.z), 2.5f)) {
+                                    attacker.push((rawDx / rawDist) * 0.08, 0.03, (rawDz / rawDist) * 0.08);
+                                    attacker.hurtMarked = true;
+                                }
                             }
                             if (dist > 1.25) {
                                 double[] chaseGoal = clampInsideServerArea(g.source, zones, tx, a.y, tz);
                                 boolean chased = navigateActorToward(level, g, zones, a, chaseGoal[0], chaseGoal[1], 3.1, dt, spatial, false);
                                 if (!chased && (a.stuckTicks >= 16
                                         || a.stuckTicks >= 10 && !PathBranches.insideTravelArea(g.source, attacker.getX(), attacker.getZ(), 0.25))) {
-                                    a.aggroUntil = Long.MIN_VALUE;
+                                    clearAggro(a);
                                     a.stuckTicks = 0;
                                     a.detour.clear();
                                 }
@@ -1808,17 +1843,19 @@ public final class ServerCrowdCompute {
                         }
                     }
                 }
-                a.aggroUntil = Long.MIN_VALUE;
+                clearAggro(a);
             }
 
             // Formation squads protect panicked civilians and intercept nearby hostile monsters on server
             if (combat && a.team != null && ((serverTick + a.index) & 3L) == 0) {
                 int protectTarget = -1;
+                long deadline = serverTick + 160;
                 for (ServerActor peer : g.actors.values()) {
-                    if (!peer.formation && peer.aggroUntil >= serverTick && peer.aggroPlayerId >= 0) {
+                    if (!peer.formation && peer.aggroUntil >= serverTick && peer.aggroPlayerId >= 0 && peer.outsideSince < 0) {
                         double pdx = peer.x - a.x, pdz = peer.z - a.z;
                         if (Math.abs(peer.y - a.y) <= 5.0 && pdx * pdx + pdz * pdz <= 24.0 * 24.0) {
                             protectTarget = peer.aggroPlayerId;
+                            deadline = peer.aggroUntil;
                             break;
                         }
                     }
@@ -1828,7 +1865,7 @@ public final class ServerCrowdCompute {
                     double bestSq = 18.0 * 18.0;
                     for (Mob mob : level.getEntitiesOfClass(Mob.class, scanBox, m -> m instanceof Enemy && m.isAlive())) {
                         double dSq = mob.distanceToSqr(a.x, a.y, a.z);
-                        if (dSq < bestSq) {
+                        if (dSq < bestSq && PathBranches.insideTravelArea(g.source, mob.getX(), mob.getZ(), -2)) {
                             bestSq = dSq;
                             protectTarget = mob.getId();
                         }
@@ -1837,7 +1874,7 @@ public final class ServerCrowdCompute {
                 if (protectTarget >= 0) {
                     for (int idx : a.team != null ? a.team.members : new int[]{a.index}) {
                         ServerActor tm = g.actors.get(idx);
-                        if (tm != null) { tm.aggroPlayerId = protectTarget; tm.aggroUntil = serverTick + 160; }
+                        if (tm != null && tm.aggroUntil < serverTick) { tm.aggroPlayerId = protectTarget; tm.aggroUntil = deadline; }
                     }
                 }
             }
@@ -1893,6 +1930,9 @@ public final class ServerCrowdCompute {
                     a.detour.clear();
                 }
             }
+
+            if ((!INFLUENCE.isEmpty() || a.followingId >= 0)
+                    && interact(level, g, zones, a, players, baseSpeed, dt)) continue;
 
             if (!a.route.isEmpty()) {
                 double[] wp = a.route.get(a.wpIdx);
@@ -2382,15 +2422,96 @@ public final class ServerCrowdCompute {
         return null;
     }
 
-    private static ServerPlayer nearestPlayer(List<ServerPlayer> players, double x, double z) {
-        ServerPlayer best = null;
-        double bestSq = Double.POSITIVE_INFINITY;
-        for (ServerPlayer sp : players) {
-            if (!sp.isAlive() || sp.isSpectator()) continue;
-            double d = (sp.getX() - x) * (sp.getX() - x) + (sp.getZ() - z) * (sp.getZ() - z);
-            if (d < bestSq) { bestSq = d; best = sp; }
+    private static boolean canReachTarget(ServerLevel level, ServerGroup g, ServerActor a, LivingEntity target) {
+        if (target instanceof ServerPlayer p) {
+            var viewer = g.viewers.get(p.getUUID());
+            if (viewer == null || !viewer.hasActor(a.index) || p.isCreative() || p.isSpectator()) return false;
         }
-        return best;
+        return level.clip(new ClipContext(new Vec3(a.x, a.y + 1.4, a.z), target.getEyePosition(),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, target)).getType() == HitResult.Type.MISS;
+    }
+
+    private static void clearAggro(ServerActor a) {
+        a.aggroUntil = Long.MIN_VALUE;
+        a.aggroPlayerId = -1;
+        a.outsideSince = -1;
+        a.detour.clear();
+        if (a.team != null) a.team.leaderIndex = -1;
+    }
+
+    private static void checkAggro(ServerLevel level, ServerGroup group, ServerActor a) {
+        if (a.aggroPlayerId < 0) return;
+        Entity target = level.getEntity(a.aggroPlayerId);
+        if (!combatActive() || a.aggroUntil < serverTick || !(target instanceof LivingEntity living)
+                || !living.isAlive() || living.isSpectator()) {
+            clearAggro(a);
+            return;
+        }
+        boolean outside = living.distanceToSqr(a.x, a.y, a.z) > 38 * 38 || Math.abs(living.getY() - a.y) > 10
+                || !PathBranches.insideTravelArea(group.source, living.getX(), living.getZ(), -2);
+        if (!outside) a.outsideSince = -1;
+        else if (a.outsideSince < 0) a.outsideSince = serverTick;
+        else if (serverTick - a.outsideSince >= 20) clearAggro(a);
+    }
+
+    private static void updateVisitors(ServerGroup g, List<ServerPlayer> players) {
+        if (INFLUENCE.isEmpty()) { g.entered.clear(); return; }
+        g.entered.keySet().removeIf(id -> players.stream().noneMatch(p -> p.getUUID().equals(id)));
+        for (ServerPlayer p : players) {
+            UUID id = p.getUUID();
+            if (INFLUENCE.containsKey(id) && p.isAlive() && !p.isSpectator()
+                    && p.getY() >= g.minY - 4 && p.getY() <= g.maxY + 4
+                    && PathBranches.insideTravelArea(g.source, p.getX(), p.getZ(), 0)) {
+                g.entered.putIfAbsent(id, serverTick);
+            } else g.entered.remove(id);
+        }
+    }
+
+    private static boolean interact(ServerLevel level, ServerGroup g, List<InvertedZones.Zone> zones,
+                                    ServerActor a, List<ServerPlayer> players, double speed, double dt) {
+        ServerPlayer best = null;
+        int mode = 0;
+        double nearest = Double.MAX_VALUE;
+        for (ServerPlayer p : players) {
+            int r = INFLUENCE.getOrDefault(p.getUUID(), 0);
+            if (r == 0 || p.isSpectator() || !p.isAlive()) continue;
+            double d2 = p.distanceToSqr(a.x, a.y, a.z);
+            if (d2 > r * r || d2 >= nearest) continue;
+            var entered = g.entered.get(p.getUUID());
+            boolean noticed = entered != null && serverTick - entered >= PlayerApproach.noticeDelay(a.index, r);
+            if (!noticed && !PlayerApproach.perceptive(a.index) && a.followingId != p.getId()
+                    && !PlayerApproach.seesDirection(a.yaw, p.getX()-a.x, p.getZ()-a.z, false)) continue;
+            if (a.observedId != p.getId() || serverTick >= a.checkSight) {
+                a.observedId = p.getId();
+                a.checkSight = serverTick + 4 + (a.index & 3);
+                a.canSee = level.clip(new ClipContext(new Vec3(a.x, a.y + 1.4, a.z), p.getEyePosition(),
+                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p)).getType() == HitResult.Type.MISS;
+            }
+            if (a.canSee) { nearest = d2; best = p; mode = r; }
+        }
+        int id = best == null ? -1 : best.getId();
+        if (id != a.followingId || Integer.signum(mode) != a.interactionMode) {
+            a.detour.clear();
+            a.followingId = id;
+            a.interactionMode = Integer.signum(mode);
+        }
+        if (best == null) return false;
+        double dx = best.getX() - a.x, dz = best.getZ() - a.z;
+        double distance = Math.hypot(dx, dz);
+        double bearing = distance > .01 ? Math.atan2(dx, dz) : a.yaw;
+        double travel = mode < 0 ? distance - (PlayerApproach.HOLD_DISTANCE + (a.index % 5) * .14) : -4;
+        float oldYaw = a.yaw;
+        if (Math.abs(travel) <= .14) a.speed = 0;
+        else {
+            double advance = Math.clamp(travel, -4, 4);
+            double[] goal = clampInsideServerArea(g.source, zones, a.x + Math.sin(bearing)*advance,
+                    a.y, a.z + Math.cos(bearing)*advance);
+            if (Math.hypot(goal[0]-a.x, goal[1]-a.z) < .1) a.speed = 0;
+            else navigateActorToward(level, g, zones, a, goal[0], goal[1],
+                    Math.min(Math.abs(travel)/dt, speed * (PlayerApproach.perceptive(a.index) ? 1.5 : 1.12)), dt, null, false);
+        }
+        if (mode < 0 || (a.index & 3) == 1) a.yaw = (float) turnTowards(oldYaw, bearing, dt * 6);
+        return true;
     }
 
     private static void broadcastGroup(List<ServerPlayer> players, ServerGroup g, int totalCount, long worldDay) {
@@ -2477,7 +2598,7 @@ public final class ServerCrowdCompute {
         float damage = Math.clamp(req.damage(), 0.25f, 80.0f);
         float kb = Math.clamp(req.kbFactor(), 0.1f, 8.0f);
         List<ServerPlayer> players = findNearbyPlayers(level, g, syncRange(level.getServer()));
-        applyServerHitInternal(level, g, a, sender.getId(), req.partOrdinal(), damage, kb,
+        applyServerHitInternal(level, g, a, req.bloodKind() == 2 ? -1 : sender.getId(), req.partOrdinal(), damage, kb,
                 req.allowDismember(), req.explosive(), req.bloodKind(), src, dir, players);
     }
 
@@ -2496,6 +2617,9 @@ public final class ServerCrowdCompute {
 
         var attacker = attackingMember(level, dim, req.emitterId(), req.actorIndex());
         if (attacker == null || attacker.aggroPlayerId != req.targetEntityId()) return;
+        if (le instanceof ServerPlayer victim && victim != sender) return;
+        if (muzzle.distanceToSqr(attacker.x, attacker.y + 1.4, attacker.z) > 9
+                || !canReachTarget(level, GROUPS.get(dim + ":" + req.emitterId()), attacker, le)) return;
 
         if (!Float.isFinite(req.damage())) return;
         float dmg = Math.clamp(req.damage(), 0f, 30.0f);
@@ -2504,12 +2628,21 @@ public final class ServerCrowdCompute {
         float kbZ = Float.isFinite(req.kbZ()) ? Math.clamp(req.kbZ(), -1.5f, 1.5f) : 0f;
         if (le instanceof ServerPlayer sp && (sp.isCreative() || sp.isSpectator())) return;
 
-        if (!(le instanceof ServerPlayer) && le.invulnerableTime > 12) {
-            le.invulnerableTime = 12;
+        TaczProfile profile = null;
+        if (req.isGun()) {
+            PathBranches.enterServerScope(ServerCrowdStore.emitters(), ServerCrowdStore.revision());
+            try {
+                profile = TaczProfile.lookup(GROUPS.get(dim + ":" + req.emitterId()).source, req.actorIndex());
+            } finally {
+                PathBranches.exitServerScope();
+            }
+            if (profile == null) return;
+            kbX = Math.clamp(kbX, -.018f, .018f);
+            kbZ = Math.clamp(kbZ, -.018f, .018f);
+            kbY = 0f;
         }
-        if (dmg > 0.01f) {
-            le.hurt(attackDamageSource(level, req.isGun(), muzzle.x, muzzle.y, muzzle.z), dmg);
-        }
+        if (dmg <= .01f || !le.hurt(attackDamageSource(level, req.isGun(), muzzle.x, muzzle.y, muzzle.z), dmg)) return;
+        if (profile != null) profile.apply(le);
         if (Math.abs(kbX) > 1e-4f || Math.abs(kbY) > 1e-4f || Math.abs(kbZ) > 1e-4f) {
             le.push(kbX, kbY, kbZ);
             le.hurtMarked = true;
@@ -2520,7 +2653,7 @@ public final class ServerCrowdCompute {
         ServerGroup group = GROUPS.get(dim + ":" + layout);
         ServerActor actor = group == null ? null : group.actors.get(index);
         return presentActor(group, actor, Math.floorDiv(level.getDayTime(), 24000L))
-                && actor.team != null && actor.aggroUntil >= serverTick ? actor : null;
+                && actor.team != null && serverTick >= actor.recoverAt && actor.aggroUntil >= serverTick ? actor : null;
     }
 
     /** Relays crowd gunfire muzzle/tracer/bullet-hole FX to other nearby players in multiplayer. */
@@ -2661,6 +2794,7 @@ public final class ServerCrowdCompute {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         String dim = level.dimension().location().toString();
         Vec3 center = event.getExplosion().center();
+        LivingEntity owner = event.getExplosion().getIndirectSourceEntity();
         float power = Math.max(1.5f, event.getExplosion().radius());
         double radius = Math.max(3.0, power * 2.1);
         double rSq = radius * radius;
@@ -2684,7 +2818,7 @@ public final class ServerCrowdCompute {
                 dir = dir.lengthSqr() < 1e-6 ? new Vec3(0, 1, 0) : dir.normalize();
                 float dmg = (float) (dmgBase * falloff + 8.0);
                 float kb = (float) (1.5 * falloff + 0.8);
-                applyServerHitInternal(level, g, a, -1, 1, dmg, kb, true, true, (byte) 2, center, dir, nearby);
+                applyServerHitInternal(level, g, a, owner == null ? -1 : owner.getId(), 1, dmg, kb, true, true, (byte) 2, center, dir, nearby);
             }
         }
     }
@@ -2703,15 +2837,20 @@ public final class ServerCrowdCompute {
             g.deadSites.put(a.index, new DeathPos(a.x, a.y, a.z));
         } else {
             a.hurtUntil = serverTick + 6;
+            if (damage >= 6 || kbFactor >= 1.3f || explosive) {
+                a.recoverAt = serverTick + 50;
+                a.speed = 0;
+            }
         }
 
         boolean groupAggro = false;
         if (attackerId >= 0) {
-            long until = serverTick + 320;
+            long until = serverTick + 160;
             for (ServerActor nearby : g.actors.values()) {
                 double dx = nearby.x - a.x, dz = nearby.z - a.z;
                 if (Math.abs(nearby.y - a.y) <= 4.0 && (nearby.formation == a.formation || dx * dx + dz * dz <= 121.0)) {
                     if (dx * dx + dz * dz <= 256.0) {
+                        nearby.outsideSince = -1;
                         nearby.aggroPlayerId = attackerId;
                         nearby.aggroUntil = until;
                         groupAggro = true;

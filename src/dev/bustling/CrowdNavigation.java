@@ -186,6 +186,7 @@ public final class CrowdNavigation {
         long invertedSideUntil;
         int waypointIndex, waypointDir = 1;
         int aggroPlayer = -1;
+        long outsideSince = -1;
         long aggroUntil = Long.MIN_VALUE;
         double escapeHeading = Double.NaN;
         long escapeHeadingUntil = Long.MIN_VALUE;
@@ -199,7 +200,7 @@ public final class CrowdNavigation {
         int magAmmo = -1;
         int magCapacity;
         int reloadDuration = 50;
-        int burstShots;
+        double nextShot;
         long reloadUntil = Long.MIN_VALUE;
         long fireReadyTick = Long.MIN_VALUE;
         boolean hadLos;
@@ -349,7 +350,7 @@ public final class CrowdNavigation {
     private static int cachedActiveCount, cachedSpawnedCount;
     private static final double[] FEAR_RESULT = new double[3];
     private static final double[] TARGET_XYZ = new double[3];
-    private static final int[] MAG_META = new int[2];
+    private static final int[] MAG_META = new int[3];
     private static final Map<String, ServerGroupSnapshot> SERVER_SNAPSHOTS = new HashMap<>();
     private static long serverSpawnGraceUntil = Long.MIN_VALUE;
     private static boolean lastServerComputeActive;
@@ -539,7 +540,7 @@ public final class CrowdNavigation {
         a.retaliateAggro = aggroActive && team != null;
         if (aggroActive && WorldSystem.ragdollCombat) {
             a.aggroPlayer = aggroPlayerId;
-            a.aggroUntil = simulationTick + 320;
+            a.aggroUntil = simulationTick + 110; // 50 ticks have already elapsed during recovery
             a.panicBias = (((index * 2654435761L) & 1023L) / 1023.0 - 0.5) * 1.9;
             a.panicBiasUntil = simulationTick + 28;
         }
@@ -613,7 +614,7 @@ public final class CrowdNavigation {
         if (group == null) return false;
         boolean formation = inFormation(emitter, index);
         if (formation) {
-            long until = simulationTick + 360;
+            long until = simulationTick + 160;
             boolean matchedTeam = false;
             for (var range : CrowdRoster.teams(emitter)) {
                 if (index >= range.first() && index < range.end()) {
@@ -630,7 +631,7 @@ public final class CrowdNavigation {
             }
             return matchedTeam;
         }
-        long until = simulationTick + 320;
+        long until = simulationTick + 160;
         Agent hitAgent = group.agents.get(index);
         boolean matchedTeam = false;
         if (hitAgent != null) {
@@ -656,7 +657,7 @@ public final class CrowdNavigation {
                         double dx = tx - hitAgent.x, dz = tz - hitAgent.z;
                         if (dx * dx + dz * dz <= 30.0 * 30.0) {
                             for (int member : team.members) {
-                                markRetaliateAgent(otherGroup.agents.get(member), playerId, simulationTick + 360);
+                                markRetaliateAgent(otherGroup.agents.get(member), playerId, simulationTick + 160);
                             }
                         }
                     }
@@ -670,8 +671,8 @@ public final class CrowdNavigation {
         if (a == null) return;
         if (!isAggroed(a, simulationTick) || a.aggroPlayer != playerId) {
             a.hadLos = false;
+            a.outsideSince = -1;
             a.fireReadyTick = simulationTick + 14;
-            a.burstShots = 0;
         }
         a.retaliateAggro = true;
         a.aggroPlayer = playerId;
@@ -1433,6 +1434,7 @@ public final class CrowdNavigation {
     /** Plans movement once per client game tick. The renderer only interpolates these trajectories. */
     static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        LayoutPayloads.updateInfluence(mc, simulationTick);
         if (!WorldSystem.enabled || mc.level == null || mc.player == null
                 || mc.isPaused() || !mc.level.tickRateManager().runsNormally()) {
             cachedActiveCount = 0;
@@ -1466,7 +1468,9 @@ public final class CrowdNavigation {
             if (bounds.row.subLevel != null && frame == null) continue;
             boolean active = WorldSystem.activeEnabled && (cameraActivity ? activeLayoutInView(bounds, frame, tick)
                     : bounds.reachesActiveArea(frame == null ? mc.player.position() : frame.toPlot(mc.player.position())));
-            if (!active && !inRange(bounds, frame == null ? camera : frame.toPlot(camera))) continue;
+            if (!active && !(WorldSystem.serverComputeActive && WorldSystem.ragdollCombat
+                    && SERVER_SNAPSHOTS.containsKey(groupKey(bounds.row)))
+                    && !inRange(bounds, frame == null ? camera : frame.toPlot(camera))) continue;
             (active ? ACTIVE_LAYOUTS : PASSIVE_LAYOUTS).add(bounds);
         }
         // Passive layouts may initialize actors with leftover queries, but do not take an active share.
@@ -2697,6 +2701,7 @@ public final class CrowdNavigation {
             if (members < team.members.length && team.members[members] < group.sampledCount) continue;
             if (combatMode && !isFormationAggroed(group, team, simulationTick)) {
                 int alertTarget = -1;
+                long alertDeadline = simulationTick + 160;
                 Agent lead = group.agents.get(team.members[0]);
                 double sx = lead != null ? lead.x : team.seeds[0].x();
                 double sy = lead != null ? lead.y : team.seeds[0].y();
@@ -2707,6 +2712,7 @@ public final class CrowdNavigation {
                     double dx = civ.x - sx, dz = civ.z - sz;
                     if (Math.abs(civ.y - sy) <= 5.0 && dx * dx + dz * dz <= 24.0 * 24.0) {
                         alertTarget = civ.aggroPlayer;
+                        alertDeadline = civ.aggroUntil;
                         break;
                     }
                 }
@@ -2720,7 +2726,7 @@ public final class CrowdNavigation {
                     alertTarget = hostileScanHook.nearestHostile(row, sx, sy, sz, anyGun ? 24.0 : 16.0);
                 }
                 if (alertTarget >= 0) {
-                    long until = simulationTick + 160;
+                    long until = alertDeadline;
                     for (int member : team.members) {
                         markRetaliateAgent(group.agents.get(member), alertTarget, until);
                     }
@@ -2797,10 +2803,12 @@ public final class CrowdNavigation {
                                                     int members, double time, double activeRadius, Vec3 viewer) {
         Minecraft mc = Minecraft.getInstance();
         int targetId = -1;
+        long deadline = simulationTick + 160;
         for (int s = 0; s < members; s++) {
             Agent a = group.agents.get(team.members[s]);
             if (isAggroed(a, simulationTick) && a.aggroPlayer >= 0) {
                 targetId = a.aggroPlayer;
+                deadline = a.aggroUntil;
                 break;
             }
         }
@@ -2809,7 +2817,8 @@ public final class CrowdNavigation {
                     ? hostileScanHook.nearestHostile(row, team.x, team.y, team.z, 22.0) : -1;
             if (nextMob >= 0 && resolveTargetPosition(mc, nextMob)) {
                 targetId = nextMob;
-                long until = simulationTick + 160;
+                deadline = simulationTick + 160;
+                long until = deadline;
                 for (int s = 0; s < members; s++) {
                     markRetaliateAgent(group.agents.get(team.members[s]), nextMob, until);
                 }
@@ -2824,8 +2833,13 @@ public final class CrowdNavigation {
         double pivotZ = team.flow == null ? team.origin.z() : team.z;
         double dxTeam = tx - pivotX, dzTeam = tz - pivotZ;
         double distTeam = Math.hypot(dxTeam, dzTeam);
-        boolean nonPlayerTarget = mc.player == null || mc.player.getId() != targetId;
-        if (distTeam > 40.0 || (nonPlayerTarget && !targetInRegionRange(row, tx, tz) && distTeam > 6.0)) {
+        Agent anchor = group.agents.get(team.members[0]);
+        boolean outside = distTeam > 38 || Math.abs(ty - pivotY) > 10 || !PathBranches.insideTravelArea(row, tx, tz, -2);
+        if (anchor != null) {
+            if (!outside) anchor.outsideSince = -1;
+            else if (anchor.outsideSince < 0) anchor.outsideSince = simulationTick;
+        }
+        if (outside && (anchor == null || simulationTick - anchor.outsideSince >= 20)) {
             exitFormationCombat(row, group, team, members);
             return false;
         }
@@ -2884,7 +2898,7 @@ public final class CrowdNavigation {
             actor.hidden = false;
             actor.aggroPlayer = targetId;
             actor.retaliateAggro = true;
-            actor.aggroUntil = Math.max(actor.aggroUntil, simulationTick + 40);
+            actor.aggroUntil = deadline;
             if (!actor.hidden) registerBody(actor);
         }
         if (actingLead == null) return false;
@@ -3044,10 +3058,11 @@ public final class CrowdNavigation {
             Agent a = group.agents.get(team.members[s]);
             if (a != null) {
                 a.aggroUntil = Long.MIN_VALUE;
+                a.outsideSince = -1;
+                a.aggroPlayer = -1;
                 a.aimUntil = Long.MIN_VALUE;
                 a.retaliateAggro = false;
                 a.hadLos = false;
-                a.burstShots = 0;
             }
         }
         team.detour.reset();
@@ -3063,7 +3078,7 @@ public final class CrowdNavigation {
         }
     }
 
-    /** Handles TaCZ reaction delay on peek, burst cadence pacing, and magazine reloads for crowd gunners. */
+    /** Handles TaCZ reaction delay, data-driven cadence and reloads for crowd gunners. */
     private static boolean processGunnerAttack(CrowdData.Emitter row, Agent actor, int index, int slot,
                                                int targetId, double mDistXZ, double mdy, long tick) {
         if (!WorldSystem.ragdollCombat || !CrowdRoster.formationMember(row, index)) return false;
@@ -3073,14 +3088,13 @@ public final class CrowdNavigation {
         }
         if (actor.magAmmo == 0) {
             actor.magAmmo = actor.magCapacity > 0 ? actor.magCapacity : 20;
-            actor.fireReadyTick = Math.max(actor.fireReadyTick, tick + 8);
+            actor.nextShot = tick;
         }
         // Keep aiming posture while actively engaging or closing in on cover
         actor.aimUntil = tick + 18;
         boolean hasLos = lineOfSightHook == null || lineOfSightHook.hasLos(actor.x, actor.y + 1.48, actor.z, targetId);
         if (!hasLos) {
             actor.hadLos = false;
-            actor.burstShots = 0;
             return false;
         }
         if (!actor.hadLos) {
@@ -3092,29 +3106,25 @@ public final class CrowdNavigation {
                 && tick >= actor.fireReadyTick && tick >= actor.attackCooldown) {
             MAG_META[0] = 24;
             MAG_META[1] = 50;
+            MAG_META[2] = 120;
             int rpmCd = gunFireHook != null
                     ? gunFireHook.fire(row, index, actor.x, actor.y + 1.48, actor.z, targetId, MAG_META) : -1;
             if (rpmCd > 0) {
-                actor.magCapacity = Math.clamp(MAG_META[0], 6, 40);
-                actor.reloadDuration = Math.clamp(MAG_META[1], 40, 90);
-                if (actor.magAmmo < 0) actor.magAmmo = actor.magCapacity - 1;
+                actor.magCapacity = Math.max(1, MAG_META[0]);
+                actor.reloadDuration = Math.max(1, MAG_META[1]);
+                if (actor.magAmmo < 0 || actor.magAmmo > actor.magCapacity) actor.magAmmo = actor.magCapacity - 1;
                 else actor.magAmmo = Math.max(0, actor.magAmmo - 1);
-                actor.burstShots++;
                 if (actor.magAmmo == 0) {
                     actor.reloadUntil = tick + actor.reloadDuration;
-                    actor.burstShots = 0;
                     actor.aimUntil = 0;
                     if (gunReloadHook != null) {
                         gunReloadHook.onReload(row, index, actor.x, actor.y + 1.48, actor.z);
                     }
                 } else {
-                    int burstCap = 3 + (slot & 1);
-                    if (actor.burstShots >= burstCap) {
-                        actor.burstShots = 0;
-                        actor.attackCooldown = tick + 16 + (slot & 3) * 3;
-                    } else {
-                        actor.attackCooldown = tick + Math.max(5, rpmCd * 2) + (slot & 1);
-                    }
+                    // Carry fractional ticks forward without accumulating catch-up shots during pauses.
+                    if (actor.nextShot <= tick - 1) actor.nextShot = tick;
+                    actor.nextShot += Math.max(1.0, 1200.0 / MAG_META[2]);
+                    actor.attackCooldown = (long)Math.ceil(actor.nextShot - 1e-8);
                     actor.swingUntil = tick + Math.min(4, rpmCd);
                 }
             } else {
@@ -5520,7 +5530,10 @@ public final class CrowdNavigation {
                 // Large groups stream in over many ticks. The first allocation of a slot
                 // belongs to the initial layout even if the join grace has already elapsed.
                 boolean newSlot = idx >= group.sampledCount;
-                boolean shouldDelay = WorldSystem.environmentEnabled && !newSlot && !grace;
+                // An authoritative combatant must become visible even if its slot was previously
+                // retired in view. Camera-dependent population staging is cosmetic only.
+                boolean shouldDelay = !WorldSystem.ragdollCombat && !sa.aggro() && !sa.hurt()
+                        && WorldSystem.environmentEnabled && !newSlot && !grace;
                 if (shouldDelay && !CrowdPresence.outsideSpawnView(sa.x(), sa.y(), sa.z(), (float) e.size, plotFrame)) {
                     group.delayedArrivals.set(idx);
                     continue;
@@ -5531,6 +5544,7 @@ public final class CrowdNavigation {
             a.remote = false;
             boolean meleeSwing = false;
             if (WorldSystem.ragdollCombat && sa.aggro() && CrowdRoster.formationMember(e, idx)) {
+                if (a.aggroPlayer != sa.aggroTarget()) a.hadLos = false;
                 a.aggroPlayer = sa.aggroTarget();
                 a.aggroUntil = tick + 40;
                 if (resolveTargetPosition(mc, sa.aggroTarget())) {
@@ -5556,6 +5570,8 @@ public final class CrowdNavigation {
                 }
             } else {
                 a.aggroUntil = Long.MIN_VALUE;
+                a.aggroPlayer = -1;
+                a.hadLos = false;
                 a.facingPlayer = false;
                 a.aimUntil = 0;
             }

@@ -24,6 +24,40 @@ public final class ServerWorldRegression {
     public static void check(ServerStartedEvent event) {
         var server = event.getServer();
         try {
+            if (net.neoforged.fml.ModList.get().isLoaded("tacz")) {
+                var api = Class.forName("com.tacz.guns.api.TimelessAPI");
+                var all = (Iterable<?>)api.getMethod("getAllCommonGunIndex").invoke(null);
+                int count = 0, splash = 0, burning = 0;
+                for (Object item : all) {
+                    Object index = ((java.util.Map.Entry<?,?>)item).getValue();
+                    Object data = index.getClass().getMethod("getGunData").invoke(index);
+                    var info = TaczProfile.read(data,0);
+                    require(info.rpm() > 0 && info.capacity() > 0 && info.reloadTicks() > 0,"invalid TaCZ data");
+                    if (info.splashRadius() > 0) splash++;
+                    if (info.igniteTicks() > 0) burning++;
+                    if (count == 0) {
+                        // An isolated copy exercises the optional flag even with no such pack installed.
+                        var json = new com.google.gson.Gson();
+                        Object copy = json.fromJson(json.toJson(data), data.getClass());
+                        Object bullet = copy.getClass().getMethod("getBulletData").invoke(copy);
+                        var flag = bullet.getClass().getDeclaredField("ignite");
+                        flag.setAccessible(true);
+                        flag.set(bullet, flag.getType().getConstructor(boolean.class).newInstance(true));
+                        var timer = bullet.getClass().getDeclaredField("igniteEntityTime");
+                        timer.setAccessible(true);
+                        timer.setInt(bullet, 37);
+                        var test = TaczProfile.read(copy, 0);
+                        require(test.igniteTicks()==37, "TaCZ ignition duration lost");
+                        var dummy = net.minecraft.world.entity.EntityType.COW.create(server.overworld());
+                        test.apply(dummy);
+                        require(dummy.getRemainingFireTicks()==37, "effect not applied");
+                        System.out.println("PASS TaCZ synthetic ignite");
+                    }
+                    count++;
+                }
+                require(count > 0,"no common gun indices");
+                System.out.println("PASS TaCZ common profiles="+count+" splash="+splash+" ignite="+burning);
+            }
             checkBudgets();
             System.out.println("PASS server budget caps and formation reservation");
         } catch (Throwable t) {
@@ -37,7 +71,7 @@ public final class ServerWorldRegression {
             failed = true;
             t.printStackTrace();
         }
-        for (String scenario : List.of("endpoint", "formation", "blocked", "lod", "modes")) {
+        for (String scenario : List.of("endpoint", "formation", "blocked", "lod", "modes", "influence")) {
             try {
                 var motion = new ServerMotionRegression(server.overworld());
                 switch (scenario) {
@@ -46,6 +80,7 @@ public final class ServerWorldRegression {
                     case "blocked" -> motion.blocked();
                     case "lod" -> motion.lod();
                     case "modes" -> motion.modes();
+                    case "influence" -> motion.influence();
                 }
                 System.out.println("PASS server movement " + scenario);
             } catch (Throwable t) {
