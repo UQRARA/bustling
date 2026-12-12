@@ -40,4 +40,4 @@ with TemporaryDirectory(prefix="bustling-world-regression-") as tmp:
                           "nogui"], cwd=root, stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
     print("\n".join(line for line in run.stdout.splitlines() if line.startswith(("PASS ", "FAIL ", "java.lang.AssertionError"))))
     if run.returncode or "PASS dedicated regression" not in run.stdout or (args.tacz and "PASS TaCZ common" not in run.stdout):
-        raise SystemExit(run.stdout[-3500:] or "Dedicated regression failed")
+        raise SystemExit(run.stdout[-18000:] or "Dedicated regression failed")

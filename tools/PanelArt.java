@@ -3,7 +3,7 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import javax.imageio.ImageIO;
 
-/** Generate the original region drafting sheet and the 1:1 panel sprite atlas. Run from the project root. */
+/** Generate seamless panel textures and the 1:1 panel sprite atlas. Run from the project root. */
 public class PanelArt {
     static BufferedImage image;
     static Graphics2D g;
@@ -20,73 +20,31 @@ public class PanelArt {
         g.setColor(new Color(col));
         g.fillRect(x,y,w,h);
     }
-    static void sheet() throws Exception {
-        canvas(336,216);
-        rect(0,0,336,216,0x354351);
-        for(int x=0;x<336;x+=12) for(int y=0;y<216;y+=12) {
-            rect(x,y,1,1,0x495968);
-            if(x%48==0 && y%48==0) {
-                rect(x-1,y,3,1,0x435665);
-                rect(x,y-1,1,3,0x435665);
+    // Periods divide the canvas dimensions exactly. No illustrations under controls.
+    static void patterns() throws Exception {
+        for (String mode : new String[]{"area","path","edit","world","copy","diffuser","point","delete"}) {
+            canvas(336,216);
+            for (int y=0;y<216;y++) for (int x=0;x<336;x++) {
+                boolean grid = x%24==0 || y%24==0;
+                int rising = Math.floorMod(x+y,24);
+                int falling = Math.floorMod(x-y,24);
+                int ring = (int)Math.hypot(x%168-84, y%216-108);
+                boolean ink = switch(mode) {
+                    case "area" -> rising==0 || falling==0;
+                    case "path" -> falling==0 || falling==4;
+                    case "edit" -> grid;
+                    case "world" -> x%8==0 && y%8==0;
+                    case "copy" -> y%12==0;
+                    case "diffuser" -> ring%14==0;
+                    case "point" -> (x+(y/6%2)*4)%8==0 && y%6==0;
+                    default -> rising%12==0;
+                };
+                image.setRGB(x,y,ink ? 0xff404e5f : 0xff364251);
             }
+            save("background_"+mode);
         }
-        save("background_area");
-        canvas(104,104);
-        // Bake the lines against the sheet color. GUI renderers can disable alpha blending.
-        rect(0,0,104,104,0x354351);
-        for (int x=6;x<104;x+=12) for (int y=2;y<104;y+=12) rect(x,y,1,1,0x495968);
-        int[] x={12,45,68,84,91,48,21},y={34,13,25,24,57,82,66};
-        g.translate(0,5);
-        for(int k=0;k<3;k++) {
-            g.setColor(new Color(0x183043, false));
-            g.setComposite(AlphaComposite.SrcOver.derive(.27f));
-            g.drawPolygon(x,y,x.length);
-            g.translate(0,-3);
-        }
-        g.setColor(new Color(0x77b9bc));
-        g.setComposite(AlphaComposite.SrcOver.derive(.17f));
-        g.fillPolygon(x,y,x.length);
-        g.setComposite(AlphaComposite.SrcOver.derive(.35f));
-        g.drawPolygon(x,y,x.length);
-        for(int i=0;i<x.length;i++) {
-            rect(x[i]-2,y[i]-2,5,5,0x263b4b);
-            rect(x[i]-1,y[i]-1,3,3,0xb5ddcd);
-        }
-        g.setComposite(AlphaComposite.SrcOver.derive(.19f));
-        g.setClip(new Polygon(x,y,x.length));
-        for (int i=0;i<166;i+=8) {
-            g.drawLine(i,0,i-100,100);
-        }
-        g.setClip(null);
-        g.translate(0,4);
-        g.setComposite(AlphaComposite.SrcOver.derive(.25f));
-        g.setColor(new Color(0x90c9cb));
-        g.drawLine(8,74,46,96);
-        g.drawLine(46,96,99,64);
-        for(int i=0;i<4;i++) {
-            rect(5,5,8,1,0x9ab7c3);
-            rect(5,5,1,8,0x9ab7c3);
-            g.rotate(Math.PI/2,52,52);
-        }
-        save("watermark_area");
     }
-    static void controlPanel() throws Exception {
-        canvas(336,216);
-        rect(0,0,336,216,0x374454);
-        for (int x=0;x<336;x+=12) for (int y=0;y<216;y+=12) rect(x,y,1,1,0x445263);
-        g.setColor(new Color(0x404f60));
-        for (int i=0;i<3;i++) {
-            int y = 184-i*6;
-            g.drawPolyline(new int[]{0,64,97,193,224,292,320,336},
-                    new int[]{y,y,y-33,y-33,y-64,y-64,y-92,y-92},8);
-        }
-        for(int x:new int[]{64,193,292}) {
-            int y = x==64 ? 178 : x==193 ? 145 : 114;
-            rect(x-2,y-2,5,5,0x49596a);
-            rect(x-1,y-1,3,3,0x374454);
-        }
-        save("background_world");
-    }
+
     static final int DARK=0x171d27, STEEL=0x526879, LIGHT=0xa0b8bc, RIM=0x70452d, GOLD=0xcb8848, HIGH=0xf6cd82;
     static void gear(int u,int n,int teeth) {
         for(int y=0;y<n;y++) for(int x=0;x<n;x++) {
@@ -144,5 +102,5 @@ public class PanelArt {
         }
         save("world_hardware");
     }
-    public static void main(String[] args) throws Exception { sheet(); controlPanel(); hardware(); }
+    public static void main(String[] args) throws Exception { patterns(); hardware(); }
 }

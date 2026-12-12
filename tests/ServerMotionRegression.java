@@ -17,6 +17,7 @@ final class ServerMotionRegression {
     private final Class<?> actorType = Class.forName(ServerCrowdCompute.class.getName() + "$ServerActor");
     private final Object group, actor;
     private final Method step;
+    private List<CrowdData.Emitter> roads = List.of(road);
     private final Field tick = field(ServerCrowdCompute.class, "serverTick");
     private final net.minecraft.server.level.ServerPlayer player;
 
@@ -59,11 +60,131 @@ final class ServerMotionRegression {
             tick.setLong(null,tick.getLong(null)+1);
             field(ServerCrowdCompute.class,"detoursThisTick").setInt(null,0);
             field(ServerCrowdCompute.class,"detourNanosLeft").setLong(null,4_000_000L);
-            step.invoke(null,level,group,List.of(road),List.of(),0L,.05,List.of(player),limit);
+            step.invoke(null,level,group,roads,List.of(),0L,.05,List.of(player),limit);
         }
     }
 
     private double x() throws ReflectiveOperationException { return field(actorType,"x").getDouble(actor); }
+
+    @SuppressWarnings("unchecked")
+    void playerContact() throws ReflectiveOperationException {
+        var server = level.getServer();
+        ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
+        ServerCrowdCompute.setRagdollMode(server,true);
+        var hp = (Map<Integer,Float>)field(groupType,"hp").get(group);
+        hp.put(0, .5f);
+        field(actorType,"idleSpawn").setBoolean(actor,true);
+        player.setPos(x()-.15,90,9.2);
+        player.setSprinting(true);
+        player.setDeltaMovement(.5,0,0);
+        try {
+            advance(120,1);
+            if (field(actorType,"recoverAt").getLong(actor)<=tick.getLong(null)
+                    || hp.get(0)!=.5f || !((Map<?,?>)field(groupType,"deadDay").get(group)).isEmpty()
+                    || field(actorType,"aggroPlayerId").getInt(actor)!=-1)
+                throw new AssertionError("sprint collision affected health, death or target");
+        } finally {
+            player.setDeltaMovement(0,0,0);
+            player.setSprinting(false);
+            ServerCrowdCompute.setEnabled(server,false,server.createCommandSourceStack());
+        }
+    }
+
+    void playerMemory() throws ReflectiveOperationException {
+        var server = level.getServer();
+        ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
+        ServerCrowdCompute.setRagdollMode(server,true);
+        player.setPos(3,90,8.5);
+        level.addNewPlayer(player);
+        try {
+            var id = field(actorType,"aggroPlayerId");
+            id.setInt(actor,player.getId());
+            field(actorType,"aggroUntil").setLong(actor,tick.getLong(null)+2);
+            field(actorType,"idleSpawn").setBoolean(actor,true);
+            advance(320,1);
+            if (id.getInt(actor)!=player.getId()) throw new AssertionError("expired inside road");
+            player.setPos(3,90,15);
+            advance(100,1);
+            if (id.getInt(actor)<0) throw new AssertionError("early exit expiry");
+            player.setPos(3,90,8.5);
+            advance(200,1);
+            if (id.getInt(actor)<0) throw new AssertionError("re-entry did not cancel timer");
+            player.setPos(3,90,15);
+            advance(ServerCrowdCompute.PLAYER_EXIT_TICKS+1,1);
+            if (id.getInt(actor)>=0) throw new AssertionError("retained after leaving");
+        } finally {
+            level.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+            ServerCrowdCompute.setEnabled(server,false,server.createCommandSourceStack());
+        }
+    }
+
+    void regionGoals() throws ReflectiveOperationException {
+        road.type = "region";
+        road.path = List.of();
+        road.a = new double[]{0,90,0};
+        road.b = new double[]{50,90,40};
+        var bounds = ServerCrowdCompute.class.getDeclaredMethod("refreshBounds",groupType,CrowdData.Emitter.class);
+        var pick = ServerCrowdCompute.class.getDeclaredMethod("pickNewWanderGoal",groupType,List.class,actorType);
+        bounds.setAccessible(true);
+        pick.setAccessible(true);
+        bounds.invoke(null,group,road);
+        field(actorType,"x").setDouble(actor,49.5);
+        field(actorType,"z").setDouble(actor,20);
+        field(actorType,"heading").setDouble(actor,Math.PI/2);
+        var goalX = field(actorType,"goalX");
+        var goalZ = field(actorType,"goalZ");
+        int edge = 0;
+        for (int i=0;i<512;i++) {
+            pick.invoke(null,group,List.of(),actor);
+            double x = goalX.getDouble(actor), z = goalZ.getDouble(actor);
+            if (!PathBranches.inside(road,x,z,.3)) throw new AssertionError("invalid region target");
+            if (x < 1 || x > 49 || z < 1 || z > 39) edge++;
+        }
+        if (edge>32) throw new AssertionError("region boundary bias "+edge+"/512");
+        System.out.println("PASS edge-facing region targets within one block of edge: "+edge+"/512");
+    }
+
+    void branches() throws ReflectiveOperationException {
+        double[] hub = {8.5,90,8.5};
+        road.path = List.of(road.a,hub,road.b);
+        road.pathJunctions = Map.of(1,"junction");
+        var spur = new CrowdData.Emitter("qa-spur","line");
+        spur.a = hub;
+        spur.b = new double[]{8.5,90,12};
+        spur.path = List.of(hub,spur.b);
+        spur.branchAt = "junction";
+        spur.width = road.width;
+        roads = List.of(road,spur);
+        PathBranches.enterServerScope(roads,121);
+        try {
+            if (PathBranches.roads(road).size()!=2) throw new AssertionError("not connected");
+            int[] bins = new int[5];
+            var distribution = new ServerCrowdCompute.RoadDistribution(roads);
+            for (int i=0;i<550;i++) {
+                var seed = distribution.sample((i+.5)/550);
+                bins[seed.index()==1?4:(int)(seed.progress()/3)]++;
+            }
+            if (!java.util.Arrays.equals(bins,new int[]{120,120,120,120,70}))
+                throw new AssertionError("weighting "+java.util.Arrays.toString(bins));
+            Field roadId = field(actorType,"roadIdx"), z = field(actorType,"z");
+            field(actorType,"x").setDouble(actor,4.5);
+            field(actorType,"roadProgress").setDouble(actor,2);
+            boolean entered = false, returned = false;
+            for (int i=0;i<2600;i++) {
+                advance(1,1);
+                if (roadId.getInt(actor)==1 && z.getDouble(actor)>10.8) entered=true;
+                if (entered && roadId.getInt(actor)==0 && Math.abs(x()-8.5)>2.4) {
+                    returned=true;
+                    break;
+                }
+            }
+            if (!returned) throw new AssertionError("branch traversal entered="+entered+" id="+roadId.getInt(actor)
+                    +" pos="+x()+","+z.getDouble(actor)+" progress="+field(actorType,"roadProgress").getDouble(actor));
+        } finally {
+            PathBranches.exitServerScope();
+            PathBranches.clearServer();
+        }
+    }
 
     void influence() throws ReflectiveOperationException {
         var server = level.getServer();

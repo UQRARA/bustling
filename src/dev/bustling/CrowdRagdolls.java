@@ -1316,6 +1316,21 @@ public final class CrowdRagdolls {
 
         HitCandidate candidate = findTargetForSync(mc.level, emitter, msg.actorIndex(), part,
                 new Vec3(msg.hitX(), msg.hitY(), msg.hitZ()));
+        if (msg.damage() == 0 && !msg.fatal() && msg.attackerEntityId() < 0) {
+            // Contact uses the existing impulse message, with no health, part, blood or hurt effects.
+            if (candidate == null || candidate.actor() == null) return;
+            var actor = candidate.actor();
+            if (msg.kbFactor() < 1.3f || !ragdollPhysicsActive()) {
+                CrowdNavigation.applyImpactShove(emitter, actor.index(), dir.x, dir.z, .28 + msg.kbFactor() * .22);
+                return;
+            }
+            Vec3 impulse = dir.scale(1 + msg.kbFactor() * 2.4).add(0, .75, 0);
+            var entry = CrowdRoster.pick(emitter, actor.index());
+            if (entry != null && !AppearanceModes.isWhite(emitter) && ClientSkinPacks.selectSkin(emitter, actor.index()) == null
+                    && spawnProxyCorpse(actor, entry, YsmClientModels.isModelRow(entry.id), false, impulse, dir) != null) return;
+            applyRagdollImpulse(spawnRagdoll(actor, false), PartType.TORSO, impulse);
+            return;
+        }
         if (candidate == null) {
             if (msg.fatal()) {
                 markDeadToday(emitter, msg.actorIndex(), mc.level, msg.hitX(), msg.hitY(), msg.hitZ());

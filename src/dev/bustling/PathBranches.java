@@ -568,6 +568,70 @@ final class PathBranches {
         }
     }
 
+    /** Server navigation keeps its own distance cursor, but uses the same exits
+     * and branching weights as local navigation. No client flow state is needed. */
+    static final class Crossing {
+        private Route route;
+        private int approachDirection;
+        private double recentProgress;
+
+        record Turn(int index, double progress, int direction) {}
+
+        Turn advance(CrowdData.Emitter row, int index, double progress, int direction,
+                     double x, double z, int seed) {
+            Network net = network(row);
+            if (net == null || index >= net.roads.size()) { route = null; return null; }
+            Road current = net.roads.get(index);
+            if (route == null || route.network != net || route.road != current)
+                route = new Route(net, current, seed);
+            // A wide lane may be several metres from the hub while crossing it.
+            // Use longitudinal progress to avoid re-rolling the exit on each tick.
+            if (route.recent != null && (current.until(recentProgress, progress, direction)
+                    > Math.min(LEAVE_RADIUS, current.length * .45) || approachDirection != direction))
+                route.recent = null;
+            if (approachDirection != direction) {
+                route.pending = null;
+                route.chosen = null;
+            }
+            approachDirection = direction;
+            if (route.pending == null) {
+                double nearest = 1.35;
+                for (Link link : current.links) {
+                    double gap = current.until(progress, link.progress, direction);
+                    if (link.hub != route.recent && gap >= -.25 && gap <= nearest) {
+                        route.pending = link;
+                        nearest = gap;
+                    }
+                }
+                if (route.pending == null) return null;
+                route.chosen = choose(route, direction, route.pending.hub);
+                if (route.chosen == null || route.chosen.road == current) {
+                    route.recent = route.pending.hub;
+                    recentProgress = route.pending.progress;
+                    route.pending = null;
+                    return null;
+                }
+            }
+            Link link = route.pending;
+            if (current.until(progress, link.progress, direction) > .45
+                    || distance(link.hub, x, z) > Math.max(.55, current.row.width * .5)) return null;
+            Exit exit = route.chosen;
+            route.road = exit.road;
+            route.recent = link.hub;
+            recentProgress = exit.progress;
+            approachDirection = exit.direction;
+            route.pending = null;
+            route.chosen = null;
+            return new Turn(net.roads.indexOf(exit.road), exit.progress, exit.direction);
+        }
+
+        double approach(double progress, int direction, double look) {
+            if (route == null || route.pending == null) return look;
+            return Math.clamp(route.road.until(progress, route.pending.progress, direction), 0, look);
+        }
+        boolean turning() { return route != null && route.pending != null; }
+    }
+
     private static long hash(long seed) {
         seed = (seed ^ seed >>> 30) * -4658895280553007687L;
         seed = (seed ^ seed >>> 27) * -7723592293110705685L;

@@ -28,7 +28,6 @@ final class ResetConfirmationScreen extends UiScreen {
     @Override protected boolean showHeaderBack() { return false; }
     @Override protected boolean showReset() { return false; }
     @Override protected boolean hasSettingsShortcut() { return false; }
-    @Override protected boolean drawBackdrop() { return false; }
 
     @Override
     protected void buildWidgets() {

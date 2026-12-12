@@ -36,6 +36,7 @@ def write_entry(archive, name, data):
 
 
 with ZipFile(base) as previous:
+    removed.update(name for name in previous.namelist() if name.startswith("assets/bustling/textures/gui/watermark_"))
     manifest_lines = previous.read(manifest).decode().splitlines()
     manifest_lines = [line for line in manifest_lines if line and not line.startswith("Implementation-Version:")]
     overrides[manifest] = ("\r\n".join([*manifest_lines, f"Implementation-Version: {version}"]) + "\r\n\r\n").encode()

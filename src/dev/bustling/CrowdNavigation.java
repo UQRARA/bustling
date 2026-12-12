@@ -540,7 +540,8 @@ public final class CrowdNavigation {
         a.retaliateAggro = aggroActive && team != null;
         if (aggroActive && WorldSystem.ragdollCombat) {
             a.aggroPlayer = aggroPlayerId;
-            a.aggroUntil = simulationTick + 110; // 50 ticks have already elapsed during recovery
+            a.outsideSince = -1;
+            a.aggroUntil = playerTarget(aggroPlayerId) ? Long.MAX_VALUE : simulationTick + 110; // 50 ticks have already elapsed during recovery
             a.panicBias = (((index * 2654435761L) & 1023L) / 1023.0 - 0.5) * 1.9;
             a.panicBiasUntil = simulationTick + 28;
         }
@@ -676,7 +677,7 @@ public final class CrowdNavigation {
         }
         a.retaliateAggro = true;
         a.aggroPlayer = playerId;
-        a.aggroUntil = until;
+        a.aggroUntil = playerTarget(playerId) ? Long.MAX_VALUE : until;
         a.sittingUntil = 0;
         a.sleepingUntil = 0;
         a.seat = null;
@@ -687,9 +688,10 @@ public final class CrowdNavigation {
 
     private static void markPanicAgent(Agent a, int index, int playerId, long until) {
         if (a == null) return;
+        if (a.aggroPlayer != playerId || !isAggroed(a, simulationTick)) a.outsideSince = -1;
         a.retaliateAggro = false;
         a.aggroPlayer = playerId;
-        a.aggroUntil = until;
+        a.aggroUntil = playerTarget(playerId) ? Long.MAX_VALUE : until;
         a.sittingUntil = 0;
         a.sleepingUntil = 0;
         a.seat = null;
@@ -2699,7 +2701,7 @@ public final class CrowdNavigation {
                 double sz = lead != null ? lead.z : team.seeds[0].z();
                 // Protect nearby panicked civilians in the group first
                 for (Agent civ : group.agents.values()) {
-                    if (civ == null || civ.retaliateAggro || !isAggroed(civ, simulationTick) || civ.aggroPlayer < 0) continue;
+                    if (civ == null || civ.retaliateAggro || civ.outsideSince >= 0 || !isAggroed(civ, simulationTick) || civ.aggroPlayer < 0) continue;
                     double dx = civ.x - sx, dz = civ.z - sz;
                     if (Math.abs(civ.y - sy) <= 5.0 && dx * dx + dz * dz <= 24.0 * 24.0) {
                         alertTarget = civ.aggroPlayer;
@@ -2825,12 +2827,15 @@ public final class CrowdNavigation {
         double dxTeam = tx - pivotX, dzTeam = tz - pivotZ;
         double distTeam = Math.hypot(dxTeam, dzTeam);
         Agent anchor = group.agents.get(team.members[0]);
-        boolean outside = distTeam > 38 || Math.abs(ty - pivotY) > 10 || !PathBranches.insideTravelArea(row, tx, tz, -2);
+        boolean player = playerTarget(targetId);
+        boolean outside = player ? !PathBranches.inside(row, tx, tz, 0)
+                : distTeam > 38 || Math.abs(ty - pivotY) > 10 || !PathBranches.insideTravelArea(row, tx, tz, -2);
         if (anchor != null) {
             if (!outside) anchor.outsideSince = -1;
             else if (anchor.outsideSince < 0) anchor.outsideSince = simulationTick;
         }
-        if (outside && (anchor == null || simulationTick - anchor.outsideSince >= 20)) {
+        if (player && !outside) deadline = Long.MAX_VALUE;
+        if (outside && (anchor == null || simulationTick - anchor.outsideSince >= (player ? ServerCrowdCompute.PLAYER_EXIT_TICKS : 20))) {
             exitFormationCombat(row, group, team, members);
             return false;
         }
@@ -5729,6 +5734,18 @@ public final class CrowdNavigation {
         return true;
     }
 
+    private static boolean playerTarget(int id) {
+        return id >= 0 && world != null && world.getEntity(id) instanceof Player;
+    }
+
+    private static boolean retainPlayerTarget(CrowdData.Emitter row, Agent actor, long tick) {
+        if (PathBranches.inside(row, TARGET_XYZ[0], TARGET_XYZ[2], 0)) {
+            actor.outsideSince = -1;
+            actor.aggroUntil = Long.MAX_VALUE;
+        } else if (actor.outsideSince < 0) actor.outsideSince = tick;
+        return actor.outsideSince < 0 || tick - actor.outsideSince < ServerCrowdCompute.PLAYER_EXIT_TICKS;
+    }
+
     private static boolean resolveTargetPosition(Minecraft mc, int targetId) {
         if (targetLookupHook != null && targetLookupHook.locate(targetId, TARGET_XYZ)) {
             return true;
@@ -5751,8 +5768,9 @@ public final class CrowdNavigation {
         }
         double tx = TARGET_XYZ[0] - a.x, ty = TARGET_XYZ[1] - a.y, tz = TARGET_XYZ[2] - a.z;
         double distSq = tx * tx + ty * ty + tz * tz;
-        boolean nonPlayerTarget = mc.player == null || mc.player.getId() != a.aggroPlayer;
-        if (distSq > 40.0 * 40.0 || (nonPlayerTarget && !targetInRegionRange(e, TARGET_XYZ[0], TARGET_XYZ[2]) && distSq > 36.0)) {
+        boolean nonPlayerTarget = !playerTarget(a.aggroPlayer);
+        if (nonPlayerTarget ? distSq > 40.0 * 40.0 || (!targetInRegionRange(e, TARGET_XYZ[0], TARGET_XYZ[2]) && distSq > 36.0)
+                : !retainPlayerTarget(e, a, tick)) {
             a.aggroUntil = Long.MIN_VALUE;
             return false;
         }
@@ -5850,7 +5868,7 @@ public final class CrowdNavigation {
         double ay = a.y - TARGET_XYZ[1];
         double az = a.z - TARGET_XYZ[2];
         double dist3D = Math.sqrt(ax * ax + ay * ay + az * az);
-        if (dist3D > 42.0) {
+        if (playerTarget(a.aggroPlayer) ? !retainPlayerTarget(e, a, tick) : dist3D > 42.0) {
             a.aggroUntil = Long.MIN_VALUE;
             return false;
         }

@@ -102,7 +102,6 @@ public abstract class UiScreen extends Screen {
     protected int addHeaderTools(int nextX) { return nextX; }
     private int headerContentRight;
     private static final java.util.Map<String, ResourceLocation> BACKDROPS = new java.util.HashMap<>();
-    private static final java.util.Map<String, ResourceLocation> WATERMARKS = new java.util.HashMap<>();
 
     /** 屏幕浮层安全区（用于下拉菜单、右键菜单、悬浮预览的边界夹紧）。 */
     protected UiRect safeViewport() {
@@ -111,23 +110,17 @@ public abstract class UiScreen extends Screen {
                 Math.max(0, this.height - 2 * UiMetrics.OVERLAY_MARGIN));
     }
 
-    /** Original native-resolution artwork stays anchored without enlarging toolbar glyphs. */
+    /** Repeat at native resolution so short and wide dialogs have the same line weight. */
     protected void drawModeBackground(GuiGraphics gg) {
         if (!drawBackdrop()) return;
         ResourceLocation backdrop = BACKDROPS.computeIfAbsent(backgroundMode(),
                 key -> ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/background_" + key + ".png"));
-        ResourceLocation watermark = WATERMARKS.computeIfAbsent(backgroundMode(),
-                key -> ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/watermark_" + key + ".png"));
         gg.setColor(1, 1, 1, 1);
-        int bgW = Math.max(0, panelW - 8);
-        int bgH = Math.max(0, panelH - 27);
-        if (bgW <= 0 || bgH <= 0) return;
-        gg.blit(backdrop, left + 4, top + 23, 4f, 23f, bgW, bgH, FRAME_W, FRAME_H);
-        try (var clip = UiScissor.push(gg, left + 4, top + 23, bgW, bgH)) {
-            boolean area = "area".equals(backgroundMode());
-            if (!area || panelH >= 192 && panelW >= 248) {
-                int bottomInset = area ? 30 : 12;
-                gg.blit(watermark, left + panelW - 114, top + panelH - bottomInset - 104, 0f, 0f, 104, 104, 104, 104);
+        int w = panelW - 8, h = panelH - 27;
+        for (int y = 0; y < h; y += FRAME_H) {
+            for (int x = 0; x < w; x += FRAME_W) {
+                gg.blit(backdrop, left + 4 + x, top + 23 + y, 0f, 0f,
+                        Math.min(FRAME_W, w - x), Math.min(FRAME_H, h - y), FRAME_W, FRAME_H);
             }
         }
     }
