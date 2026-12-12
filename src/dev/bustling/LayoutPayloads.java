@@ -165,11 +165,10 @@ final class LayoutPayloads {
 
         static void onComputeSync(CrowdComputeSync payload) {
             if (!WorldSystem.serverComputeActive) return;
-            long receivedAt = System.nanoTime();
             var actors = new ArrayList<CrowdNavigation.SyncedActor>(payload.actors().size());
             for (SyncActor a : payload.actors()) {
                 actors.add(new CrowdNavigation.SyncedActor(a.index(), a.x(), a.y(), a.z(),
-                        a.yaw(), a.speed(), a.hurt(), a.aggro(), a.aggroTarget(), receivedAt));
+                        a.yaw(), a.speed(), a.hurt(), a.aggro(), a.aggroTarget()));
             }
             var deaths = new ArrayList<CrowdNavigation.SyncedDeathSite>(payload.deaths().size());
             for (SyncDeath d : payload.deaths()) {

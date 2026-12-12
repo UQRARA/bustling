@@ -12,8 +12,8 @@ public final class SnapshotPlaybackRegression {
         return field;
     }
 
-    private static CrowdNavigation.SyncedActor receive(double x, float speed, long nanos, boolean full) throws Exception {
-        var incoming = new CrowdNavigation.SyncedActor(0,x,0,0,1.57f,speed,false,false,-1,nanos);
+    private static CrowdNavigation.SyncedActor receive(double x, float speed, boolean full) throws Exception {
+        var incoming = new CrowdNavigation.SyncedActor(0,x,0,0,1.57f,speed,false,false,-1);
         CrowdNavigation.applyServerSnapshot("qa","walk",1,0,full,List.of(incoming),List.of());
         var groups = (Map<?,?>)field(CrowdNavigation.class,"SERVER_SNAPSHOTS").get(null);
         Object snapshot = groups.get("qa:walk");
@@ -38,12 +38,12 @@ public final class SnapshotPlaybackRegression {
         sync.setAccessible(true);
         render.setAccessible(true);
 
-        var first = receive(0,2,1_000_000_000L,true);
+        var first = receive(0,2,true);
         sync.invoke(null,agent,first,1.0,20L,false);
-        var moving = receive(.4,2,1_200_000_000L,false);
+        var moving = receive(.4,2,false);
         sync.invoke(null,agent,moving,1.2,24L,false);
         // Full roster heartbeat with no change and a delta containing only other actors.
-        if (receive(.4,2,1_300_000_000L,true) != moving) throw new AssertionError("heartbeat restarted playback");
+        if (receive(.4,2,true) != moving) throw new AssertionError("heartbeat restarted playback");
         CrowdNavigation.applyServerSnapshot("qa","walk",1,0,false,List.of(),List.of());
         double last = 0;
         for (int i=1; i<=30; i++) {
@@ -55,10 +55,38 @@ public final class SnapshotPlaybackRegression {
         render.invoke(null,agent,2.0);
         double capped = field(type,"renderX").getDouble(agent);
         if (capped<=.4 || capped>.551) throw new AssertionError("uncapped prediction "+capped);
-        var stopped = receive(.4,0,2_000_000_000L,false);
+        var stopped = receive(.4,0,false);
         sync.invoke(null,agent,stopped,2.0,40L,false);
         render.invoke(null,agent,2.2);
         if (Math.abs(.4-field(type,"renderX").getDouble(agent))>1e-6) throw new AssertionError("stop did not reconcile");
+        // A minimum-speed walker advances just one quantization unit on many ticks.
+        sync.invoke(null,agent,receive(.4 + 1d/256,.09375f,false),2.25,45L,false);
+        render.invoke(null,agent,2.275);
+        double slow = field(type,"renderX").getDouble(agent);
+        if (slow <= .4 || slow >= .4 + 1d/256) throw new AssertionError("slow step skipped or snapped");
+
+        // Alternate 150/250 ms deliveries of nominal 5 Hz samples, then batch two steps.
+        double time = 3;
+        double x = 10;
+        sync.invoke(null,agent,receive(x,2,true),time,60L,false);
+        double prev = x;
+        double worst = 0;
+        for (int packet = 0; packet < 32; packet++) {
+            double gap = packet == 0 ? .2 : packet % 2 == 0 ? .15 : .25;
+            if (packet == 17) gap = .4;
+            for (int frame = 1; frame <= Math.round(gap * 100); frame++) {
+                render.invoke(null,agent,time + frame * .01);
+                double current = field(type,"renderX").getDouble(agent);
+                if (packet > 2 && packet < 17) worst = Math.max(worst, Math.abs((current-prev)*100 - 2));
+                if (current < prev - 1e-8) throw new AssertionError("forward stream reversed");
+                prev = current;
+            }
+            time += gap;
+            x += packet == 17 ? .8 : .4;
+            sync.invoke(null,agent,receive(x,2,false),time,Math.round(time*20),false);
+        }
+        if (worst > .85) throw new AssertionError("5 Hz jitter speed error " + worst);
+        if (x-prev > .65) throw new AssertionError("batched samples left a permanent backlog");
         System.out.println("PASS production snapshot heartbeat, delta merge, frame interpolation, prediction and stop");
     }
 }

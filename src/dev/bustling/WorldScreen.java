@@ -38,6 +38,7 @@ public final class WorldScreen extends UiScreen {
     private boolean showFooter;
     private float leverPos = WorldSystem.enabled ? 1f : 0f;
     private long lastOverlayMs;
+    private final float[] gearAngles = new float[3];
 
     public WorldScreen() { this(null); }
     public WorldScreen(Screen parent) { super(tr("common.settings")); this.parent = parent; }
@@ -96,7 +97,7 @@ public final class WorldScreen extends UiScreen {
             ToolSounds.gear();
             return true;
         }
-        if (button == 1 && environmentButton != null && environmentButton.visible
+        if (button == 1 && environmentButton != null && environmentButton.visible && environmentButton.active
                 && x >= environmentButton.getX() && x < environmentButton.getX() + environmentButton.getWidth()
                 && y >= environmentButton.getY() && y < environmentButton.getY() + environmentButton.getHeight()) {
             cancelFocusedValue();
@@ -317,8 +318,20 @@ public final class WorldScreen extends UiScreen {
         }));
     }
 
+    private String syncLockReason() {
+        if (WorldSystem.localWorld) return tr("world.server_compute_local");
+        var connection = minecraft.getConnection();
+        if (connection == null || !connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)
+                || !connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)) {
+            return tr("world.sync_unavailable");
+        }
+        var commands = connection.getCommands().getRoot().getChild("bustling");
+        if (commands == null || commands.getChild("servercompute") == null) return tr("world.sync_permission");
+        return null;
+    }
+
     private void confirmToggleServerCompute() {
-        if (serverComputeButton != null && !serverComputeButton.active) return;
+        if (syncLockReason() != null) return;
         cancelFocusedValue();
         if (WorldSystem.serverComputeActive) {
             if (minecraft.player != null && minecraft.player.connection != null) {
@@ -327,7 +340,7 @@ public final class WorldScreen extends UiScreen {
             return;
         }
         minecraft.setScreen(new TwoStepConfirmScreen(this, TwoStepConfirmScreen.Mode.SERVER_COMPUTE, () -> {
-            if (minecraft.player != null && minecraft.player.connection != null) {
+            if (!WorldSystem.serverComputeActive && syncLockReason() == null && minecraft.player != null) {
                 minecraft.player.connection.sendCommand("bustling servercompute on");
             }
         }));
@@ -344,6 +357,7 @@ public final class WorldScreen extends UiScreen {
         avoidButton.lock(locked, presetReason);
         pushButton.lock(locked, presetReason);
         environmentButton.lock(locked, presetReason);
+        environmentConfigButton.lock(locked, presetReason);
         footstepsButton.lock(locked, presetReason);
         String activeReason = locked ? presetReason : tr("world.active_locked");
         radiusValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
@@ -355,9 +369,8 @@ public final class WorldScreen extends UiScreen {
         ragdollButton.tip(tr(WorldSystem.localWorld ? "world.ragdoll_local_tip" : "world.ragdoll_tip"));
         ragdollButton.lock(!WorldSystem.localWorld && (!WorldSystem.serverComputeActive || !WorldSystem.mayManageRagdolls),
                 tr(WorldSystem.serverComputeActive ? "world.ragdoll_permission" : "world.ragdoll_sync_required"));
-        if (serverComputeButton != null) {
-            serverComputeButton.lock(WorldSystem.localWorld, tr("world.server_compute_local"));
-        }
+        String reason = syncLockReason();
+        serverComputeButton.lock(reason != null, reason);
     }
 
     private UiButton row(UiRect r, String label, int icon, UiButton.Press press, String tip) {
@@ -385,6 +398,13 @@ public final class WorldScreen extends UiScreen {
         }
     }
 
+    private void drawStatus(GuiGraphics gg, UiRect row, String label, String value, int color) {
+        int y = row.y() + row.h() / 2;
+        int used = UiKit.badge(gg, font, row.right(), y - 5, value, color);
+        UiKit.text(gg, UiKit.ellipsis(font, label, Math.max(0, row.w() - used - 4)),
+                row.x() + 2, y - 3, UiTheme.muted);
+    }
+
     @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
         systemButton.setSelected(WorldSystem.enabled);
         shadowButton.setSelected(WorldSystem.shadows);
@@ -408,6 +428,12 @@ public final class WorldScreen extends UiScreen {
         UiKit.sectionCard(gg, rightCard, -1);
 
         if (page == 0) {
+            drawStatus(gg, leftRows[4], tr("world.compute_source"),
+                    tr(WorldSystem.serverComputeActive ? "world.compute_server" : "world.compute_client"),
+                    WorldSystem.serverComputeActive ? 0x93ceaa : accent);
+            drawStatus(gg, rightRows[4], tr("world.crowd_mode"),
+                    tr(WorldSystem.ragdollCombat ? "perf.mode_ragdoll" : "world.mode_ghost"),
+                    WorldSystem.ragdollCombat ? 0xe8b282 : accent);
             UiKit.labeledRow(gg, font, rightRows[1], compactFieldWidth, 4, UiIcons.WORLD_ACTIVE, tr("world.active_radius_short"), UiTheme.muted, UiTheme.muted);
             UiKit.labeledRow(gg, font, leftRows[2], compactFieldWidth, 4, UiIcons.WORLD_STAND, panelW < 280 ? tr("common.stand_short") : tr("common.stand_ratio"), UiTheme.muted, UiTheme.muted);
             UiKit.labeledRow(gg, font, rightRows[2], fieldWidth, 4, UiIcons.STAT_PEOPLE, tr("common.people"), UiTheme.muted, UiTheme.muted);
@@ -456,7 +482,6 @@ public final class WorldScreen extends UiScreen {
         UiKit.fillA(gg, leftX + 2, top + 36, 2, 2, 0xc7a57f, 220);
         UiKit.fillA(gg, leftX + 2, top + 122, 2, 2, 0xc7a57f, 220);
 
-        double sec = (nowMs % 360_000L) / 1000.0;
         try (var clip = UiScissor.push(gg, 0, 0, leftX + 1, height)) {
             for (int i = 0; i < 3; i++) {
                 boolean over = hoveredGear == i;
@@ -468,7 +493,9 @@ public final class WorldScreen extends UiScreen {
 
                 float dir = (i == 1) ? -1.0f : 1.0f;
                 float spd = (large ? 0.65f : 0.95f) * (over ? 1.5f : 1.0f);
-                float angle = (float) (sec * spd * dir);
+                // Integrate speed changes so hovering never jumps to a different tooth.
+                gearAngles[i] = (gearAngles[i] + dt * spd * dir) % (float) (2 * Math.PI);
+                float angle = gearAngles[i];
 
                 if (over) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
                 gg.pose().pushPose();
