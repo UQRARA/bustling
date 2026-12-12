@@ -29,6 +29,10 @@ final class CrowdWireSize {
         return varIntSize(utfLen) + utfLen;
     }
 
+    static int behaviorWireBytes(LayoutPayloads.BehaviorState state) {
+        return utfBytes(state.type().id().toString()) + 1 + utfBytes(state.rules());
+    }
+
     static int syncPacketWireBytes(LayoutPayloads.CrowdComputeSync pkt) {
         int size = SYNC_CHANNEL + utfBytes(pkt.dim()) + utfBytes(pkt.emitterId())
                 + varIntSize(pkt.totalCount()) + varLongSize(pkt.worldDay())

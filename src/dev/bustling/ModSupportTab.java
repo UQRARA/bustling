@@ -7,13 +7,12 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.neoforged.fml.ModList;
 
-/** Modal window listing compatible mods (excluding Iris/JEI), highlighting active ones and allowing click toggles. */
-final class ModSupportScreen extends UiScreen {
+/** Embedded compatibility cards. The host retains its toolbar and keyboard focus. */
+final class ModSupportTab {
     private static final int COLS = 2;
     private static final int CARD_H = 33, ROW_GAP = 5;
 
@@ -30,16 +29,10 @@ final class ModSupportScreen extends UiScreen {
             new ModEntry("xaeroworldmap", "xaeroworldmap", UiIcons.LAYERS, 0x6fd4a2)
     );
 
-    private final Screen parent;
     private final UiScrollArea scrollArea = new UiScrollArea(19);
     private UiRect summaryRect = UiRect.EMPTY;
     private UiRect gridViewport = UiRect.EMPTY;
     private ModEntry hovered;
-
-    ModSupportScreen(Screen parent) {
-        super(tr("world.support_title"));
-        this.parent = parent;
-    }
 
     static int loadedCount() {
         int n = 0;
@@ -50,15 +43,7 @@ final class ModSupportScreen extends UiScreen {
         return n;
     }
 
-    @Override protected int accentColor() { return 0x86B6D6; }
-    @Override protected int titleIcon() { return UiIcons.ACT_FOLDER; }
-    @Override protected String titleText() { return tr("world.support_title"); }
-    @Override protected Screen parentScreen() { return parent; }
-    @Override protected boolean showReset() { return false; }
-    @Override protected boolean hasSettingsShortcut() { return false; }
-
-    @Override protected void buildWidgets() {
-        UiRect area = bodyRect;
+    void layout(UiRect area) {
         summaryRect = area.topSlice(13);
         gridViewport = area.trimTop(13, 4);
         int rows = (COMPAT_MODS.size() + COLS - 1) / COLS;
@@ -75,12 +60,11 @@ final class ModSupportScreen extends UiScreen {
         return UiRect.of(cols[col].x(), y, cols[col].w(), CARD_H);
     }
 
-    @Override public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (scrollArea.mouseScrolled(mouseX, mouseY, scrollY)) return true;
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        return scrollArea.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
-    @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+    boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button == 0 && gridViewport.contains(mouseX, mouseY)) {
             ModList modList = ModList.get();
             for (int i = 0; i < COMPAT_MODS.size(); i++) {
@@ -96,10 +80,10 @@ final class ModSupportScreen extends UiScreen {
                 }
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return false;
     }
 
-    @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
+    void drawContent(GuiGraphics gg, int mouseX, int mouseY, int accent) {
         hovered = null;
         Font font = Minecraft.getInstance().font;
         int activeCount = loadedCount();
@@ -158,7 +142,7 @@ final class ModSupportScreen extends UiScreen {
         scrollArea.drawChrome(gg, accent);
     }
 
-    @Override protected void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
+    void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
         if (hovered == null) return;
         boolean installed = ModList.get().isLoaded(hovered.modId());
         boolean enabled = installed && !WorldSystem.isCompatDisabled(hovered.modId());

@@ -616,6 +616,7 @@
   "bustling.world.ragdoll_step2_on": "Enable ragdoll combat for everyone on this server?",
   "bustling.world.ragdoll_step1_off": "Turning off Ragdoll Combat will clear all active ragdolls and severed limbs. Click Next Step to continue.",
   "bustling.world.ragdoll_step2_off": "Confirm again: disable Ragdoll Combat?",
+  "bustling.world.behavior_permission": "Server behavior settings require sync management permission and a compatible server.",
   "bustling.world.support_bookmark_tip": "Mod Compatibility",
   "bustling.world.support_title": "Mod Compatibility",
   "bustling.world.support_summary": "Compatible %s / %s mods",

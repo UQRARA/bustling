@@ -80,6 +80,11 @@ public final class EnvironmentPopulationRegression {
         require(!UmbrellaStyle.selected(0), "zero disables umbrellas");
         UmbrellaStyle.load(100, "");
         require(!UmbrellaStyle.selected(0), "empty palette disables umbrellas");
+        near(UmbrellaStyle.arm(0), 0);
+        near(UmbrellaStyle.canopy(.3f), 0);
+        near(UmbrellaStyle.arm(.6f), 1);
+        near(UmbrellaStyle.canopy(1), 1);
+        require(UmbrellaStyle.arm(.5f) > UmbrellaStyle.canopy(.5f), "lift before unfurling");
         var motion = new UmbrellaStyle.Motion();
         motion.target(true, 100, 8);
         near(motion.blend(108), 0);

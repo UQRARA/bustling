@@ -41,6 +41,14 @@ final class UmbrellaStyle {
         throw new IllegalStateException("Empty umbrella palette");
     }
 
+    // Lift the folded umbrella first. Closing folds the fabric before the wrist descends.
+    private static float ease(float value) {
+        float v = Math.clamp(value, 0, 1);
+        return v * v * (3 - 2 * v);
+    }
+    static float arm(float progress) { return ease(progress / .58f); }
+    static float canopy(float progress) { return ease((progress - .36f) / .64f); }
+
     /** A reversal starts at the current openness, even midway through opening. Time is in game ticks. */
     static final class Motion {
         private boolean raised;

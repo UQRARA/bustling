@@ -163,6 +163,7 @@ public final class CrowdNavigation {
         CrowdFlow.State flow;int turnSide=1;long sideUntil;
         SableObstacles.Bypass bypass;
         int crowdWait;
+        final CrowdRelief relief = new CrowdRelief();
         long pathTurnReady;
         double pathTurning = Double.NaN;
         final PointInfluence.Visit pointVisit = new PointInfluence.Visit();
@@ -1121,59 +1122,14 @@ public final class CrowdNavigation {
         return CrowdGround.allowed(world, geometryGroup.groundIds, emitter.groundMode == 1, x, y, z, radius, swimming);
     }
 
-    private static double spawnReference(double x, double y, double z) {
-        return domain == null || domain.isLine() || domain.polygon == null || domain.polygon.isEmpty()
-                ? y : LayoutSurface.height(domain, x, z);
-    }
-
-    private static double polygonFloor(double x, double y, double z, double radius, double height) {
-        if (domain == null || domain.isLine() || domain.polygon == null || domain.polygon.isEmpty()
-                || geometryGroup.maximumY - geometryGroup.minimumY < 1 || !loaded(x, z, radius)) return Double.NaN;
-        double bottom = Math.max(Math.min(geometryGroup.minimumY, y) - 1, y - 16);
-        double top = Math.min(Math.max(geometryGroup.maximumY, y) + 1, y + 16);
-        var blocks = query(new AABB(x - radius, bottom - .01, z - radius, x + radius, top + .01, z + radius));
-        if (blocks == null) return Double.NaN;
-        // Prefer lowest clear surface within region bounds [minY-1, maxY+1] so actors spawn on ground instead of roofs
-        var heights = new TreeSet<Double>();
-        for (var block : blocks) for (var box : block.toAabbs()) {
-            if (box.maxY >= bottom && box.maxY <= top
-                    && box.maxX > x - radius && box.minX < x + radius && box.maxZ > z - radius && box.minZ < z + radius) {
-                heights.add(box.maxY);
-            }
-        }
-        for (double floor : heights) {
-            if (!LevelNavigation.isLeavesSupport(world, x, floor, z, radius)
-                    && groundAllowed(domain, x, floor, z, radius, false)
-                    && clear(x, floor, z, radius, height)) return floor;
-            if (remainingQueries() == 0) break;
-        }
-        return Double.NaN;
-    }
-
-    private static double spawnHeight(double x, double y, double z, double radius, double height,
-                                      boolean ground, boolean active) {
-        if (!PathBranches.inside(domain, x, z, radius)) return Double.NaN;
-        y = spawnReference(x, y, z);
-        if (InvertedZones.blocksSpawn(domain, x, y, z, radius)) return Double.NaN;
-        ground |= hasGroundFilter(domain);
-        double surface = CrowdWater.surface(world, x, y, z);
-        if (!Double.isFinite(surface)) {
-            double floor = ground && flat(x, y, z, x, z, radius, height, true)
-                    ? y : landFloor(x, y, z, radius, height, ground, 1);
-            if (ground && (!Double.isFinite(floor) || !groundAllowed(domain, x, floor, z, radius, false))) {
-                floor = polygonFloor(x, y, z, radius, height);
-            }
-            return Double.isFinite(floor) && groundAllowed(domain, x, floor, z, radius, false)
-                    && !blockedByStructures(x, floor, z, x, floor, z, radius, height)
-                    && !InvertedZones.blocksSpawn(domain, x, floor, z, radius) ? floor : Double.NaN;
-        }
-        double feet = CrowdWater.floatingFeet(world, x, z, surface, height);
-        if (!groundAllowed(domain, x, feet, z, radius, true)) return Double.NaN;
-        double startingY = active && !hasGroundFilter(domain) ? Math.min(y, feet) : feet;
-        if (clear(x, startingY, z, radius, height) && !blockedByStructures(x, startingY, z, x, startingY, z, radius, height)
-                && !InvertedZones.blocksSpawn(domain, x, startingY, z, radius)) return startingY;
-        return clear(x, feet, z, radius, height) && !blockedByStructures(x, feet, z, x, feet, z, radius, height)
-                && !InvertedZones.blocksSpawn(domain, x, feet, z, radius) ? feet : Double.NaN;
+    private static double spawnHeight(double x, double y, double z, double radius, double height) {
+        if (!PathBranches.inside(domain, x, z, radius) || remainingQueries() < 2) return Double.NaN;
+        queriesLeft -= 2;
+        geometryGroup.queryCount += 2;
+        double floor = LevelNavigation.spawnFloor(world, domain, null, geometryGroup.groundIds,
+                x, y, z, radius, height);
+        return Double.isFinite(floor) && !blockedByStructures(x, floor, z, x, floor, z, radius, height)
+                && !InvertedZones.blocksSpawn(domain, x, floor, z, radius) ? floor : Double.NaN;
     }
     private static void append(Agent a,double x,double y,double z){if(a==null||(a.scratchCount+1)*3>SWEEP.length)return;int i=a.scratchCount++*3;SWEEP[i]=x;SWEEP[i+1]=y;SWEEP[i+2]=z;}
     private static boolean vertical(double x,double y,double z,double ny,double r,double h){
@@ -1339,7 +1295,7 @@ public final class CrowdNavigation {
         var saved = restoredActor(group, domain, ghost.idx(), spawn);
         if (saved != null && !InvertedZones.blocksSpawn(domain, saved.x, saved.y, saved.z, r)) {
             if (!loaded(saved.x, saved.z, r)) return null;
-            double sy = spawnHeight(saved.x, saved.y, saved.z, r, h, ground, active);
+            double sy = spawnHeight(saved.x, saved.y, saved.z, r, h);
             if (!Double.isFinite(sy)) sy = saved.y;
             var body = new CrowdSpacing.Body(((long)domain.id.hashCode() << 32) ^ ghost.idx());
             body.radius = r;
@@ -1371,7 +1327,7 @@ public final class CrowdNavigation {
             double[] escaped = InvertedZones.escapePoint(domain, projected[0], ghost.y(), projected[1], r);
             if (PathBranches.inside(domain, escaped[0], escaped[1], r)) projected = escaped;
         }
-        double x=projected[0],z=projected[1],y=spawnHeight(x,ghost.y(),z,r,h,ground,active);
+        double x=projected[0],z=projected[1],y=spawnHeight(x,ghost.y(),z,r,h);
         var body = new CrowdSpacing.Body(((long)domain.id.hashCode() << 32) ^ ghost.idx());
         body.radius = r;
         body.height = h;
@@ -1388,7 +1344,7 @@ public final class CrowdNavigation {
                     double xx = x + ring * increment * Math.cos(angle);
                     double zz = z + ring * increment * Math.sin(angle);
                     if (!outsideAttractionRing(xx, ghost.y(), zz) || !SPACING.canPlace(body, xx, ghost.y(), zz, NEIGHBORS)) continue;
-                    double yy = spawnHeight(xx, ghost.y(), zz, r, h, ground, active);
+                    double yy = spawnHeight(xx, ghost.y(), zz, r, h);
                     if (Double.isFinite(yy) && outsideAttractionRing(xx, yy, zz) && SPACING.canPlace(body, xx, yy, zz, NEIGHBORS)) {
                         if (delayed && !CrowdPresence.outsideSpawnView(xx, yy, zz, ghost.size(), plotFrame)) {
                             viewLimited = true;
@@ -3341,7 +3297,7 @@ public final class CrowdNavigation {
             double px = trailing == null ? x + gap * (slot.across() * cos + slot.ahead() * sin) : trailing.x();
             double pz = trailing == null ? z + gap * (slot.ahead() * cos - slot.across() * sin) : trailing.z();
             var body = formationBody(row, team, ghost);
-            double py = spawnHeight(px, y, pz, body.radius, body.height, row.ground, active);
+            double py = spawnHeight(px, y, pz, body.radius, body.height);
             if (!Double.isFinite(py) || !outsideAttractionRing(px, py, pz) || !SPACING.canPlace(body, px, py, pz, NEIGHBORS)
                     || group.delayedArrivals.get(index) && !CrowdPresence.outsideSpawnView(px, py, pz, ghost.size(), plotFrame)) return false;
             team.nextX[i] = px; team.nextY[i] = py; team.nextZ[i] = pz;
@@ -4900,6 +4856,25 @@ public final class CrowdNavigation {
             velocity[0] += dx / distance * strength;
             velocity[1] += dz / distance * strength;
         }
+        if (nearest == null && walking && !waypointRoute && !a.standing && a.body.formation == null
+                && tick > a.body.passage.until && a.escapingPoint == null && a.bypass == null && !a.floating && pace > .35) {
+            if (a.relief.sample(tick,index,a.x,a.z)) {
+                for (var peer : NEIGHBORS) a.relief.observe(peer.x-a.x,peer.z-a.z);
+                a.relief.choose(index,(px,pz) -> Double.isFinite(trace(a.x,y,a.z,px,pz,r,h,e.ground,null)));
+            }
+            if (a.relief.escaping(tick)) {
+                double step = Math.min(.16,pace*dt);
+                double dx = step*Math.sin(a.relief.heading()), dz = step*Math.cos(a.relief.heading());
+                if (CrowdSpacing.permits(a.body,NEIGHBORS,a.x,a.z,dx,dz)) {
+                    double floor = trace(a.x,y,a.z,a.x+dx,a.z+dz,r,h,e.ground,a);
+                    if (Double.isFinite(floor)) {
+                        a.fx = a.x+dx; a.fy = floor; a.fz = a.z+dz;
+                        transition(a,time,step/dt);
+                        return;
+                    }
+                }
+            }
+        }
         if (nearest == null && walking && !NEIGHBORS.isEmpty() && !a.floating && a.bypass == null) {
             double raw = Math.hypot(velocity[0],velocity[1]);
             var pass = a.body.passage;
@@ -5548,7 +5523,7 @@ public final class CrowdNavigation {
                 // An authoritative combatant must become visible even if its slot was previously
                 // retired in view. Camera-dependent population staging is cosmetic only.
                 boolean shouldDelay = !WorldSystem.ragdollCombat && !sa.aggro() && !sa.hurt()
-                        && WorldSystem.environmentEnabled && !newSlot && !grace;
+                        && ClientBehavior.environment() && !newSlot && !grace;
                 if (shouldDelay && !CrowdPresence.outsideSpawnView(sa.x(), sa.y(), sa.z(), (float) e.size, plotFrame)) {
                     group.delayedArrivals.set(idx);
                     continue;
@@ -5630,10 +5605,17 @@ public final class CrowdNavigation {
     /** Smoothly interpolates an external server/entity actor without reading shared SWEEP state. */
     private static void syncExternalPose(Agent a, SyncedActor sample, double time, long tick, boolean localTerrain) {
         double nx = sample.x(), ny = sample.y(), nz = sample.z();
-        float targetYaw = sample.yaw(), speedHint = sample.speed();
+        boolean sitting = sample.speed() == CrowdSeat.SITTING;
+        float targetYaw = sample.yaw(), speedHint = Math.max(0, sample.speed());
         display(a, time);
         SyncedActor old = a.externalSample;
         a.externalSample = sample;
+        boolean changedSeat = (old != null && old.speed() == CrowdSeat.SITTING) != sitting;
+        if (sitting) {
+            if (changedSeat) a.sittingAt = tick + (old == null ? 0 : 4);
+            a.sittingUntil = Long.MAX_VALUE;
+            a.runEffort = 0;
+        } else a.sittingUntil = 0;
         a.floating = localTerrain && world != null && Double.isFinite(CrowdWater.surface(world, nx, ny, nz));
         a.frozen = null;
         a.tick = tick;
@@ -5642,7 +5624,7 @@ public final class CrowdNavigation {
         if (sample.hurt()) a.hurtUntil = tick + 4;
 
         boolean stopping = old != null && old.speed() > 0 && speedHint == 0;
-        if (old != null && !stopping && old.x() == nx && old.y() == ny && old.z() == nz) {
+        if (!changedSeat && old != null && !stopping && old.x() == nx && old.y() == ny && old.z() == nz) {
             // A status-only sample must not restart translation or advance its clock.
             a.flow.heading = targetYaw;
             if (targetYaw != old.yaw()) {
@@ -5658,7 +5640,11 @@ public final class CrowdNavigation {
         double dx = nx - curX, dy = ny - curY, dz = nz - curZ;
         double dist3D = Math.sqrt(dx * dx + dy * dy + dz * dz);
         double updateSeconds = a.externalMotion.update(time - a.lastPositionTime, nx - a.fx, nz - a.fz,
-                speedHint, old == null ? 0 : old.speed(), Math.hypot(dx, dz));
+                speedHint, old == null ? 0 : Math.max(0, old.speed()), Math.hypot(dx, dz));
+        if (changedSeat) {
+            a.externalMotion.reset();
+            updateSeconds = .28;
+        }
         a.lastPositionTime = time;
         a.fx = nx;
         a.fy = ny;
@@ -6274,7 +6260,7 @@ public final class CrowdNavigation {
             actor.owner = group;
             actor.body = formationBody(row, team, ghost);
             formationGait(actor);
-            double sy = spawnHeight(member.x, member.y, member.z, actor.body.radius, actor.body.height, row.ground, active);
+            double sy = spawnHeight(member.x, member.y, member.z, actor.body.radius, actor.body.height);
             if (!Double.isFinite(sy)) sy = member.y;
             actor.x = actor.fx = member.x;
             actor.y = actor.fy = sy;

@@ -71,12 +71,15 @@ public final class ServerWorldRegression {
             failed = true;
             t.printStackTrace();
         }
-        for (String scenario : List.of("goals", "branches", "contact", "endpoint", "formation", "blocked", "lod", "modes", "influence", "road", "area", "roadFear", "areaFear", "roadSoft", "areaSoft", "roadDoor", "areaDoor", "memory")) {
+        for (String scenario : List.of("placement", "behavior", "relief", "goals", "branches", "contact", "endpoint", "formation", "blocked", "lod", "modes", "influence", "road", "area", "roadFear", "areaFear", "roadSoft", "areaSoft", "roadDoor", "areaDoor", "memory")) {
             try {
                 var motion = new ServerMotionRegression(server.overworld());
                 switch (scenario) {
                     case "road", "area", "roadFear", "areaFear", "roadSoft", "areaSoft", "roadDoor", "areaDoor" ->
                             motion.crossing(scenario.startsWith("area"),scenario.endsWith("Fear"),!scenario.endsWith("Soft"),scenario.endsWith("Door"));
+                    case "placement" -> motion.placement();
+                    case "behavior" -> motion.behavior();
+                    case "relief" -> motion.relief();
                     case "goals" -> motion.regionGoals();
                     case "branches" -> motion.branches();
                     case "contact" -> motion.playerContact();

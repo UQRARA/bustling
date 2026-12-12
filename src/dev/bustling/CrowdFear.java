@@ -34,6 +34,7 @@ final class CrowdFear {
     }
 
     boolean react(Field f, long tick, int index, double heading, boolean line) {
+        intensity = 0;
         if (f.strength <= 0) return false;
         boolean fresh = lastExposure == Long.MIN_VALUE || tick < lastExposure || tick - lastExposure > 40;
         lastExposure = tick;

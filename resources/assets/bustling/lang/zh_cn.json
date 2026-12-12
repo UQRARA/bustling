@@ -616,6 +616,7 @@
   "bustling.world.ragdoll_step2_on": "为此服务器上的所有玩家开启布娃娃模式？",
   "bustling.world.ragdoll_step1_off": "即将关闭碰撞布娃娃人流并清除当前场上所有的布娃娃与碎肢。点击“下一步”继续。",
   "bustling.world.ragdoll_step2_off": "再次确认：确定要关闭碰撞布娃娃人流功能吗？",
+  "bustling.world.behavior_permission": "需服务端支持并拥有同步管理权限才能修改。",
   "bustling.world.support_bookmark_tip": "模组兼容",
   "bustling.world.support_title": "模组兼容支持",
   "bustling.world.support_summary": "已兼容 %s / %s 个模组",

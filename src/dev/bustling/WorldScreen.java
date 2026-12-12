@@ -12,7 +12,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
-/** Client-only crowd controls, organized into Core & Range and Visuals & AI tabs. */
+/** Client-only crowd controls, organized into three tabs. */
 public final class WorldScreen extends UiScreen {
     private static final int W = FRAME_W, H = FRAME_H;
     private static final SystemToast.SystemToastId VIEW_ACTIVITY_NOTICE = new SystemToast.SystemToastId();
@@ -20,7 +20,8 @@ public final class WorldScreen extends UiScreen {
     private static int page;
 
     private final Screen parent;
-    private UiButton coreTab, visualsTab;
+    private UiButton coreTab, visualsTab, supportTab;
+    private final ModSupportTab support = new ModSupportTab();
     private UiButton systemButton, shadowButton, activityButton, originalButton, avoidButton, pushButton;
     private UiButton environmentButton, environmentConfigButton, footstepsButton, equipmentButton;
     private UiButton ragdollButton, serverComputeButton;
@@ -72,17 +73,17 @@ public final class WorldScreen extends UiScreen {
         return x - HEADER_BUTTON_W - HEADER_GAP;
     }
 
+    @Override public boolean mouseScrolled(double x, double y, double dx, double dy) {
+        if (page == 2 && support.mouseScrolled(x, y, dx, dy)) return true;
+        return super.mouseScrolled(x, y, dx, dy);
+    }
+
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (button == 0) {
             int hitGear = hitLeftGear(x, y);
             if (hitGear == 0) { switchPage(0); ToolSounds.gear(); return true; }
             if (hitGear == 1) { switchPage(1); ToolSounds.gear(); return true; }
-            if (hitGear == 2) {
-                cancelFocusedValue();
-                ToolSounds.gear();
-                minecraft.setScreen(new ModSupportScreen(this));
-                return true;
-            }
+            if (hitGear == 2) { switchPage(2); ToolSounds.gear(); return true; }
             if (overRightLever(x, y)) {
                 cancelFocusedValue();
                 WorldSystem.setEnabled(!WorldSystem.enabled);
@@ -104,6 +105,7 @@ public final class WorldScreen extends UiScreen {
             minecraft.setScreen(new WorldEnvironmentScreen(this));
             return true;
         }
+        if (page == 2 && support.mouseClicked(x, y, button)) return true;
         return super.mouseClicked(x, y, button);
     }
 
@@ -145,7 +147,7 @@ public final class WorldScreen extends UiScreen {
         int tabH = compact ? 14 : UiMetrics.TAB_H;
         UiRect tabBar = area.topSlice(tabH);
         area = area.trimTop(tabH, compact ? 3 : 5);
-        UiRect[] tabCols = tabBar.columns(2, UiMetrics.GAP);
+        UiRect[] tabCols = tabBar.columns(3, UiMetrics.GAP);
 
         coreTab = addRenderableWidget(new UiButton(tabCols[0].x(), tabCols[0].y(), tabCols[0].w(), tabCols[0].h(),
                 tr("world.tab_core"), UiIcons.WORLD_ACTIVE, UiButton.Style.TAB, () -> switchPage(0))
@@ -154,6 +156,9 @@ public final class WorldScreen extends UiScreen {
                 tr("world.tab_visuals"), UiIcons.WORLD_BEHAVIOR, UiButton.Style.TAB, () -> switchPage(1))
                 .accent(accent).tip(tr("world.tab_visuals_tip")));
 
+        supportTab = addRenderableWidget(new UiButton(tabCols[2].x(), tabCols[2].y(), tabCols[2].w(), tabCols[2].h(),
+                tr("world.support_bookmark_tip"), UiIcons.ACT_FOLDER, UiButton.Style.TAB, () -> switchPage(2))
+                .accent(accent).tip(tr("world.support_title")));
         showFooter = area.h() >= 116;
         if (showFooter) {
             UiRect footerArea = area.bottomSlice(30);
@@ -190,6 +195,7 @@ public final class WorldScreen extends UiScreen {
             plannerLeftX = area.right();
         }
 
+        support.layout(area);
         UiRect[] cols = area.columns(2, UiMetrics.GAP);
         leftCard = cols[0];
         rightCard = cols[1];
@@ -251,7 +257,7 @@ public final class WorldScreen extends UiScreen {
                 v -> { WorldSystem.playerRadius = (int) Math.round(v); WorldSystem.save(); }, tr("world.push_radius_tip"));
 
         environmentButton = row(leftRows[3], tr("world.environment"),
-                UiIcons.WORLD_ENVIRONMENT, () -> { WorldSystem.environmentEnabled = !WorldSystem.environmentEnabled; WorldSystem.save(); },
+                UiIcons.WORLD_ENVIRONMENT, ClientBehavior::toggleEnvironment,
                 tr("world.environment_tip"));
         UiRect envCfgRow = rightRows[3];
         environmentConfigButton = addRenderableWidget(new UiButton(envCfgRow.x(), envCfgRow.y() + (envCfgRow.h() - rowHeight) / 2,
@@ -280,7 +286,8 @@ public final class WorldScreen extends UiScreen {
     private void updateTabVisibility() {
         boolean core = page == 0;
         if (coreTab != null) coreTab.setSelected(core);
-        if (visualsTab != null) visualsTab.setSelected(!core);
+        if (visualsTab != null) visualsTab.setSelected(page == 1);
+        supportTab.setSelected(page == 2);
 
         systemButton.visible = core;
         originalButton.visible = core;
@@ -291,16 +298,16 @@ public final class WorldScreen extends UiScreen {
         budgetValue.visible = core;
         visibleRadiusValue.visible = core;
 
-        shadowButton.visible = !core;
-        equipmentButton.visible = !core;
-        footstepsButton.visible = !core;
-        avoidButton.visible = !core;
-        pushButton.visible = !core;
-        pushRadiusValue.visible = !core;
-        environmentButton.visible = !core;
-        environmentConfigButton.visible = !core;
-        ragdollButton.visible = !core;
-        serverComputeButton.visible = !core;
+        shadowButton.visible = page == 1;
+        equipmentButton.visible = page == 1;
+        footstepsButton.visible = page == 1;
+        avoidButton.visible = page == 1;
+        pushButton.visible = page == 1;
+        pushRadiusValue.visible = page == 1;
+        environmentButton.visible = page == 1;
+        environmentConfigButton.visible = page == 1;
+        ragdollButton.visible = page == 1;
+        serverComputeButton.visible = page == 1;
     }
 
     private void confirmToggleRagdoll() {
@@ -356,8 +363,9 @@ public final class WorldScreen extends UiScreen {
         originalButton.lock(locked, presetReason);
         avoidButton.lock(locked, presetReason);
         pushButton.lock(locked, presetReason);
-        environmentButton.lock(locked, presetReason);
-        environmentConfigButton.lock(locked, presetReason);
+        String environmentLock = ClientBehavior.locked() ? tr("world.behavior_permission") : presetReason;
+        environmentButton.lock(locked || ClientBehavior.locked(), environmentLock);
+        environmentConfigButton.lock(locked || ClientBehavior.locked(), environmentLock);
         footstepsButton.lock(locked, presetReason);
         String activeReason = locked ? presetReason : tr("world.active_locked");
         radiusValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
@@ -412,20 +420,25 @@ public final class WorldScreen extends UiScreen {
         originalButton.setSelected(WorldSystem.useEmitterCounts);
         avoidButton.setSelected(WorldSystem.avoidBlocks);
         pushButton.setSelected(WorldSystem.avoidPlayers);
-        environmentButton.setSelected(WorldSystem.environmentEnabled);
+        environmentButton.setSelected(ClientBehavior.environment());
         footstepsButton.setSelected(WorldSystem.footsteps);
         equipmentButton.setSelected(WorldSystem.showEquipment);
         ragdollButton.setSelected(WorldSystem.ragdollCombat);
         serverComputeButton.setSelected(WorldSystem.serverComputeActive);
-        int percent = WorldSystem.enabled && WorldSystem.environmentEnabled ? WorldSystem.environmentPercent() : -1;
+        int percent = WorldSystem.enabled && ClientBehavior.environment() ? WorldSystem.environmentPercent() : -1;
+        if (ClientBehavior.remote != null && minecraft.level != null && minecraft.player != null && percent >= 0)
+            percent = (int)Math.round(100 * ClientBehavior.remote.target(minecraft.level, minecraft.player.blockPosition()));
         if (percent != displayedEnvironmentPercent) {
             displayedEnvironmentPercent = percent;
             environmentButton.setLabel(percent < 0 ? tr("world.environment") : tr("world.environment_percent", percent));
         }
         syncLocks();
 
-        UiKit.sectionCard(gg, leftCard, -1);
-        UiKit.sectionCard(gg, rightCard, -1);
+        if (page == 2) support.drawContent(gg, mouseX, mouseY, accent);
+        else {
+            UiKit.sectionCard(gg, leftCard, -1);
+            UiKit.sectionCard(gg, rightCard, -1);
+        }
 
         if (page == 0) {
             drawStatus(gg, leftRows[4], tr("world.compute_source"),
@@ -439,7 +452,7 @@ public final class WorldScreen extends UiScreen {
             UiKit.labeledRow(gg, font, rightRows[2], fieldWidth, 4, UiIcons.STAT_PEOPLE, tr("common.people"), UiTheme.muted, UiTheme.muted);
             UiKit.labeledRow(gg, font, leftRows[3], compactFieldWidth, 4, UiIcons.WORLD_CPU, tr("world.cpu_budget"), UiTheme.muted, UiTheme.muted);
             UiKit.labeledRow(gg, font, rightRows[3], compactFieldWidth, 4, UiIcons.WORLD_SHADOW, tr("world.visible_radius_short"), UiTheme.muted, UiTheme.muted);
-        } else {
+        } else if (page == 1) {
             UiKit.labeledRow(gg, font, rightRows[2], compactFieldWidth, 4, UiIcons.BEHAVIOR_PUSH, panelW < 260 ? tr("common.radius") : tr("world.push_radius"), UiTheme.muted, UiTheme.muted);
         }
 
@@ -476,7 +489,7 @@ public final class WorldScreen extends UiScreen {
         // ---- Left Edge: 3 continuously rotating BB-matched bronze gears (Small / LARGE / Small) ----
         int leftX = leftGearEdgeX();
         int hoveredGear = hitLeftGear(mouseX, mouseY);
-        int activeCompat = ModSupportScreen.loadedCount();
+        if (page == 2) support.drawOverlay(gg, mouseX, mouseY);
 
         UiKit.fillA(gg, leftX + 1, top + 34, 2, 92, 0x1e242e, 235);
         UiKit.fillA(gg, leftX + 2, top + 36, 2, 2, 0xc7a57f, 220);
@@ -508,7 +521,7 @@ public final class WorldScreen extends UiScreen {
                 int cCore = switch (i) {
                     case 0 -> (page == 0 ? 0xff75f3a2 : 0xff495969);
                     case 1 -> (page == 1 ? 0xff6fbaff : 0xff495969);
-                    default -> (activeCompat > 0 ? 0xff75f3a2 : 0xff6fbaff);
+                    default -> (page == 2 ? 0xff75f3a2 : 0xff495969);
                 };
                 gg.fill(cx - 2, cy - 1, cx, cy + 1, cCore);
             }

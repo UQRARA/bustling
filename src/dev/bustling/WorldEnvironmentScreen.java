@@ -24,7 +24,11 @@ final class WorldEnvironmentScreen extends UiScreen {
     @Override protected Screen parentScreen() { return parent; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected String resetTip() { return tr("environment.reset"); }
-    @Override protected void resetDefaults() { WorldSystem.resetEnvironmentPercentages(); }
+    @Override protected void resetDefaults() {
+        if (ClientBehavior.locked()) return;
+        if (ClientBehavior.remote == null) WorldSystem.resetEnvironmentPercentages();
+        else { ClientBehavior.remote.percentages.clear(); ClientBehavior.save(); }
+    }
     @Override protected int nominalWidth() { return 230; }
     @Override protected int nominalHeight() { return 184; }
     @Override protected int titleIcon() { return UiIcons.WORLD_ENVIRONMENT; }
@@ -56,8 +60,12 @@ final class WorldEnvironmentScreen extends UiScreen {
             int valY = row.y() + (row.h() - valH) / 2;
             int valX = row.right() - SUFFIX_W - VALUE_W;
             addRenderableWidget(new UiValue(valX, valY, VALUE_W, valH, 0, 100, 5,
-                    () -> WorldSystem.environmentPercent(option),
-                    value -> WorldSystem.setEnvironmentPercent(option, (int) value), 0, true));
+                    () -> ClientBehavior.remote == null ? WorldSystem.environmentPercent(option) : ClientBehavior.remote.percent(option),
+                    value -> {
+                        if (ClientBehavior.locked()) return;
+                        if (ClientBehavior.remote == null) WorldSystem.setEnvironmentPercent(option, (int) value);
+                        else { ClientBehavior.remote.percentages.put(option, (int)value); ClientBehavior.save(); }
+                    }, 0, true));
         }
     }
 

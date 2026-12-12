@@ -26,6 +26,12 @@ final class LayoutPayloads {
         var registrar = event.registrar("1").optional();
         registrar.playToClient(Sync.TYPE, Sync.CODEC, (payload, context) ->
                 context.enqueueWork(() -> ClientCrowdStore.applyPart(payload.part())));
+        registrar.playToServer(BehaviorEdit.TYPE, BehaviorEdit.CODEC, (payload, context) ->
+                context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player) ServerCrowdCompute.editBehavior(player, payload);
+                }));
+        registrar.playToClient(BehaviorState.TYPE, BehaviorState.CODEC, (payload, context) ->
+                context.enqueueWork(() -> ClientBehavior.receive(payload)));
         registrar.playToServer(PlayerInfluence.TYPE, PlayerInfluence.CODEC, (payload, context) ->
                 context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer player)
@@ -157,6 +163,7 @@ final class LayoutPayloads {
             var conn = net.minecraft.client.Minecraft.getInstance().getConnection();
             enabled = enabled && conn != null && conn.hasChannel(CrowdComputeSync.TYPE);
             WorldSystem.serverComputeActive = enabled;
+            ClientBehavior.remote = null;
             if (!enabled) {
                 WorldSystem.applyRagdollState(false, false);
                 CrowdNavigation.clearServerSnapshots();
@@ -351,6 +358,19 @@ final class LayoutPayloads {
                 (buf, state) -> { buf.writeBoolean(state.enabled()); buf.writeBoolean(state.mayManage()); },
                 buf -> new RagdollState(buf.readBoolean(), buf.readBoolean()));
         @Override public Type<RagdollState> type() { return TYPE; }
+    }
+
+    record BehaviorEdit(boolean initial, String rules) implements CustomPacketPayload {
+        static final Type<BehaviorEdit> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "behavior_edit"));
+        static final StreamCodec<FriendlyByteBuf, BehaviorEdit> CODEC = StreamCodec.of(
+                (b,s) -> b.writeBoolean(s.initial).writeUtf(s.rules,12000), b -> new BehaviorEdit(b.readBoolean(), b.readUtf(12000)));
+        @Override public Type<BehaviorEdit> type() { return TYPE; }
+    }
+    record BehaviorState(boolean unset, String rules) implements CustomPacketPayload {
+        static final Type<BehaviorState> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "behavior_state"));
+        static final StreamCodec<FriendlyByteBuf, BehaviorState> CODEC = StreamCodec.of(
+                (b,s) -> b.writeBoolean(s.unset).writeUtf(s.rules,12000), b -> new BehaviorState(b.readBoolean(), b.readUtf(12000)));
+        @Override public Type<BehaviorState> type() { return TYPE; }
     }
 
     record PlayerInfluence(int radius) implements CustomPacketPayload {

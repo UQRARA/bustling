@@ -359,28 +359,41 @@ public final class LevelNavigation {
                 && clear(level, x, best, z, r, h) ? best : Double.NaN;
     }
 
-    private static boolean hasHollowBelow(Level level, double x, double y, double z) {
-        var pos = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(y - 0.05), Mth.floor(z));
-        for (int i = 1; i <= 3; i++) {
-            pos.setY(Mth.floor(y - 0.05) - i);
-            if (!level.hasChunkAt(pos)) return false;
-            var state = level.getBlockState(pos);
-            if (state.getCollisionShape(level, pos).isEmpty()) return true;
-        }
+    // Fences extend into the block above their origin. Check both layers across the footprint.
+    // Only initial placement excludes barrier tops. Normal walking retains the actual collision height.
+    private static boolean barrierSupport(Level level, double x, double y, double z, double r) {
+        var pos = new BlockPos.MutableBlockPos();
+        int top = Mth.floor(y - 1e-5);
+        for (int bx = Mth.floor(x-r); bx <= Mth.floor(x+r-1e-6); bx++)
+            for (int bz = Mth.floor(z-r); bz <= Mth.floor(z+r-1e-6); bz++)
+                for (int by = top; by >= top-1; by--) {
+                    var state = level.getBlockState(pos.set(bx, by, bz));
+                    if (!state.is(BlockTags.FENCES) && !state.is(BlockTags.WALLS)
+                            && !(state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock)) continue;
+                    var shape = state.getCollisionShape(level, pos);
+                    if (!shape.isEmpty() && by + shape.max(net.minecraft.core.Direction.Axis.Y) >= y - 1e-5) return true;
+                }
         return false;
     }
 
-    /** Resolves safe starting ground elevation strictly within region elevation tolerance (±1), never on roofs or treetops. */
+    static double spawnFloor(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones, Set<String> groundIds,
+                             double x, double y, double z, double r, double h) {
+        return spawnFloor(level, row, zones, groundIds, x, y, z, r, h, y-1, y+1);
+    }
+
     static double spawnFloor(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones, Set<String> groundIds,
                              double x, double y, double z, double r, double h, double minY, double maxY) {
         if (level == null || !loaded(level, x, z, r)) return Double.NaN;
-        double refY = (row == null || row.isLine() || row.polygon == null || row.polygon.isEmpty())
-                ? y : LayoutSurface.height(row, x, z);
-        if (!Double.isFinite(refY)) refY = y;
+        double refY = PathBranches.spawnReference(row, x, y, z);
+        if (!Double.isFinite(refY)) return Double.NaN;
+        // Explicit off-layout terrain queries keep their own range.
+        double bottom = Math.max(level.getMinBuildHeight(), row == null ? minY : refY - 1.0);
+        double top = Math.min(level.getMaxBuildHeight() - h, row == null ? maxY : refY + 1.0);
+        if (top < bottom) return Double.NaN;
         boolean ground = row == null || row.ground || hasGroundFilter(row);
 
         double surface = CrowdWater.surface(level, x, refY, z);
-        if (Double.isFinite(surface)) {
+        if (surface >= bottom && surface <= top) {
             double feet = CrowdWater.floatingFeet(level, x, z, surface, h);
             if (groundAllowed(level, row, groundIds, x, feet, z, r, true)
                     && clear(level, x, feet, z, r, h)
@@ -390,21 +403,16 @@ public final class LevelNavigation {
         }
 
         if (!ground) {
-            double floor = clear(level, x, refY, z, r, h) ? refY : Double.NaN;
+            double floor = clear(level, x, refY, z, r, h) && !barrierSupport(level,x,refY,z,r) ? refY : Double.NaN;
             return Double.isFinite(floor) && (zones == null || !InvertedZones.blocksMovement(zones, row, x, floor, z, r))
                     ? floor : Double.NaN;
         }
 
-        // Strict ±1.0 elevation band around region Y range so spawns stay on real ground, never roofs or treetops
-        double bandMin = Math.min(minY, refY) - 1.0;
-        double bandMax = Math.max(maxY, refY) + 1.0;
-        double bottom = Math.max(level.getMinBuildHeight() + 1, bandMin);
-        double top = Math.min(level.getMaxBuildHeight() - 2, bandMax);
         Iterable<VoxelShape> blocks = query(level, new AABB(x - r, bottom - .01, z - r, x + r, top + .01, z + r));
         if (blocks == null) return Double.NaN;
 
-        // Collect all surface candidates within [minY-1, maxY+1]; check lowest clear surface first to avoid roofs above open ground
-        var heights = new TreeSet<Double>();
+        var heights = new TreeSet<Double>(Comparator.<Double>comparingDouble(v -> Math.abs(v - refY))
+                .thenComparingDouble(v -> v));
         for (var block : blocks) {
             for (var box : block.toAabbs()) {
                 if (box.maxY >= bottom && box.maxY <= top
@@ -414,9 +422,7 @@ public final class LevelNavigation {
             }
         }
         for (double cand : heights) {
-            if (isLeavesSupport(level, x, cand, z, r)) continue;
-            // Reject elevated roofs/canopies (> refY+1.2 with hollow interior underneath)
-            if (cand > refY + 1.2 && hasHollowBelow(level, x, cand, z)) continue;
+            if (isLeavesSupport(level, x, cand, z, r) || barrierSupport(level, x, cand, z, r)) continue;
             if (groundAllowed(level, row, groundIds, x, cand, z, r, false)
                     && clear(level, x, cand, z, r, h)
                     && (zones == null || !InvertedZones.blocksMovement(zones, row, x, cand, z, r))) {
@@ -429,7 +435,7 @@ public final class LevelNavigation {
             double w = CrowdWater.surface(level, x, wy + 0.5, z);
             if (Double.isFinite(w)) {
                 double feet = CrowdWater.floatingFeet(level, x, z, w, h);
-                if (feet >= bottom && feet <= top
+                if (w >= bottom && w <= top
                         && groundAllowed(level, row, groundIds, x, feet, z, r, true)
                         && clear(level, x, feet, z, r, h)
                         && (zones == null || !InvertedZones.blocksMovement(zones, row, x, feet, z, r))) {

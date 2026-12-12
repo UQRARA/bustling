@@ -35,7 +35,7 @@ public final class CrowdUmbrellas {
         final UmbrellaStyle.Motion motion = new UmbrellaStyle.Motion();
         long seen, nextCheck;
         boolean exposed;
-        float blend;
+        float blend, canopy;
         int rgb;
     }
 
@@ -89,7 +89,9 @@ public final class CrowdUmbrellas {
         double time = tick + mc.getTimer().getGameTimeDeltaPartialTick(false);
         state.seen = tick;
         state.motion.target(allowed && state.exposed, time, UmbrellaStyle.delay(seed));
-        state.blend = state.motion.blend(time);
+        float progress = state.motion.blend(time);
+        state.blend = UmbrellaStyle.arm(progress);
+        state.canopy = UmbrellaStyle.canopy(progress);
         if (allowed) state.rgb = UmbrellaStyle.color(seed).rgb;
         if (!allowed && state.blend <= 0) {
             actors.remove(ghost.idx());
@@ -111,7 +113,7 @@ public final class CrowdUmbrellas {
             model.translateToHand(HumanoidArm.LEFT, pose);
             pose.translate(.055f, .57f, 0);
             pose.mulPose(new Quaternionf().rotationZYX(arm.zRot, arm.yRot, arm.xRot).conjugate());
-            UmbrellaMesh.draw(pose, buffers, light, state, -.23f, .29f);
+            UmbrellaMesh.draw(pose, buffers, light, state, -.34f, .47f);
         } finally { pose.popPose(); }
     }
 

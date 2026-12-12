@@ -85,6 +85,7 @@ public final class WorldClient {
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         WorldSystem.setLocalWorld(false);
         WorldSystem.serverComputeActive = false;
+        ClientBehavior.remote = null;
         WorldSystem.applyRagdollState(false, false);
         CrowdNavigation.savePersistentState();
         NodeTool.clear();

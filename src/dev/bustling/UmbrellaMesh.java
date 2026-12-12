@@ -8,30 +8,31 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.model.ModelResourceLocation;
 import org.joml.Quaternionf;
 
-/** Both baked parts share the shaft axis and hub of the source model. */
+/** Anchor the wooden shaft to the wrist and keep the opened canopy level over the head. */
 final class UmbrellaMesh {
-    private static final float OPEN_SHAFT_LENGTH = 1.02f;
+    private static final float OPEN_SHAFT_LENGTH = 1.10f;
     static final ModelResourceLocation CANOPY = RainGearItem.STANDARD_UMBRELLA.modelPart("canopy");
     static final ModelResourceLocation HANDLE = RainGearItem.STANDARD_UMBRELLA.modelPart("handle");
 
     static void draw(PoseStack pose, MultiBufferSource buffers, int light, CrowdUmbrellas.State state, float offsetX, float offsetZ) {
         float open = state.blend;
         float length = .30f + (OPEN_SHAFT_LENGTH - .30f) * open;
-        float width = OPEN_SHAFT_LENGTH * (.06f + .94f * open);
+        float width = .08f + 1.42f * state.canopy;
         float dx = offsetX * open, dz = offsetZ * open;
         float axisLength = (float)Math.sqrt(dx * dx + length * length + dz * dz);
         pose.pushPose();
         try {
-            pose.mulPose(new Quaternionf().rotationTo(0, 1, 0, dx / axisLength, -length / axisLength, dz / axisLength));
             pose.pushPose();
             try {
-                pose.scale(OPEN_SHAFT_LENGTH, length, OPEN_SHAFT_LENGTH);
+                pose.mulPose(new Quaternionf().rotationTo(0, 1, 0, dx / axisLength, -length / axisLength, dz / axisLength));
+                pose.scale(OPEN_SHAFT_LENGTH, axisLength, OPEN_SHAFT_LENGTH);
                 pose.translate(-.5, 0, -.5);
                 render(HANDLE, pose, buffers, light, 0xffffff);
             } finally { pose.popPose(); }
 
-            pose.translate(0, length, 0);
-            pose.scale(width, OPEN_SHAFT_LENGTH, width);
+            pose.translate(dx, -length, dz);
+            pose.mulPose(new Quaternionf().rotationX((float)Math.PI));
+            pose.scale(width, .60f + .50f * state.canopy, width);
             pose.translate(-.5, -1, -.5);
             render(CANOPY, pose, buffers, light, state.rgb);
         } finally { pose.popPose(); }

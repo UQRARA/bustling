@@ -64,6 +64,102 @@ final class ServerMotionRegression {
         }
     }
 
+    void placement() {
+        var crossing = new CrowdData.Emitter("qa-crossing","line");
+        crossing.path = List.of(new double[]{1,90,7},new double[]{14,90,7},new double[]{7,98,1},new double[]{7,98,14});
+        crossing.a = crossing.path.getFirst();
+        crossing.b = crossing.path.getLast();
+        for (double y : new double[]{90,98}) if (PathBranches.spawnReference(crossing,7,y,7) != y)
+            throw new AssertionError("stacked path selected another deck");
+        var base = new BlockPos(7,90,8);
+        for (int y=90;y<99;y++) level.setBlockAndUpdate(base.atY(y),Blocks.AIR.defaultBlockState());
+        try {
+            level.setBlockAndUpdate(base.above(3),Blocks.STONE.defaultBlockState());
+            if (probe(road) != 90) throw new AssertionError("selected upper deck instead of ground");
+            level.setBlockAndUpdate(base,Blocks.STONE.defaultBlockState());
+            if (probe(road) != 91) throw new AssertionError("lost +1 surface");
+            level.setBlockAndUpdate(base.above(),Blocks.STONE.defaultBlockState());
+            if (Double.isFinite(probe(road))) throw new AssertionError("spawned above +1");
+            level.setBlockAndUpdate(base.above(),Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(base.above(3),Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(base,Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(base.below(),Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(base.below(2),Blocks.STONE.defaultBlockState());
+            if (probe(road) != 89) throw new AssertionError("lost -1 surface");
+            for (var block : List.of(Blocks.OAK_FENCE,Blocks.COBBLESTONE_WALL,Blocks.OAK_FENCE_GATE)) {
+                level.setBlockAndUpdate(base.below(),block.defaultBlockState());
+                if (Double.isFinite(probe(road))) throw new AssertionError("spawn on "+block);
+            }
+            level.setBlockAndUpdate(base.below(),Blocks.STONE.defaultBlockState());
+            var area = new CrowdData.Emitter("qa-slope","region");
+            area.ground = true;
+            area.polygon = List.of(new double[]{7.5,90,6}, new double[]{14,97,6},
+                    new double[]{14,97,11},new double[]{7.5,90,11});
+            LayoutSurface.bounds(area);
+            level.setBlockAndUpdate(base,Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(base.above(),Blocks.STONE.defaultBlockState());
+            if (Double.isFinite(probe(area))) throw new AssertionError("used global polygon bounds");
+        } finally {
+            for (int y=90;y<99;y++) level.setBlockAndUpdate(base.atY(y),Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(base.below(),Blocks.STONE.defaultBlockState());
+        }
+    }
+
+    private double probe(CrowdData.Emitter row) {
+        LevelNavigation.invalidateCaches();
+        CrowdBarrier.clear();
+        return LevelNavigation.spawnFloor(level,row,List.of(),java.util.Set.of(),7.5,90,8.5,.3,1.875,72,104);
+    }
+
+    void relief() {
+        var escape = new CrowdRelief();
+        for (int i=1; i<=40; i++) {
+            if (!escape.sample(i,0,.01*(i%2),0)) continue;
+            escape.observe(0,.5);
+            escape.observe(.4,.5);
+            escape.observe(-.4,.5);
+            escape.choose(0,(x,z) -> z < 0);
+        }
+        if (!escape.escaping(40) || Math.cos(escape.heading()) >= 0)
+            throw new AssertionError("trapped walker did not turn away from congestion");
+        escape.sample(70,0,0,0);
+        if (escape.escaping(70)) throw new AssertionError("stale escape after inactivity");
+        for (int t=71; t<200; t++) if (escape.sample(t,0,(t-70)*.05,0))
+            throw new AssertionError("normal progress activated escape");
+    }
+
+    void behavior() throws ReflectiveOperationException {
+        var rule = field(ServerCrowdCompute.class,"behavior");
+        var previous = rule.get(null);
+        var pos = new BlockPos(13,90,9);
+        try {
+            var rules = BehaviorRules.parse("environment=true\nchance=100\nFULL=minecraft:oak_planks\nclear=0\nrain=0\nsnow=0\n");
+            rule.set(null,rules);
+            if (!BehaviorRules.parse(rules.encode()).encode().equals(rules.encode())) throw new AssertionError("settings roundtrip");
+            var count = ServerCrowdCompute.class.getDeclaredMethod("environmentalCount", ServerLevel.class,groupType,int.class,net.minecraft.server.level.ServerPlayer.class);
+            count.setAccessible(true);
+            field(groupType,"formationCount").setInt(group,5);
+            if ((int)count.invoke(null,level,group,105,player)!=5) throw new AssertionError("formation lost to weather");
+            rules.environment=false;
+            tick.setLong(null,tick.getLong(null)+320);
+            if ((int)count.invoke(null,level,group,105,player)!=105) throw new AssertionError("population did not recover");
+            level.setBlockAndUpdate(pos,Blocks.OAK_PLANKS.defaultBlockState());
+            LevelNavigation.invalidateCaches();
+            advance(1,1);
+            var seat=field(actorType,"seat");
+            if (seat.get(actor)==null) throw new AssertionError("missed nearby chair");
+            advance(190,1);
+            if (seat.get(actor)==null) throw new AssertionError("left early");
+            field(actorType,"leaveAt").setLong(actor,tick.getLong(null));
+            advance(1,1);
+            if (seat.get(actor)!=null || x()<14.3) throw new AssertionError("did not exit beside chair, x="+x());
+        } finally {
+            rule.set(null,previous);
+            level.setBlockAndUpdate(pos,Blocks.AIR.defaultBlockState());
+            LevelNavigation.invalidateCaches();
+        }
+    }
+
     private double x() throws ReflectiveOperationException { return field(actorType,"x").getDouble(actor); }
 
     @SuppressWarnings("unchecked")
@@ -273,6 +369,13 @@ final class ServerMotionRegression {
                     for(int j=0;j<i;j++) minGap = Math.min(minGap,Math.hypot(x.getDouble(actors.get(j))-x.getDouble(a),
                             z.getDouble(actors.get(j))-z.getDouble(a)));
                 }
+            }
+            for (int i=0;i<count;i++) if (!passed[i]) {
+                var a=actors.get(i);
+                System.out.println("FAIL actor "+i+" pos="+x.getDouble(a)+","+z.getDouble(a)
+                        +" goal="+field(actorType,"goalX").get(a)+","+field(actorType,"goalZ").get(a)
+                        +" until="+field(actorType,"goalUntil").get(a)+" stuck="+field(actorType,"stuckTicks").get(a)
+                        +" wait="+field(actorType,"crowdWait").get(a)+" tick="+tick.getLong(null));
             }
             if (through < count || count > 1 && minGap < (combat ? .599 : .35))
                 throw new AssertionError("crossing: "+through+"/"+count+" gap="+minGap);

@@ -67,7 +67,7 @@ final class CrowdSeatScreen extends UiScreen {
         gridTopY = seatCard.y() + cardPadTop;
         hotbarY = gridTopY + 3 * stride + 5;
 
-        configured = CrowdSeat.configuredBlocks();
+        configured = seatIds();
         page = Math.min(page, lastPage());
         int navH = Math.min(16, Math.max(12, stride - 1));
         previous = addRenderableWidget(new UiButton(seatGridX, hotbarY, 16, navH, "",
@@ -79,11 +79,25 @@ final class CrowdSeatScreen extends UiScreen {
         int valH = Math.min(16, Math.max(12, footerInner.h()));
         int valY = footerInner.y() + (footerInner.h() - valH) / 2;
         addRenderableWidget(new UiValue(footerInner.right() - SUFFIX_W - VALUE_W, valY, VALUE_W, valH, 0, 100, 5,
-                CrowdSeat::chance,
+                () -> ClientBehavior.remote == null ? CrowdSeat.chance() : ClientBehavior.remote.chance,
                 value -> {
-                    CrowdSeat.setChance((int) value);
-                    WorldSystem.save();
+                    if (ClientBehavior.locked()) return;
+                    if (ClientBehavior.remote == null) CrowdSeat.setChance((int) value);
+                    else ClientBehavior.remote.chance = (int)value;
+                    ClientBehavior.save();
                 }, 0, true));
+    }
+
+    private List<String> seatIds() {
+        return ClientBehavior.remote == null ? CrowdSeat.configuredBlocks() : List.copyOf(ClientBehavior.remote.seats.keySet());
+    }
+
+    private boolean addSeat(BlockItem item) {
+        var block = item.getBlock();
+        if (ClientBehavior.remote == null) return CrowdSeat.add(block);
+        var seats = ClientBehavior.remote.seats;
+        String id = BuiltInRegistries.BLOCK.getKey(block).toString();
+        return seats.size() < 64 && id.length() <= 160 && seats.putIfAbsent(id, CrowdSeat.defaultHeight(block)) == null;
     }
 
     private int lastPage() { return Math.max(0, (configured.size() - 1) / PAGE_SIZE); }
@@ -111,14 +125,15 @@ final class CrowdSeatScreen extends UiScreen {
 
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (super.mouseClicked(x, y, button)) return true;
+        if (ClientBehavior.locked()) return false;
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             int slot = inventoryAt(x, y);
             if (slot < 0) return false;
             if (inventoryStack(slot).getItem() instanceof BlockItem item) {
-                if (CrowdSeat.add(item.getBlock())) {
-                    configured = CrowdSeat.configuredBlocks();
+                if (addSeat(item)) {
+                    configured = seatIds();
                     page = lastPage();
-                    WorldSystem.save();
+                    ClientBehavior.save();
                 }
             }
             return true;
@@ -129,17 +144,24 @@ final class CrowdSeatScreen extends UiScreen {
             if (slot < 0 || index >= configured.size()) return false;
             String id = configured.get(index);
             if (hasShiftDown()) {
-                CrowdSeat.remove(id);
-                configured = CrowdSeat.configuredBlocks();
+                if (ClientBehavior.remote == null) CrowdSeat.remove(id);
+                else ClientBehavior.remote.seats.remove(id);
+                configured = seatIds();
                 page = Math.min(page, lastPage());
-            } else CrowdSeat.toggleHeight(id);
-            WorldSystem.save();
+            } else if (ClientBehavior.remote == null) CrowdSeat.toggleHeight(id);
+            else ClientBehavior.remote.seats.computeIfPresent(id, (k,h) ->
+                    h == CrowdSeat.Height.HALF ? CrowdSeat.Height.FULL : CrowdSeat.Height.HALF);
+            ClientBehavior.save();
             return true;
         }
         return false;
     }
 
     @Override protected void drawContent(GuiGraphics gg, int x, int y, float tick) {
+        if (ClientBehavior.remote != null) {
+            configured = seatIds();
+            page = Math.min(page, lastPage());
+        }
         UiKit.sectionCard(gg, seatCard, accent);
         UiKit.sectionCard(gg, invCard, -1);
         UiKit.sectionCard(gg, footerCard, -1);
@@ -199,7 +221,7 @@ final class CrowdSeatScreen extends UiScreen {
             var stack = seatStack(id);
             if (stack.isEmpty()) gg.renderTooltip(font, Component.literal(id), x, y);
             else gg.renderComponentTooltip(font, List.of(stack.getHoverName(),
-                    Component.literal(tr(CrowdSeat.height(id) == CrowdSeat.Height.HALF ? "seat.half_height" : "seat.full_height"))
+                    Component.literal(tr((ClientBehavior.remote == null ? CrowdSeat.height(id) : ClientBehavior.remote.seats.get(id)) == CrowdSeat.Height.HALF ? "seat.half_height" : "seat.full_height"))
                             .withStyle(net.minecraft.ChatFormatting.GRAY),
                     Component.literal(tr("seat.remove_tip")).withStyle(net.minecraft.ChatFormatting.DARK_GRAY)), x, y);
             return;

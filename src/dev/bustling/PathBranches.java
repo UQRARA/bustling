@@ -446,7 +446,7 @@ final class PathBranches {
         }
     }
 
-    private record Near(Road road, double x, double z, double distance) {}
+    private record Near(Road road, double x, double y, double z, double distance) {}
 
     private static final class Network {
         final List<CrowdData.Emitter> rows;
@@ -533,7 +533,7 @@ final class PathBranches {
                     double px = a[0] + dx * t, pz = a[2] + dz * t;
                     double dy = Double.isFinite(y) ? y - (a[1] + (b[1] - a[1]) * t) : 0;
                     double distance = (px - x) * (px - x) + (pz - z) * (pz - z) + dy * dy;
-                    if (result == null || distance < result.distance) result = new Near(road, px, pz, distance);
+                    if (result == null || distance < result.distance) result = new Near(road, px, a[1] + (b[1] - a[1]) * t, pz, distance);
                 }
             }
             return result;
@@ -901,6 +901,28 @@ final class PathBranches {
         if (network.inside(x, z, radius)) return new double[]{x, z};
         Near nearest = network.nearest(x, z);
         return nearest == null ? null : CrowdBounds.project(nearest.road.row, x, z, radius);
+    }
+
+    // Keep the intended deck at stacked intersections, including offset formation slots.
+    static double spawnReference(CrowdData.Emitter row, double x, double y, double z) {
+        if (row == null || DiffuserData.isDiffuser(row)) return y;
+        var network = network(row);
+        Near near = network == null ? null : network.nearest(x, y, z);
+        if (near != null) return near.y;
+        if (!row.isLine()) return LayoutSurface.height(row, x, z);
+        // At crossings of a single folded path the nearest XZ segment alone can be a bridge.
+        var points = NodeGeometry.path(row);
+        double best = Double.POSITIVE_INFINITY, height = y;
+        for (int i=1; i<points.size(); i++) {
+            var a = points.get(i-1);
+            var b = points.get(i);
+            double dx = b[0]-a[0], dz = b[2]-a[2], length = dx*dx + dz*dz;
+            double t = length < 1e-9 ? 0 : Math.clamp(((x-a[0])*dx+(z-a[2])*dz)/length,0,1);
+            double py = a[1]+(b[1]-a[1])*t, ox = x-a[0]-dx*t, oz = z-a[2]-dz*t;
+            double distance = ox*ox+oz*oz+(py-y)*(py-y);
+            if (distance < best) { height = py; best = distance; }
+        }
+        return height;
     }
 
     static List<double[]> nearestLine(CrowdData.Emitter row, double x, double z) {
