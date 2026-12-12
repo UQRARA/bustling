@@ -58,6 +58,7 @@ final class ServerMotionRegression {
     private void advance(int n, int limit) throws ReflectiveOperationException {
         for (int i=0; i<n; i++) {
             tick.setLong(null,tick.getLong(null)+1);
+            ((Map<?,?>)field(ServerCrowdCompute.class,"chairs").get(null)).clear();
             field(ServerCrowdCompute.class,"detoursThisTick").setInt(null,0);
             field(ServerCrowdCompute.class,"detourNanosLeft").setLong(null,4_000_000L);
             step.invoke(null,level,group,roads,List.of(),0L,.05,List.of(player),limit);
@@ -126,6 +127,67 @@ final class ServerMotionRegression {
         if (escape.escaping(70)) throw new AssertionError("stale escape after inactivity");
         for (int t=71; t<200; t++) if (escape.sample(t,0,(t-70)*.05,0))
             throw new AssertionError("normal progress activated escape");
+    }
+
+    void points() throws ReflectiveOperationException {
+        var rule = field(ServerCrowdCompute.class,"behavior");
+        var previous = rule.get(null);
+        road.dim = "minecraft:overworld";
+        road.count = 10;
+        var point = InfoPoints.create(road.dim,new net.minecraft.world.phys.Vec3(9.5,90,9.2));
+        point.pointType = InfoPoints.Type.INTEREST.key();
+        point.pointRadius = 8.0;
+        point.pointWeight = 1.0;
+        var rules = new BehaviorRules();
+        rules.standingPercent = 100;
+        rule.set(null,BehaviorRules.parse(rules.encode()));
+        try {
+            advance(24,1);
+            if (Math.abs(x()-14.5)>.001) throw new AssertionError("standing moved "+x());
+            var rows = List.of(road,point);
+            PathBranches.enterServerScope(rows,701);
+            PointInfluence.refresh(null,701);
+            advance(85,1);
+            if (x() > 12 || !((PointInfluence.Visit)field(actorType,"visit").get(actor)).staying())
+                throw new AssertionError("interest did not hold "+x());
+            point.pointType = InfoPoints.Type.AVERSION.key();
+            point.pointRadius = 4.0;
+            PathBranches.enterServerScope(rows,702);
+            PointInfluence.refresh(null,702);
+            double near = x();
+            advance(28,1);
+            if (x() < near+.65) throw new AssertionError("no outward escape "+x());
+        } finally {
+            PointInfluence.clearServer();
+            PointCoverage.clearServer();
+            PathBranches.exitServerScope();
+            rule.set(null,previous);
+        }
+    }
+
+    void sleeping() throws ReflectiveOperationException {
+        var pos = new BlockPos(13,90,9);
+        var before = level.getDayTime();
+        try {
+            level.setDayTime(18000);
+            var bed = Blocks.RED_BED.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING,net.minecraft.core.Direction.WEST);
+            level.setBlock(pos,bed,2);
+            level.setBlock(pos.west(),bed.setValue(net.minecraft.world.level.block.BedBlock.PART,
+                    net.minecraft.world.level.block.state.properties.BedPart.HEAD),2);
+            LevelNavigation.invalidateCaches();
+            if (CrowdBed.spot(level,pos)==null) throw new AssertionError("invalid test bed");
+            advance(20,1);
+            var state = field(actorType,"bed");
+            if (state.get(actor)==null) throw new AssertionError("missed bed x="+x());
+            level.setDayTime(6000);
+            advance(1,1);
+            if (state.get(actor)!=null || x()<14.3) throw new AssertionError("daylight exit x="+x());
+        } finally {
+            level.setDayTime(before);
+            level.setBlockAndUpdate(pos,Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(pos.west(),Blocks.AIR.defaultBlockState());
+            LevelNavigation.invalidateCaches();
+        }
     }
 
     void behavior() throws ReflectiveOperationException {

@@ -12,15 +12,16 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
-/** Client-only crowd controls, organized into three tabs. */
+/** Client-only crowd controls, with two tabs and a side-gear compatibility view. */
 public final class WorldScreen extends UiScreen {
     private static final int W = FRAME_W, H = FRAME_H;
     private static final SystemToast.SystemToastId VIEW_ACTIVITY_NOTICE = new SystemToast.SystemToastId();
     private static final ResourceLocation TEX_HARDWARE = ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/world_hardware.png");
-    private static int page;
+    private static int lastTab;
+    private int page = lastTab;
 
     private final Screen parent;
-    private UiButton coreTab, visualsTab, supportTab;
+    private UiButton coreTab, visualsTab, detailButton;
     private final ModSupportTab support = new ModSupportTab();
     private UiButton systemButton, shadowButton, activityButton, originalButton, avoidButton, pushButton;
     private UiButton environmentButton, environmentConfigButton, footstepsButton, equipmentButton;
@@ -83,7 +84,7 @@ public final class WorldScreen extends UiScreen {
             int hitGear = hitLeftGear(x, y);
             if (hitGear == 0) { switchPage(0); ToolSounds.gear(); return true; }
             if (hitGear == 1) { switchPage(1); ToolSounds.gear(); return true; }
-            if (hitGear == 2) { switchPage(2); ToolSounds.gear(); return true; }
+            if (hitGear == 2) { switchPage(page == 2 ? lastTab : 2); ToolSounds.gear(); return true; }
             if (overRightLever(x, y)) {
                 cancelFocusedValue();
                 WorldSystem.setEnabled(!WorldSystem.enabled);
@@ -147,7 +148,7 @@ public final class WorldScreen extends UiScreen {
         int tabH = compact ? 14 : UiMetrics.TAB_H;
         UiRect tabBar = area.topSlice(tabH);
         area = area.trimTop(tabH, compact ? 3 : 5);
-        UiRect[] tabCols = tabBar.columns(3, UiMetrics.GAP);
+        UiRect[] tabCols = tabBar.columns(2, UiMetrics.GAP);
 
         coreTab = addRenderableWidget(new UiButton(tabCols[0].x(), tabCols[0].y(), tabCols[0].w(), tabCols[0].h(),
                 tr("world.tab_core"), UiIcons.WORLD_ACTIVE, UiButton.Style.TAB, () -> switchPage(0))
@@ -156,9 +157,7 @@ public final class WorldScreen extends UiScreen {
                 tr("world.tab_visuals"), UiIcons.WORLD_BEHAVIOR, UiButton.Style.TAB, () -> switchPage(1))
                 .accent(accent).tip(tr("world.tab_visuals_tip")));
 
-        supportTab = addRenderableWidget(new UiButton(tabCols[2].x(), tabCols[2].y(), tabCols[2].w(), tabCols[2].h(),
-                tr("world.support_bookmark_tip"), UiIcons.ACT_FOLDER, UiButton.Style.TAB, () -> switchPage(2))
-                .accent(accent).tip(tr("world.support_title")));
+        detailButton = null;
         showFooter = area.h() >= 116;
         if (showFooter) {
             UiRect footerArea = area.bottomSlice(30);
@@ -188,6 +187,8 @@ public final class WorldScreen extends UiScreen {
                         }));
             }
             presetNameX = firstPresetX + PerformancePreset.values().length * presetStep + 4;
+            int w = Math.min(91, presetBand.right() - presetNameX);
+            if (w >= 46) detailButton = detail(presetBand.right() - w, presetBand.y(), w, presetBand.h());
         } else {
             footerRule = UiRect.EMPTY;
             presetBand = UiRect.EMPTY;
@@ -224,7 +225,12 @@ public final class WorldScreen extends UiScreen {
                 1, WorldSystem.MAX_ACTIVE_RADIUS, 1, () -> WorldSystem.activeRadius, this::setActiveRadius, tr("world.radius_tip"));
 
         standingValue = value(leftRows[2], compactFieldWidth,
-                0, 100, 5, () -> WorldSystem.effectiveStandingFraction() * 100, v -> WorldSystem.setStandingFraction(v / 100.0),
+                0, 100, 5, () -> ClientBehavior.remote == null ? WorldSystem.effectiveStandingFraction() * 100 : ClientBehavior.remote.standingPercent,
+                v -> {
+                    if (ClientBehavior.locked()) return;
+                    if (ClientBehavior.remote == null) WorldSystem.setStandingFraction(v / 100.0);
+                    else { ClientBehavior.remote.standingPercent = (int)Math.round(v); ClientBehavior.save(); }
+                },
                 tr("world.idle_tip"));
         totalValue = value(rightRows[2], fieldWidth,
                 0, 1000000, 16, () -> WorldSystem.maxTotal, v -> WorldSystem.setMaxTotal((int) Math.round(v)), tr("world.cap_tip"));
@@ -270,9 +276,22 @@ public final class WorldScreen extends UiScreen {
         serverComputeButton = row(rightRows[4], tr("world.server_compute"),
                 UiIcons.WORLD_CPU, this::confirmToggleServerCompute, tr("world.server_compute_tip"));
 
+        if (detailButton == null) detailButton = detail(leftRows[4].x(),leftRows[4].y(),leftRows[4].w(),rowHeight);
         displayedEnvironmentPercent = -1;
         updateTabVisibility();
         syncLocks();
+    }
+
+    private UiButton detail(int x, int y, int width, int height) {
+        return addRenderableWidget(new UiButton(x,y,width,height,detailLabel(),-1,UiButton.Style.BUTTON, () -> {
+            WorldSystem.detailRange = switch (WorldSystem.detailRange) { case 0 -> 32; case 32 -> 16; default -> 0; };
+            WorldSystem.save();
+            detailButton.setLabel(detailLabel());
+        }).accent(accent).tip(tr("world.detail_tip")));
+    }
+
+    private String detailLabel() {
+        return tr("world.detail_" + WorldSystem.detailRange);
     }
 
     private void switchPage(int target) {
@@ -280,6 +299,7 @@ public final class WorldScreen extends UiScreen {
         cancelFocusedValue();
         setFocused(null);
         page = target;
+        if (page != 2) lastTab = page;
         updateTabVisibility();
     }
 
@@ -287,8 +307,8 @@ public final class WorldScreen extends UiScreen {
         boolean core = page == 0;
         if (coreTab != null) coreTab.setSelected(core);
         if (visualsTab != null) visualsTab.setSelected(page == 1);
-        supportTab.setSelected(page == 2);
 
+        detailButton.visible = showFooter && detailButton.getY() == presetBand.y() || core;
         systemButton.visible = core;
         originalButton.visible = core;
         activityButton.visible = core;
@@ -357,6 +377,11 @@ public final class WorldScreen extends UiScreen {
         if (radiusValue == null) return;
         boolean locked = WorldSystem.performancePreset() != null;
         String presetReason = tr("world.preset_lock");
+        if (detailButton != null) {
+            detailButton.lock(locked, presetReason);
+            String label = detailLabel();
+            if (!detailButton.getMessage().getString().equals(label)) detailButton.setLabel(label);
+        }
         systemButton.lock(false, presetReason);
         shadowButton.lock(locked, presetReason);
         activityButton.lock(locked, presetReason);
@@ -373,7 +398,8 @@ public final class WorldScreen extends UiScreen {
         budgetValue.lock(locked || !WorldSystem.activeEnabled, activeReason);
         String countReason = locked ? presetReason : tr("world.original_locked");
         totalValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
-        standingValue.lock(locked || WorldSystem.useEmitterCounts, countReason);
+        standingValue.lock(WorldSystem.serverComputeActive ? ClientBehavior.locked() : locked || WorldSystem.useEmitterCounts,
+                WorldSystem.serverComputeActive ? tr("world.behavior_permission") : countReason);
         ragdollButton.tip(tr(WorldSystem.localWorld ? "world.ragdoll_local_tip" : "world.ragdoll_tip"));
         ragdollButton.lock(!WorldSystem.localWorld && (!WorldSystem.serverComputeActive || !WorldSystem.mayManageRagdolls),
                 tr(WorldSystem.serverComputeActive ? "world.ragdoll_permission" : "world.ragdoll_sync_required"));
@@ -441,7 +467,7 @@ public final class WorldScreen extends UiScreen {
         }
 
         if (page == 0) {
-            drawStatus(gg, leftRows[4], tr("world.compute_source"),
+            if (showFooter && detailButton.getY() == presetBand.y()) drawStatus(gg, leftRows[4], tr("world.compute_source"),
                     tr(WorldSystem.serverComputeActive ? "world.compute_server" : "world.compute_client"),
                     WorldSystem.serverComputeActive ? 0x93ceaa : accent);
             drawStatus(gg, rightRows[4], tr("world.crowd_mode"),
@@ -463,7 +489,7 @@ public final class WorldScreen extends UiScreen {
             PerformancePreset preset = WorldSystem.performancePreset();
             String presetLabel = preset == null ? tr("world.preset_custom") : tr("world.preset_" + preset.key());
             int presetColor = preset == null ? UiTheme.dim : (0xff000000 | preset.color);
-            int maxPresetNameW = plannerLeftX - presetNameX - 6;
+            int maxPresetNameW = (detailButton.getY() == presetBand.y() ? detailButton.getX() : plannerLeftX) - presetNameX - 5;
             if (maxPresetNameW >= 18) {
                 UiKit.text(gg, UiKit.ellipsis(font, presetLabel, maxPresetNameW), presetNameX, presetBand.y() + 3, presetColor);
             }

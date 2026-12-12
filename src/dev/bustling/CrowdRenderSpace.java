@@ -50,7 +50,7 @@ final class CrowdRenderSpace {
 
     static void groundShadow(Minecraft mc, PoseStack pose, MultiBufferSource buffers, double x, double y, double z,
                              float size, float partial) {
-        if (!WorldSystem.shadows) return;
+        if (!WorldSystem.shadows || CrowdRenderRange.distant(x,y,z)) return;
         if (frame == null) {
             RenderPolicy.groundShadow(mc, pose, buffers, x, y, z, size, partial);
             return;

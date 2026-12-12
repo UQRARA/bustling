@@ -37,7 +37,8 @@ final class CrowdSyncTracker {
         for (var a : actors) {
             var old = sent.get(a.index());
             boolean urgent = a.hurt() != old.hurt() || a.aggro() != old.aggro()
-                    || a.aggroTarget() != old.aggroTarget() || (a.speed() == 0) != (old.speed() == 0);
+                    || a.aggroTarget() != old.aggroTarget() || (a.speed() == 0) != (old.speed() == 0)
+                    || (a.speed() < 0 || old.speed() < 0) && a.speed() != old.speed();
             if (!urgent) {
                 double dx = a.x() - px, dy = a.y() - py, dz = a.z() - pz;
                 if (dx*dx + dy*dy + dz*dz > 36*36 && ((tick + a.index()) & 1) != 0) continue;

@@ -184,7 +184,7 @@ public record ItemStack(Item item) {
     public Item getItem() { return item; }
 }
 ''',
-'net.minecraft.world.level.Level': 'public class Level {}',
+'net.minecraft.world.level.Level': 'public class Level { public net.minecraft.resources.ResourceKey<Level> dimension() { throw new UnsupportedOperationException(); } }',
 'net.minecraft.world.level.block.state.BlockState': '''
 import net.minecraft.world.level.block.Block;
 public record BlockState(Block block) { public boolean is(Block value) { return block == value; } }

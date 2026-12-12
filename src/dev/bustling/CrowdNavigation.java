@@ -807,8 +807,8 @@ public final class CrowdNavigation {
         NEIGHBORS.clear();
         CrowdFlow.clear();
         CrowdWater.clear();
-        SableObstacles.clear();
-        CreateObstacles.clear();
+        SableObstacles.CLIENT.clear();
+        CreateObstacles.CLIENT.clear();
         geometryGroup = null;
         domain = null;
         world = null;
@@ -886,7 +886,7 @@ public final class CrowdNavigation {
         OPEN_COLUMNS.clear();
         CrowdGround.clear();
         CrowdBarrier.clear();
-        SableObstacles.begin(level);
+        SableObstacles.CLIENT.begin(level);
         SPACING.clear();
         WALKERS.clear();
         NEIGHBORS.clear();
@@ -1082,22 +1082,22 @@ public final class CrowdNavigation {
 
     private static boolean blockedByStructures(double x, double y, double z, double nx, double ny, double nz,
                                           double radius, double height) {
-        boolean create = plotFrame == null && CreateObstacles.hasNearbyStructures();
-        boolean sable = SableObstacles.enabled();
+        boolean create = plotFrame == null && CreateObstacles.CLIENT.hasNearbyStructures();
+        boolean sable = SableObstacles.CLIENT.enabled();
         if (!create && !sable) return false;
         AABB body = bodyBox(x, y, z, radius, height);
-        return create && CreateObstacles.blocks(body, nx - x, ny - y, nz - z)
-                || sable && SableObstacles.blocks(ownStructure(), plotFrame, body, nx - x, ny - y, nz - z);
+        return create && CreateObstacles.CLIENT.blocks(body, nx - x, ny - y, nz - z)
+                || sable && SableObstacles.CLIENT.blocks(ownStructure(), plotFrame, body, nx - x, ny - y, nz - z);
     }
 
     private static boolean canSteer(double x, double y, double z, double radius, double height) {
         if (WorldSystem.avoidBlocks || InvertedZones.nearby(domain, x, y, z, radius + 2.0)) return true;
-        boolean create = plotFrame == null && CreateObstacles.hasNearbyStructures();
-        boolean sable = SableObstacles.enabled();
+        boolean create = plotFrame == null && CreateObstacles.CLIENT.hasNearbyStructures();
+        boolean sable = SableObstacles.CLIENT.enabled();
         if (!create && !sable) return false;
         var range = bodyBox(x, y, z, radius, height).inflate(1);
-        return create && CreateObstacles.nearby(range)
-                || sable && SableObstacles.nearby(ownStructure(), plotFrame, range);
+        return create && CreateObstacles.CLIENT.nearby(range)
+                || sable && SableObstacles.CLIENT.nearby(ownStructure(), plotFrame, range);
     }
     private static double landFloor(double x,double y,double z,double r,double h,boolean ground,double climb){
         if(!ground)return clear(x,y,z,r,h)?y:Double.NaN;
@@ -1212,7 +1212,7 @@ public final class CrowdNavigation {
 
     private static double trace(double x,double y,double z,double tx,double tz,double r,double h,boolean ground,Agent capture,
                                 boolean avoiding){
-        SableObstacles.startSweep();
+        SableObstacles.CLIENT.startSweep();
         ground |= hasGroundFilter(domain);
         if(capture!=null)capture.scratchCount=0;
         if (InvertedZones.blocksStep(domain, x, y, z, tx, tz, r)) return Double.NaN;
@@ -1406,7 +1406,7 @@ public final class CrowdNavigation {
         double time = tick / 20.0;
         Vec3 camera = mc.gameRenderer.getMainCamera().isInitialized()
                 ? mc.gameRenderer.getMainCamera().getPosition() : mc.player.getEyePosition();
-        CreateObstacles.begin(mc.level, camera, simulationTick);
+        CreateObstacles.CLIENT.begin(mc.level, camera, simulationTick, WorldSystem.activeRadius, WorldSystem.isCompatDisabled("create"));
         refreshBounds(mc.level);
         PointInfluence.refresh(mc.level, boundsRevision);
         InvertedZones.refresh(mc.level, boundsRevision);
@@ -2149,10 +2149,10 @@ public final class CrowdNavigation {
             a.active=true;
             display(a,time);boolean finishing=(a.stepMotion || a.shovedAt >= tick - 3) && motionPending(a,time);
             double r=radius(g),h=height(g);
-            var standingThreat = a.standing && e.subLevel == null && SableObstacles.enabled()
-                    ? SableObstacles.approaching(bodyBox(a.renderX, a.renderY, a.renderZ, r, h)) : null;
-            var createThreat = plotFrame == null && CreateObstacles.hasNearbyStructures()
-                    ? CreateObstacles.threat(bodyBox(a.renderX, a.renderY, a.renderZ, r, h)) : null;
+            var standingThreat = a.standing && e.subLevel == null && SableObstacles.CLIENT.enabled()
+                    ? SableObstacles.CLIENT.approaching(bodyBox(a.renderX, a.renderY, a.renderZ, r, h)) : null;
+            var createThreat = plotFrame == null && CreateObstacles.CLIENT.hasNearbyStructures()
+                    ? CreateObstacles.CLIENT.threat(bodyBox(a.renderX, a.renderY, a.renderZ, r, h)) : null;
             int period = a.standing && a.pointRecoveryUntil < tick && a.escapingPoint == null
                     && !a.pointVisit.activeForStanding(tick) && !a.falling && !(a.floating && a.stepMotion) ? 10 : 2;
             boolean nearFear = WorldSystem.ragdollCombat && !isAggroed(a, tick) && fearHook != null
@@ -2252,7 +2252,7 @@ public final class CrowdNavigation {
                         }
                         boolean insideStructure = blockedByStructures(a.x, a.y, a.z, a.x, a.y, a.z, r, h);
                         var threat = e.subLevel == null && !a.standing
-                                ? SableObstacles.approaching(bodyBox(a.x, a.y, a.z, r, h)) : standingThreat;
+                                ? SableObstacles.CLIENT.approaching(bodyBox(a.x, a.y, a.z, r, h)) : standingThreat;
                         var invertedZone = InvertedZones.zoneAt(e, a.x, a.y, a.z, r);
                         boolean madeRoom = createThreat != null && avoidCreate(e, a, createThreat, time, dt)
                                 || threat != null && avoidStructure(e, a, threat, r, h, time, dt);
@@ -3087,10 +3087,10 @@ public final class CrowdNavigation {
     }
 
     private static boolean formationNeedsRoom(Group group, Formation team, int members) {
-        if (!CreateObstacles.hasNearbyStructures()) return false;
+        if (!CreateObstacles.CLIENT.hasNearbyStructures()) return false;
         for (int i = 0; i < members; i++) {
             var actor = group.agents.get(team.members[i]);
-            if (actor != null && CreateObstacles.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) != null) return true;
+            if (actor != null && CreateObstacles.CLIENT.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) != null) return true;
         }
         return false;
     }
@@ -3726,8 +3726,8 @@ public final class CrowdNavigation {
         for (int i = 0; i < members; i++) {
             var actor = group.agents.get(team.members[i]);
             if (actor == null) continue;
-            var threat = plotFrame == null && CreateObstacles.hasNearbyStructures()
-                    ? CreateObstacles.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) : null;
+            var threat = plotFrame == null && CreateObstacles.CLIENT.hasNearbyStructures()
+                    ? CreateObstacles.CLIENT.threat(bodyBox(actor.x, actor.y, actor.z, actor.body.radius, actor.body.height)) : null;
             actor.formationEvading = threat != null;
             if (!actor.formationEvading) continue;
             escaping = true;
@@ -4993,7 +4993,7 @@ public final class CrowdNavigation {
         }
         double step = speed * dt;
         if (a.bypass != null) {
-            var hull = SableObstacles.find(a.bypass.id(), ownStructure(), plotFrame, bodyBox(a.x, y, a.z, r, h).inflate(6));
+            var hull = SableObstacles.CLIENT.find(a.bypass.id(), ownStructure(), plotFrame, bodyBox(a.x, y, a.z, r, h).inflate(6));
             if (hull != null && followStructure(e, a, hull, a.bypass, r, h, time, dt, step)) return;
             a.bypass = null;
         }
@@ -5056,7 +5056,7 @@ public final class CrowdNavigation {
                 if (!e.isLine()) PathBranches.moved(e, a.flow, nx, nz, distance);
                 return;
             }
-            var blocker = SableObstacles.blocker();
+            var blocker = SableObstacles.CLIENT.blocker();
             if (blockingStructure == null) blockingStructure = blocker;
             if (remainingQueries() == 0 && !flat(a.x, y, a.z, nx, nz, r, h, false)) break;
         }
@@ -5610,7 +5610,14 @@ public final class CrowdNavigation {
         display(a, time);
         SyncedActor old = a.externalSample;
         a.externalSample = sample;
-        boolean changedSeat = (old != null && old.speed() == CrowdSeat.SITTING) != sitting;
+        boolean sleeping = sample.speed() == CrowdSeat.SLEEPING;
+        boolean changedSeat = (old != null && old.speed() == CrowdSeat.SITTING) != sitting
+                || (old != null && old.speed() == CrowdSeat.SLEEPING) != sleeping;
+        if (sleeping) {
+            if (changedSeat) a.sleepingAt = tick + (old == null ? 0 : 5);
+            a.sleepingUntil = Long.MAX_VALUE;
+            a.runEffort = 0;
+        } else a.sleepingUntil = 0;
         if (sitting) {
             if (changedSeat) a.sittingAt = tick + (old == null ? 0 : 4);
             a.sittingUntil = Long.MAX_VALUE;

@@ -71,7 +71,7 @@ final class SablePlots {
 
     private SablePlots() {}
 
-    static boolean available() { return Api.INSTANCE != null && !clientCompatDisabled.test("sable"); }
+    static boolean available() { return Api.INSTANCE != null && (PathBranches.inServerScope() || !clientCompatDisabled.test("sable")); }
     static boolean collisionAvailable() { return available() && Queries.INSTANCE != null; }
 
     static UUID plotAt(Level level, double x, double z) {

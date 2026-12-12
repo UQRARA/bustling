@@ -586,8 +586,8 @@ public final class CrowdRagdolls {
 
     private static void sweepSableCollisions(Minecraft mc) {
         if (mc.level == null) return;
-        if (!SableObstacles.enabled()) SableObstacles.begin(mc.level);
-        if (!SableObstacles.enabled()) return;
+        if (!SableObstacles.CLIENT.enabled()) SableObstacles.CLIENT.begin(mc.level);
+        if (!SableObstacles.CLIENT.enabled()) return;
         long now = mc.level.getGameTime();
         SABLE_COOLDOWN.entrySet().removeIf(e -> now - e.getValue() >= 12);
 
@@ -600,7 +600,7 @@ public final class CrowdRagdolls {
             double r = a.radius() + 0.12;
             AABB box = new AABB(a.x() - r, a.y(), a.z() - r, a.x() + r, a.y() + a.height(), a.z() + r);
             SablePlots.Frame space = a.emitter().subLevel == null ? null : SablePlots.frame(mc.level, a.emitter(), false);
-            SableObstacles.CollisionHit col = SableObstacles.highSpeedHit(a.emitter().subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
+            SableObstacles.CollisionHit col = SableObstacles.CLIENT.highSpeedHit(a.emitter().subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
             if (col == null) continue;
             SABLE_COOLDOWN.put(key, now);
             double speedBps = col.speedPerTick() * 20.0;
@@ -630,7 +630,7 @@ public final class CrowdRagdolls {
             AABB box = new AABB(r.x[N_CHEST] - 0.35, r.y[N_PELVIS] - 0.2, r.z[N_CHEST] - 0.35,
                     r.x[N_CHEST] + 0.35, r.y[N_CHEST] + 0.45, r.z[N_CHEST] + 0.35);
             SablePlots.Frame space = r.emitter.subLevel == null ? null : SablePlots.frame(mc.level, r.emitter, false);
-            SableObstacles.CollisionHit col = SableObstacles.highSpeedHit(r.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
+            SableObstacles.CollisionHit col = SableObstacles.CLIENT.highSpeedHit(r.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
             if (col == null) continue;
             SABLE_COOLDOWN.put(key, now);
             double speedBps = col.speedPerTick() * 20.0;
@@ -652,7 +652,7 @@ public final class CrowdRagdolls {
             if (prevTick != null && now - prevTick < 12) continue;
             AABB box = new AABB(p.x - p.radius, p.y, p.z - p.radius, p.x + p.radius, p.y + Math.max(0.6f, p.height * 0.6f), p.z + p.radius);
             SablePlots.Frame space = p.emitter.subLevel == null ? null : SablePlots.frame(mc.level, p.emitter, false);
-            SableObstacles.CollisionHit col = SableObstacles.highSpeedHit(p.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
+            SableObstacles.CollisionHit col = SableObstacles.CLIENT.highSpeedHit(p.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
             if (col == null) continue;
             SABLE_COOLDOWN.put(key, now);
             double speedBps = col.speedPerTick() * 20.0;
@@ -2178,7 +2178,7 @@ public final class CrowdRagdolls {
             if (mc.screen == null && ToolAim.holdingTool() && RenderPolicy.allowToolRender()) {
                 long t0 = System.nanoTime();
                 renderRegionOverheadBadges(mc, pose, cam, buffers);
-                ModPerfHud.addGpuRenderNs(System.nanoTime() - t0);
+                ModPerfHud.addRenderNs(System.nanoTime() - t0);
             }
             return;
         }
@@ -2229,7 +2229,7 @@ public final class CrowdRagdolls {
         }
         renderMuzzleFlashes(mc, pose, cam, buffers);
         } finally {
-            ModPerfHud.addGpuRenderNs(System.nanoTime() - t0);
+            ModPerfHud.addRenderNs(System.nanoTime() - t0);
         }
     }
 

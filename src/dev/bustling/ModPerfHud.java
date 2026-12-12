@@ -27,13 +27,13 @@ final class ModPerfHud {
 
     private static long windowStartNs;
     private static long cpuTickAccumNs;
-    private static long gpuRenderAccumNs;
+    private static long renderAccumNs;
     private static int tickSamples;
     private static int frameSamples;
 
     private static double cpuPercent;
     private static double cpuMsPerTick;
-    private static double gpuMsPerFrame;
+    private static double renderMsPerFrame;
     private static int fpsCurrent;
     private static int fpsAvg;
     private static int fpsLow;
@@ -57,7 +57,7 @@ final class ModPerfHud {
             frameIdx = 0;
             frameFilled = 0;
             cpuTickAccumNs = 0;
-            gpuRenderAccumNs = 0;
+            renderAccumNs = 0;
             tickSamples = 0;
             frameSamples = 0;
             sampleMetrics(now);
@@ -71,12 +71,12 @@ final class ModPerfHud {
         frameIdx = 0;
         frameFilled = 0;
         cpuTickAccumNs = 0;
-        gpuRenderAccumNs = 0;
+        renderAccumNs = 0;
         tickSamples = 0;
         frameSamples = 0;
         cpuPercent = 0;
         cpuMsPerTick = 0;
-        gpuMsPerFrame = 0;
+        renderMsPerFrame = 0;
     }
 
     static void clearAll() {
@@ -91,15 +91,16 @@ final class ModPerfHud {
         tickSamples++;
     }
 
-    static void addGpuRenderNs(long ns) {
+    static void addRenderNs(long ns) {
         if (!visible || ns <= 0) return;
-        gpuRenderAccumNs += ns;
-        frameSamples++;
+        renderAccumNs += ns;
     }
 
     static void onRenderGui(RenderGuiEvent.Post event) {
         if (!visible) return;
         long now = System.nanoTime();
+        // Several render passes can contribute time to the same displayed frame.
+        frameSamples++;
         recordFrame(now);
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen == null && !mc.options.hideGui) {
@@ -128,14 +129,14 @@ final class ModPerfHud {
 
     private static void sampleMetrics(long now) {
         long elapsedNs = Math.max(1_000_000L, now - windowStartNs);
-        long totalBustlingNs = cpuTickAccumNs + gpuRenderAccumNs;
+        long totalBustlingNs = cpuTickAccumNs + renderAccumNs;
         cpuPercent = Math.clamp((totalBustlingNs / (double) elapsedNs) * 100.0, 0.0, 100.0);
         cpuMsPerTick = tickSamples > 0 ? (cpuTickAccumNs / 1_000_000.0) / tickSamples : 0.0;
-        gpuMsPerFrame = frameSamples > 0 ? (gpuRenderAccumNs / 1_000_000.0) / frameSamples : 0.0;
+        renderMsPerFrame = frameSamples > 0 ? (renderAccumNs / 1_000_000.0) / frameSamples : 0.0;
 
         windowStartNs = now;
         cpuTickAccumNs = 0;
-        gpuRenderAccumNs = 0;
+        renderAccumNs = 0;
         tickSamples = 0;
         frameSamples = 0;
 
@@ -254,7 +255,7 @@ final class ModPerfHud {
         ry += rowH;
 
         drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.gpu"),
-                String.format(Locale.ROOT, "~%.1f MB (%.2fms)", modGpuMb, gpuMsPerFrame),
+                String.format(Locale.ROOT, "~%.1f MB (%.2fms)", modGpuMb, renderMsPerFrame),
                 0xffc8d3e3, 0xffd2b3ff);
         ry += rowH;
 

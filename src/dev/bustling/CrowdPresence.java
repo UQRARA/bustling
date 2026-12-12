@@ -45,7 +45,6 @@ final class CrowdPresence {
     }
 
     static void begin(RenderLevelStageEvent event) {
-        long t0 = System.nanoTime();
         lastVisibleCount = WorldSystem.enabled ? frameVisibleCount : 0;
         frameVisibleCount = 0;
         CrowdRenderSpace.clear();
@@ -64,14 +63,12 @@ final class CrowdPresence {
         frame++;
         if (!WorldSystem.environmentEnabled) {
             VISIBLE.clear();
-            ModPerfHud.addGpuRenderNs(System.nanoTime() - t0);
             return;
         }
         VISIBLE.values().removeIf(actors -> {
             actors.values().removeIf(actor -> actor.frame < frame - 1);
             return actors.isEmpty();
         });
-        ModPerfHud.addGpuRenderNs(System.nanoTime() - t0);
     }
 
     static boolean visible(Frustum camera, AABB bounds, CrowdData.Emitter emitter, CrowdSampler.Ghost actor) {

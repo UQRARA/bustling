@@ -54,6 +54,7 @@ class CrowdWireRegression {
         var rows = List.of(actor(0, -9.997, 1.135f, false, -1),
                 new LayoutPayloads.SyncActor(1, 30000000, 1.1, -29999999, (float)Math.PI-.001f, -1.2f, true, true, 330),
                 actor(3, 4, CrowdSeat.SITTING, false, -1),
+                actor(4, 5, CrowdSeat.SLEEPING, false, -1),
                 actor(304, -135, 20, false, -1));
         var p = new LayoutPayloads.CrowdComputeSync("d","跨区",305,15,false,rows,List.of());
         var q = roundTrip(LayoutPayloads.CrowdComputeSync.CODEC, p, CrowdWireSize.syncPacketWireBytes(p));

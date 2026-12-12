@@ -73,8 +73,8 @@ final class ModSupportTab {
                     if (!modList.isLoaded(entry.modId())) return true;
                     boolean next = WorldSystem.toggleCompat(entry.modId());
                     ToolSounds.step(next);
-                    if ("sable".equals(entry.modId()) && !next) SableObstacles.clear();
-                    if ("create".equals(entry.modId()) && !next) CreateObstacles.clear();
+                    if ("sable".equals(entry.modId()) && !next) SableObstacles.CLIENT.clear();
+                    if ("create".equals(entry.modId()) && !next) CreateObstacles.CLIENT.clear();
                     if ("yes_steve_model".equals(entry.modId()) && !next) YsmClientModels.clearProxies();
                     return true;
                 }

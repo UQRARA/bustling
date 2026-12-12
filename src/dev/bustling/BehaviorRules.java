@@ -13,6 +13,17 @@ import dev.bustling.EnvironmentPopulation.Condition;
 final class BehaviorRules {
     boolean environment = true;
     int chance = 20;
+    int standingPercent;
+
+    static boolean standing(CrowdData.Emitter row, int index, double fraction) {
+        if (fraction <= 0) return false;
+        if (fraction >= 1) return true;
+        long n = (long)(row.id == null ? 0 : row.id.hashCode()) * 7919L + (long)index * 104729L + 0x62DB43A19L;
+        n = (n ^ (n >>> 30)) * -4658895280553007687L;
+        n = (n ^ (n >>> 27)) * -7723592293110705685L;
+        return ((n ^ (n >>> 31)) >>> 11) * 0x1.0p-53 < fraction;
+    }
+
     final Map<String, CrowdSeat.Height> seats = new LinkedHashMap<>();
     final Map<Condition,Integer> percentages = new EnumMap<>(Condition.class);
 
@@ -23,6 +34,7 @@ final class BehaviorRules {
         catch (java.io.IOException ex) { throw new IllegalArgumentException(ex); }
         var r = new BehaviorRules();
         r.environment = Boolean.parseBoolean(p.getProperty("environment", "true"));
+        r.standingPercent = Math.clamp(Integer.parseInt(p.getProperty("standing", "0")), 0, 100);
         r.chance = Math.clamp(Integer.parseInt(p.getProperty("chance", "20")), 0, 100);
         for (var c : Condition.values())
             r.percentages.put(c, Math.clamp(Integer.parseInt(p.getProperty(c.key(), ""+c.defaultPercent)), 0, 100));
@@ -32,6 +44,7 @@ final class BehaviorRules {
 
     String encode() {
         var out = new StringBuilder("environment=").append(environment).append("\nchance=").append(chance).append('\n');
+        out.append("standing=").append(standingPercent).append('\n');
         for (var c : Condition.values()) out.append(c.key()).append('=').append(percent(c)).append('\n');
         for (var h : CrowdSeat.Height.values()) {
             out.append(h.name()).append('=');

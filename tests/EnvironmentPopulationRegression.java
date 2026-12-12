@@ -110,12 +110,12 @@ public final class EnvironmentPopulationRegression {
     private static void presets(boolean reloaded) {
         WorldSystem.load();
         if (reloaded) {
-            require(WorldSystem.performancePreset() == PerformancePreset.QUALITY && WorldSystem.shadows,
+            require(WorldSystem.performancePreset() == PerformancePreset.QUALITY && WorldSystem.detailRange == 0 && WorldSystem.shadows,
                     "selected quality preset survived restart");
             require(WorldSystem.activeRadius == 64 && WorldSystem.visibleRadius == 384 && WorldSystem.maxTotal == 1024 && WorldSystem.navigationBudget == 4,
                     "quality settings applied after load");
             WorldSystem.togglePreset(PerformancePreset.QUALITY);
-            require(WorldSystem.performancePreset() == null && !WorldSystem.avoidPlayers && !WorldSystem.enabled
+            require(WorldSystem.performancePreset() == null && WorldSystem.detailRange == 16 && !WorldSystem.avoidPlayers && !WorldSystem.enabled
                     && WorldSystem.activeRadius == 19 && WorldSystem.visibleRadius == 310 && WorldSystem.maxTotal == 813 && WorldSystem.navigationBudget == 3
                     && WorldSystem.playerRadius == -14, "custom settings restore after restart and retain live interaction radius");
             near(WorldSystem.standingFraction, .27);
@@ -129,15 +129,16 @@ public final class EnvironmentPopulationRegression {
         WorldSystem.maxTotal = 813;
         WorldSystem.navigationBudget = 3;
         WorldSystem.standingFraction = .27;
+        WorldSystem.detailRange = 16;
         WorldSystem.save();
         WorldSystem.togglePreset(PerformancePreset.PERFORMANCE);
         require(WorldSystem.enabled && WorldSystem.avoidPlayers && !WorldSystem.shadows && !WorldSystem.footsteps
-                && WorldSystem.activeRadius == 12 && WorldSystem.visibleRadius == 96 && WorldSystem.maxTotal == 192 && WorldSystem.navigationBudget == 1,
+                && WorldSystem.detailRange == 16 && WorldSystem.activeRadius == 12 && WorldSystem.visibleRadius == 96 && WorldSystem.maxTotal == 192 && WorldSystem.navigationBudget == 1,
                 "performance applies the lowest limits");
         WorldSystem.playerRadius = -14;
         WorldSystem.save();
         WorldSystem.togglePreset(PerformancePreset.BALANCED);
-        require(WorldSystem.activeRadius == 24 && WorldSystem.visibleRadius == 192 && WorldSystem.maxTotal == 512 && WorldSystem.navigationBudget == 2
+        require(WorldSystem.detailRange == 32 && WorldSystem.activeRadius == 24 && WorldSystem.visibleRadius == 192 && WorldSystem.maxTotal == 512 && WorldSystem.navigationBudget == 2
                 && WorldSystem.footsteps && WorldSystem.playerRadius == -14, "balanced applies without changing interaction radius");
         WorldSystem.togglePreset(PerformancePreset.QUALITY);
         WorldSystem.setStandingFraction(.9);

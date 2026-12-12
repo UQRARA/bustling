@@ -32,6 +32,7 @@ public final class CrowdUmbrellas {
     private static ItemStack hiddenItem;
 
     static final class State {
+        boolean simplified;
         final UmbrellaStyle.Motion motion = new UmbrellaStyle.Motion();
         long seen, nextCheck;
         boolean exposed;
@@ -87,6 +88,7 @@ public final class CrowdUmbrellas {
             state.nextCheck = tick + 6 + (seed >>> 48) % 5;
         }
         double time = tick + mc.getTimer().getGameTimeDeltaPartialTick(false);
+        state.simplified = CrowdRenderRange.distant(ghost.x(),ghost.y(),ghost.z());
         state.seen = tick;
         state.motion.target(allowed && state.exposed, time, UmbrellaStyle.delay(seed));
         float progress = state.motion.blend(time);

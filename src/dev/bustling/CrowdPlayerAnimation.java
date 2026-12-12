@@ -16,6 +16,8 @@ final class CrowdPlayerAnimation {
         return transition == null ? (ghost.move() == CrowdSeat.SLEEPING ? 1 : 0) : transition.sleep;
     }
 
+    private static final HeadPose REST = new HeadPose(0,0,0);
+
     static HeadPose headPose(CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
         float movement = ghost.move();
         boolean sitting = movement == CrowdSeat.SITTING;
@@ -106,7 +108,8 @@ final class CrowdPlayerAnimation {
         float land = Math.max(0, 1 - seat - water - sleep);
         float onFoot = Math.max(0, land - ride);
         float breastStroke = -1.7f * swim;
-        boolean active = row == null || CrowdNavigation.activeAnimation(ghost.x(), ghost.y(), ghost.z(), row, ghost);
+        boolean simplified = row != null && CrowdRenderRange.distant(ghost.x(), ghost.y(), ghost.z());
+        boolean active = !simplified && (row == null || CrowdNavigation.activeAnimation(ghost.x(), ghost.y(), ghost.z(), row, ghost));
         boolean inFormation = row != null && CrowdNavigation.inFormation(row, ghost.idx());
         float idleScale = inFormation ? .14f : child ? 1.32f : large ? .45f : .60f;
         double time = active ? CrowdNavigation.animationTime() : 0;
@@ -179,7 +182,7 @@ final class CrowdPlayerAnimation {
         float originalHatX = model.hat.xRot;
         float originalHatY = model.hat.yRot;
         float originalHatZ = model.hat.zRot;
-        HeadPose head = headPose(row, ghost);
+        HeadPose head = simplified ? REST : headPose(row, ghost);
         model.head.xRot = originalHeadX + head.pitch();
         model.head.yRot = head.yaw();
         model.head.zRot = originalHeadZ + head.roll();

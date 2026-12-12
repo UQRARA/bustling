@@ -46,6 +46,7 @@ public final class WorldSystem {
     private static boolean localRagdolls;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
+    static int detailRange = 32; // Zero preserves full detail throughout the visible range.
     public static final double DEFAULT_STANDING_FRACTION = .35;
     public static final int MAX_ACTIVE_RADIUS = 96;
     private static final int CIRCULAR_ACTIVE_RADIUS = 64;
@@ -85,12 +86,12 @@ public final class WorldSystem {
 
     private record Preferences(boolean enabled, boolean useEmitterCounts, boolean shadows, boolean activeEnabled,
                                boolean environmentEnabled, boolean avoidBlocks, boolean avoidPlayers, boolean footsteps,
-                               int maxTotal, int activeRadius, int visibleRadius, int navigationBudget, double standingFraction) {
+                               int maxTotal, int activeRadius, int visibleRadius, int navigationBudget, double standingFraction, int detailRange) {
         static Preferences capture() {
             return new Preferences(WorldSystem.enabled, WorldSystem.useEmitterCounts, WorldSystem.shadows,
                     WorldSystem.activeEnabled, WorldSystem.environmentEnabled, WorldSystem.avoidBlocks, WorldSystem.avoidPlayers,
                     WorldSystem.footsteps, WorldSystem.maxTotal, WorldSystem.activeRadius, WorldSystem.visibleRadius,
-                    WorldSystem.navigationBudget, WorldSystem.standingFraction);
+                    WorldSystem.navigationBudget, WorldSystem.standingFraction, WorldSystem.detailRange);
         }
 
         void apply() {
@@ -107,6 +108,7 @@ public final class WorldSystem {
             WorldSystem.visibleRadius = visibleRadius;
             WorldSystem.navigationBudget = navigationBudget;
             WorldSystem.standingFraction = standingFraction;
+            WorldSystem.detailRange = detailRange;
         }
     }
 
@@ -149,7 +151,7 @@ public final class WorldSystem {
         }
         preset = next;
         new Preferences(true, false, next.shadows, true, true, true, true, next.footsteps,
-                next.count, next.radius, next.visibleRadius, next.budget, next.standing).apply();
+                next.count, next.radius, next.visibleRadius, next.budget, next.standing, next.detailRange).apply();
     }
 
     private static boolean bool(Properties p, String name, boolean fallback) {
@@ -207,6 +209,7 @@ public final class WorldSystem {
                 LayoutFilter.load(p.getProperty("tool.hiddenLayoutTypes", ""));
                 try { standingFraction = Double.parseDouble(p.getProperty("worldSystem.standingFraction", Double.toString(standingFraction))); }
                 catch (NumberFormatException bad) { standingFraction = .35; }
+                detailRange = switch (integer(p, "detailRange", 32)) { case 0 -> 0; case 16 -> 16; default -> 32; };
                 var storedPreset = PerformancePreset.read(p.getProperty("worldSystem.performancePreset", ""));
                 if (storedPreset != null) applyPreset(storedPreset);
             } catch (IOException | IllegalArgumentException bad) {
@@ -296,6 +299,7 @@ public final class WorldSystem {
     /** Restore and persist local defaults in one transaction. */
     public static void resetDefaults() {
         preset = null;
+        detailRange = 32;
         custom = null;
         enabled = true;
         useEmitterCounts = true;
@@ -331,6 +335,7 @@ public final class WorldSystem {
         String text = "# Bustling client-local world panel; restart the client after editing this file.\n"
                 + "# These preferences are never sent to the server.\n"
                 + "# Values below are the retained custom settings. A preset overrides them while selected.\n"
+                + "worldSystem.detailRange=" + stored.detailRange + "\n"
                 + "worldSystem.performancePreset=" + (preset == null ? "custom" : preset.key()) + "\n"
                 + "worldSystem.enabled=" + stored.enabled + "\n"
                 + "# Original-count mode locks global maxTotal and standingFraction overrides.\n"
@@ -417,19 +422,8 @@ public final class WorldSystem {
         return dx * dx + dy * dy + dz * dz <= (double) radius * radius;
     }
 
-    private static long mix(long n) {
-        n = (n ^ (n >>> 30)) * -4658895280553007687L;
-        n = (n ^ (n >>> 27)) * -7723592293110705685L;
-        return n ^ (n >>> 31);
-    }
-
     public static boolean standing(CrowdData.Emitter emitter, int index) {
-        double fraction = effectiveStandingFraction();
-        if (fraction <= 0) return false;
-        if (fraction >= 1) return true;
-        long seed = (long) (emitter.id == null ? 0 : emitter.id.hashCode()) * 7919L
-                + (long) index * 104729L + 0x62DB43A19L;
-        return (mix(seed) >>> 11) * 0x1.0p-53 < fraction;
+        return BehaviorRules.standing(emitter, index, effectiveStandingFraction());
     }
 
     private record Share(CrowdData.Emitter emitter, int count, long remainder) {

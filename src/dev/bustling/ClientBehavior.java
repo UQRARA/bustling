@@ -13,6 +13,7 @@ final class ClientBehavior {
         if (state.unset() && WorldSystem.mayManageRagdolls) {
             var local = new BehaviorRules();
             local.chance = CrowdSeat.chance();
+            local.standingPercent = (int)Math.round(100*WorldSystem.effectiveStandingFraction());
             for (String id : CrowdSeat.configuredBlocks()) local.seats.put(id, CrowdSeat.height(id));
             local.environment = WorldSystem.environmentEnabled;
             for (var c : EnvironmentPopulation.Condition.values()) local.percentages.put(c, WorldSystem.environmentPercent(c));
