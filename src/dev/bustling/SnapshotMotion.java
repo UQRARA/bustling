@@ -8,18 +8,28 @@ final class SnapshotMotion {
 
     void reset() { mean = vx = vz = 0; }
 
-    double update(long previous, long now, double dx, double dz, double speed, double oldSpeed) {
+    double update(double elapsed, double dx, double dz, double speed, double oldSpeed, double remaining) {
         double distance = Math.hypot(dx, dz);
-        double observed = (now - previous) * 1e-9;
-        if (previous == 0 || oldSpeed <= .15 || observed > .65) {
-            mean = 0;
-            observed = distance / Math.max(.15, speed);
+        if (speed <= 0) {
+            reset();
+            return .05;
         }
-        // Backlogged packets can arrive together. Never learn an interval below one simulation tick.
-        observed = Math.clamp(observed, .05, .45);
-        mean = mean == 0 ? observed : mean + .35 * (observed - mean);
-        double duration = speed <= .15 ? .05 : Math.max(mean, observed * .92);
-        double velocity = distance < .001 || speed <= .15 ? 0 : Math.min(speed, distance / duration) / distance;
+        // Measure the interval in the same game clock that consumes the track. In particular
+        // a 400 ms arrival gap at /tick rate 10 represents only 200 ms of playback.
+        double observed = elapsed;
+        if (oldSpeed <= 0 || observed <= 0 || observed > .65) {
+            mean = 0;
+            observed = distance / speed;
+        }
+        observed = Math.clamp(observed, .05, .6);
+        mean = mean == 0 ? observed : mean + .25 * (observed - mean);
+
+        // A packet arriving early still has part of the previous segment to play. A late
+        // packet may already have been partially predicted. Correct the lag gradually
+        // instead of covering either residual in exactly one packet interval.
+        double travel = remaining / speed;
+        double duration = Math.clamp(travel + .2 * (mean - travel), mean * .55, mean * 1.8);
+        double velocity = distance < 1e-6 ? 0 : Math.min(speed, remaining / duration) / distance;
         vx = dx * velocity;
         vz = dz * velocity;
         return duration;

@@ -1,4 +1,11 @@
 {
+  "bustling.world.sync_unavailable": "Crowd sync is unavailable on this server.",
+  "bustling.world.sync_permission": "Requires permission to manage server crowds.",
+  "bustling.world.compute_source": "Simulation",
+  "bustling.world.compute_server": "Server",
+  "bustling.world.compute_client": "Local",
+  "bustling.world.crowd_mode": "Crowd mode",
+  "bustling.world.mode_ghost": "Ghost",
   "bustling.world.server_compute_local": "Singleplayer uses local crowd simulation.",
   "bustling.world.ragdoll_local_tip": "Enable hits, falls, and formation combat in singleplayer.",
   "bustling.world.ragdoll_local_confirm": "Enable ragdoll combat in singleplayer?",

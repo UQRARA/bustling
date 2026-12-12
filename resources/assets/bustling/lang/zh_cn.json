@@ -1,4 +1,11 @@
 {
+  "bustling.world.sync_unavailable": "此服务器未提供人流同步。",
+  "bustling.world.sync_permission": "需要服务器人流管理权限。",
+  "bustling.world.compute_source": "计算端",
+  "bustling.world.compute_server": "服务端",
+  "bustling.world.compute_client": "本地",
+  "bustling.world.crowd_mode": "人流模式",
+  "bustling.world.mode_ghost": "虚影",
   "bustling.world.server_compute_local": "单人世界的人流由本地计算。",
   "bustling.world.ragdoll_local_tip": "在单人世界启用人流受击、倒地和编队战斗。",
   "bustling.world.ragdoll_local_confirm": "在单人世界开启布娃娃模式？",

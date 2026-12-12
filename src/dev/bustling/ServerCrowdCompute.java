@@ -111,6 +111,8 @@ public final class ServerCrowdCompute {
     private static int netPacketsAccum;
     private static int syncActorsAccum;
     private static int metricWindowTicks;
+    private static long metricWindowStartNs;
+    private static final Map<UUID, Boolean> ragdollPermissions = new HashMap<>();
     private static final Map<String, ServerGroup> GROUPS = new HashMap<>();
 
     private record DeathPos(double x, double y, double z) {}
@@ -301,9 +303,14 @@ public final class ServerCrowdCompute {
         if (metricWindowTicks >= 20) {
             lastAvgComputeMs = (tickComputeSumNs / (double) metricWindowTicks) / 1_000_000.0;
             lastPeakComputeMs = tickComputePeakNs / 1_000_000.0;
-            lastNetBytesPerSec = netBytesAccum;
-            lastNetPacketsPerSec = netPacketsAccum;
-            lastSyncActorsPerSec = syncActorsAccum;
+            // A 20-tick window lasts two seconds at 10 TPS. Keep CPU in ms/t,
+            // but report actual traffic per elapsed second even when ticks stall.
+            long now = System.nanoTime();
+            double seconds = Math.max(1, now - metricWindowStartNs) * 1e-9;
+            lastNetBytesPerSec = Math.round(netBytesAccum / seconds);
+            lastNetPacketsPerSec = (int) Math.round(netPacketsAccum / seconds);
+            lastSyncActorsPerSec = (int) Math.round(syncActorsAccum / seconds);
+            metricWindowStartNs = now;
             tickComputeSumNs = 0L;
             tickComputePeakNs = 0L;
             netBytesAccum = 0L;
@@ -349,6 +356,7 @@ public final class ServerCrowdCompute {
         CrowdBarrier.clear();
         LevelNavigation.releaseCache();
         PathBranches.clearServer();
+        ragdollPermissions.clear();
         serverTick = 0;
         rollingMspt = 16.0;
         lastPerfScale = 1.0;
@@ -357,6 +365,11 @@ public final class ServerCrowdCompute {
         lastAllocatedTotal = 0;
         lastActiveGroupCount = 0;
         lastOnlinePlayerCount = 0;
+        resetMetrics();
+    }
+
+    private static void resetMetrics() {
+        metricWindowStartNs = 0;
         rollingComputeMs = 0.0;
         lastAvgComputeMs = 0.0;
         lastPeakComputeMs = 0.0;
@@ -453,8 +466,14 @@ public final class ServerCrowdCompute {
     }
 
     private static void sendRagdollState(ServerPlayer player) {
+        sendRagdollState(player, false);
+    }
+
+    private static void sendRagdollState(ServerPlayer player, boolean permissionChangesOnly) {
         if (player.connection != null && player.connection.hasChannel(LayoutPayloads.RagdollState.TYPE)) {
             boolean allowed = hasPermission(player.createCommandSourceStack()) || player.server.isSingleplayerOwner(player.getGameProfile());
+            Boolean previous = ragdollPermissions.put(player.getUUID(), allowed);
+            if (permissionChangesOnly && previous != null && previous == allowed) return;
             PacketDistributor.sendToPlayer(player, new LayoutPayloads.RagdollState(combatActive(), allowed));
         }
     }
@@ -468,6 +487,7 @@ public final class ServerCrowdCompute {
         if (!next && enabled) {
             notifyAllUnload(server);
         }
+        if (enabled != next) resetMetrics();
         enabled = next;
         if (!next) {
             ragdollsEnabled = false;
@@ -646,6 +666,7 @@ public final class ServerCrowdCompute {
     static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         UUID uid = player.getUUID();
+        ragdollPermissions.remove(uid);
         for (ServerGroup g : GROUPS.values()) {
             g.syncedPlayers.remove(uid);
             g.viewers.remove(uid);
@@ -661,8 +682,13 @@ public final class ServerCrowdCompute {
         }
 
         long tickStartNs = System.nanoTime();
+        if (metricWindowStartNs == 0)
+            metricWindowStartNs = tickStartNs - server.tickRateManager().nanosecondsPerTick();
         try {
         serverTick++;
+        if (serverTick % 20 == 0) {
+            for (var player : server.getPlayerList().getPlayers()) sendRagdollState(player, true);
+        }
         detoursThisTick = 0;
         detourDeadline = tickStartNs + 12_000_000L;
         detourNanosLeft = DETOUR_BUDGET_NS;

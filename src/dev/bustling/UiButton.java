@@ -128,7 +128,7 @@ public class UiButton extends AbstractWidget {
             }
             if (!label.isEmpty()) {
                 int textStart = !this.active || icon >= 0 ? 19 : 5;
-                int rightMargin = this.showLed && this.active ? 13 : 4;
+                int rightMargin = this.showLed ? 13 : 4;
                 int maxW = Math.max(0, this.width - textStart - rightMargin);
                 String drawn = UiKit.ellipsis(Minecraft.getInstance().font, label, maxW);
                 if (!drawn.isEmpty()) {
@@ -136,7 +136,7 @@ public class UiButton extends AbstractWidget {
                             !this.active ? UiTheme.dim : (this.selected ? UiTheme.text : UiTheme.muted));
                 }
             }
-            if (this.showLed && this.active) {
+            if (this.showLed) {
                 UiKit.led(gg, x + this.width - 10, y + (this.height - 6) / 2, this.selected, this.accent);
             }
         }
