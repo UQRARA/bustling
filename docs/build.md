@@ -1,5 +1,20 @@
 # 构建 Bustling
 
+[首页](../README.md) · [使用指南](guide.md)
+
+## 仓库目录
+
+| 目录 | 内容 |
+| --- | --- |
+| [src/dev/bustling](../src/dev/bustling) | 布局编辑、人流模拟、网络同步与客户端界面 |
+| [resources](../resources) | 模组元数据、语言、界面贴图与内置皮肤包 |
+| [Blockbench](../Blockbench) | 工具模型工程与贴图 |
+| [examples](../examples) | 可直接放入配置目录的示例皮肤包 |
+| [tools](../tools) | 覆盖编译、资源校验与打包脚本 |
+| [tests](../tests) | 布局、寻路、数据与工具回归测试 |
+
+## NeoForge 1.21.1 构建步骤
+
 当前源码以 **Bustling 0.1.0-beta.4** 的基础 JAR 提供历史类和资源。覆盖编译使用 Java 21、Python 3、NeoForge 21.1.x 客户端的 `libraries` 目录，以及 `ecj.jar`、`asm.jar`、`asm-tree.jar`。回归检查还需要 `gson.jar`。
 
 1. 从构建依赖 ZIP 解压基础 JAR，放到 `deps/`。该 JAR 的 SHA-256 为 `65cdc71988b4b0efb366c2f227e13dc39097a47d345c679689d32fc9ebd55bb3`。[构建依赖](https://files.catbox.moe/ylx3eg.zip)

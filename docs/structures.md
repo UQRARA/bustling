@@ -29,7 +29,7 @@
     {
       "type": "point",
       "a": [6.5, 1, 2.5],
-      "pointType": "dwell",
+      "pointType": "interest",
       "pointWeight": 0.65,
       "pointRadius": 8
     }
@@ -37,4 +37,4 @@
 }
 ```
 
-数据包放在服务端，`/reload` 后对后续放置和生成生效。结构产生的布局保存在当前世界的 `data/bustling.json` 和编辑日志中，客户端接收布局后自行模拟人流。
+数据包放在服务端，`/reload` 后对后续放置和生成生效。结构产生的布局保存在当前世界的 `data/bustling.json` 和编辑日志中。行人的实时位置由当前计算模式决定。
