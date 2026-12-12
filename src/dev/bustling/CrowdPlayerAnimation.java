@@ -62,6 +62,14 @@ final class CrowdPlayerAnimation {
         float roll = ((float)Math.cos(gait) * (child ? .054f : large ? .020f : .028f) * walk - turn * .06f * walk
                 + swayIdle * (child ? .072f : large ? .022f : .032f) * idleScale * (1 - walk))
                 * land * (1 - sleep);
+        if (transition != null && transition.panic > .01f) {
+            float alarm = transition.panic * land;
+            double scan = CrowdNavigation.animationTime() * (3.35 + .15 * (ghost.idx() & 3)) + phase;
+            // Ease into each glance and pause briefly before looking the other way.
+            yaw += alarm * (.67f + .19f * transition.crouch)
+                    * (float)Math.tanh(1.6 * Math.sin(scan + .55 * Math.sin(scan * .6)));
+            pitch += alarm * (.08f + .10f * (float)Math.sin(scan * .78 + phase));
+        }
         return new HeadPose(pitch, yaw, roll);
     }
 
@@ -182,7 +190,7 @@ final class CrowdPlayerAnimation {
         float originalHatX = model.hat.xRot;
         float originalHatY = model.hat.yRot;
         float originalHatZ = model.hat.zRot;
-        HeadPose head = simplified ? REST : headPose(row, ghost);
+        HeadPose head = simplified && (transition == null || transition.panic < .01f) ? REST : headPose(row, ghost);
         model.head.xRot = originalHeadX + head.pitch();
         model.head.yRot = head.yaw();
         model.head.zRot = originalHeadZ + head.roll();
@@ -193,6 +201,19 @@ final class CrowdPlayerAnimation {
         float roll = (-.11f * turn * (.25f + .75f * walk) + (large ? .018f : .028f) * walk * sway + swayIdle * (child ? .050f : .024f) * idleScale * (1 - walk)) * onFoot;
         double pivot = 1.501 - .751 * water;
 
+        float crouch = transition == null ? 0 : smooth(transition.crouch) * onFoot;
+        float oldBody = model.body.xRot, oldY = model.body.y, oldHead = model.head.y;
+        float oldLeft = model.leftArm.y, oldRight = model.rightArm.y;
+        float oldLZ = model.leftLeg.z, oldRZ = model.rightLeg.z;
+        if (crouch > .001f) {
+            model.body.xRot += .5f * crouch;
+            model.head.y += 4.2f * crouch;
+            model.body.y += 3.2f * crouch;
+            model.leftArm.y += 3.2f * crouch;
+            model.rightArm.y += 3.2f * crouch;
+            model.leftLeg.z += 4f * crouch;
+            model.rightLeg.z += 4f * crouch;
+        }
         pose.pushPose();
         try {
             if (mounted) {
@@ -212,6 +233,13 @@ final class CrowdPlayerAnimation {
             if (!shadow && row != null) CrowdEquipmentRender.player(model, pose, buffers, light, row, ghost, umbrella != null);
             if (umbrella != null) CrowdUmbrellas.draw(model, pose, buffers, light, umbrella);
         } finally {
+            model.body.xRot = oldBody;
+            model.body.y = oldY;
+            model.head.y = oldHead;
+            model.leftArm.y = oldLeft;
+            model.rightArm.y = oldRight;
+            model.leftLeg.z = oldLZ;
+            model.rightLeg.z = oldRZ;
             model.head.xRot = originalHeadX;
             model.head.yRot = originalHeadY;
             model.head.zRot = originalHeadZ;

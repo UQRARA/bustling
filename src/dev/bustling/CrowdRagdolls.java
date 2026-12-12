@@ -136,6 +136,7 @@ public final class CrowdRagdolls {
         final CrowdData.Emitter emitter;
         final int actorIndex;
         final Appearance appearance;
+        final ItemStack[] equipment;
         final float scale;
         final float[] x = new float[NODE_COUNT], y = new float[NODE_COUNT], z = new float[NODE_COUNT];
         final float[] ox = new float[NODE_COUNT], oy = new float[NODE_COUNT], oz = new float[NODE_COUNT];
@@ -154,6 +155,7 @@ public final class CrowdRagdolls {
                 double baseX, double baseY, double baseZ, double vx, double vz, float yaw, boolean fatal) {
             this.emitter = emitter;
             this.actorIndex = actorIndex;
+            this.equipment = CrowdEquipmentRender.snapshot(emitter,actorIndex);
             this.appearance = appearance;
             this.scale = scale;
             this.fatal = fatal;
@@ -196,6 +198,7 @@ public final class CrowdRagdolls {
         final CrowdData.Emitter emitter;
         final int actorIndex;
         final Entity entity;
+        final ItemStack[] equipment;
         final float scale;
         final float height;
         final float radius;
@@ -215,6 +218,7 @@ public final class CrowdRagdolls {
                     double vx, double vy, double vz, float yaw, Vec3 impactDir) {
             this.emitter = emitter;
             this.actorIndex = actorIndex;
+            this.equipment = CrowdEquipmentRender.snapshot(emitter,actorIndex);
             this.entity = entity;
             this.scale = scale;
             this.height = height;
@@ -972,6 +976,8 @@ public final class CrowdRagdolls {
         if (mc.level == null) return -1;
         Entity target = mc.level.getEntity(targetEntityId);
         if (!(target instanceof LivingEntity living) || !living.isAlive()) return -1;
+        Component groupName = CrowdAttribution.group(row, actorIndex);
+        if (groupName == null) return -1;
         Vec3 muzzle = new Vec3(srcX, srcY, srcZ);
         Vec3 targetCenter = new Vec3(living.getX(), living.getY() + living.getBbHeight() * 0.72, living.getZ());
         if (!hasTargetLineOfSight(srcX, srcY, srcZ, targetEntityId)) return -1;
@@ -1069,7 +1075,7 @@ public final class CrowdRagdolls {
                     server.execute(() -> {
                         var sp = server.getPlayerList().getPlayer(pid);
                         if (sp != null && sp.isAlive() && !sp.isCreative() && !sp.isSpectator()) {
-                            if (sp.hurt(sp.damageSources().generic(), totalDmg)) profile.apply(sp);
+                            if (sp.hurt(CrowdAttribution.named(sp.damageSources().generic(),groupName), totalDmg)) profile.apply(sp);
                         }
                     });
                 }
@@ -1089,7 +1095,7 @@ public final class CrowdRagdolls {
                         Entity srv = lvl.getEntity(uid);
                         if (srv instanceof LivingEntity le && le.isAlive()) {
                             if (le.invulnerableTime > 12) le.invulnerableTime = 12;
-                            if (le.hurt(le.damageSources().generic(), totalDmg)) profile.apply(le);
+                            if (le.hurt(CrowdAttribution.named(le.damageSources().generic(),groupName), totalDmg)) profile.apply(le);
                             le.push(aimDir.x * kb, 0.0, aimDir.z * kb);
                             le.hurtMarked = true;
                             break;
@@ -1131,11 +1137,13 @@ public final class CrowdRagdolls {
         }
     }
 
-    private static void onAggroStrike(int targetEntityId, double dirX, double dirZ, float damage) {
+    private static void onAggroStrike(CrowdData.Emitter row, int actorIndex, int targetEntityId, double dirX, double dirZ, float damage) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Entity target = mc.level.getEntity(targetEntityId);
         if (target == null || !target.isAlive()) return;
+        Component groupName = CrowdAttribution.group(row, actorIndex);
+        if (groupName == null) return;
         if (target instanceof Player p) {
             p.push(dirX * 0.10, 0.04, dirZ * 0.10);
             p.hurtMarked = true;
@@ -1145,7 +1153,7 @@ public final class CrowdRagdolls {
             if (!p.isCreative() && !p.isSpectator()) {
                 if (LayoutPayloads.canSendStrike(mc)) {
                     String dim = mc.level.dimension().location().toString();
-                    LayoutPayloads.sendWalkerStrike(dim, "", -1, targetEntityId,
+                    LayoutPayloads.sendWalkerStrike(dim, row.id, actorIndex, targetEntityId,
                             damage, (float) (dirX * 0.10), 0.04f, (float) (dirZ * 0.10),
                             false, p.getX() - dirX, p.getY() + 1.0, p.getZ() - dirZ);
                 } else if (mc.getSingleplayerServer() != null) {
@@ -1154,7 +1162,7 @@ public final class CrowdRagdolls {
                     server.execute(() -> {
                         var sp = server.getPlayerList().getPlayer(pid);
                         if (sp != null && sp.isAlive() && !sp.isCreative() && !sp.isSpectator()) {
-                            sp.hurt(sp.damageSources().generic(), damage);
+                            sp.hurt(CrowdAttribution.named(sp.damageSources().generic(),groupName), damage);
                         }
                     });
                 }
@@ -1166,7 +1174,7 @@ public final class CrowdRagdolls {
                     SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 0.65f, 0.95f + RNG.nextFloat() * 0.2f, false);
             if (LayoutPayloads.canSendStrike(mc)) {
                 String dim = mc.level.dimension().location().toString();
-                LayoutPayloads.sendWalkerStrike(dim, "", -1, targetEntityId,
+                LayoutPayloads.sendWalkerStrike(dim, row.id, actorIndex, targetEntityId,
                         damage, (float) (dirX * 0.06), 0.02f, (float) (dirZ * 0.06),
                         false, enemy.getX() - dirX, enemy.getY() + 1.0, enemy.getZ() - dirZ);
             } else {
@@ -1178,7 +1186,7 @@ public final class CrowdRagdolls {
                             Entity srv = lvl.getEntity(uid);
                             if (srv instanceof LivingEntity le && le.isAlive()) {
                                 if (le.invulnerableTime > 12) le.invulnerableTime = 12;
-                                le.hurt(le.damageSources().generic(), damage);
+                                le.hurt(CrowdAttribution.named(le.damageSources().generic(),groupName), damage);
                                 le.push(dirX * 0.06, 0.02, dirZ * 0.06);
                                 le.hurtMarked = true;
                                 break;
@@ -2213,7 +2221,7 @@ public final class CrowdRagdolls {
                     usedTypes.add(rt);
                     VertexConsumer vertices = buffers.getBuffer(rt);
                     PlayerModel<?> model = r.appearance.slim() ? slimModel : wideModel;
-                    renderRagdoll(mc.level, model, pose, vertices, cam, r, partial, shrink, overlay, color);
+                    renderRagdoll(mc.level, model, pose, vertices, buffers, cam, r, partial, shrink, overlay, color);
                 }
 
                 for (SeveredPart s : SHARDS) {
@@ -2431,6 +2439,8 @@ public final class CrowdRagdolls {
         int prevHurt = 0;
         boolean prevOnGround = e.onGround();
         Pose prevPose = e.getPose();
+        boolean shifted = e.isShiftKeyDown();
+        if (shifted) e.setShiftKeyDown(false);
         if (living != null) {
             prevBody = living.yBodyRot; prevBodyO = living.yBodyRotO;
             prevHead = living.yHeadRot; prevHeadO = living.yHeadRotO;
@@ -2452,13 +2462,15 @@ public final class CrowdRagdolls {
             pose.mulPose(Axis.XP.rotation(pitch));
             pose.mulPose(Axis.ZP.rotation(roll));
             if (Math.abs(sc - 1f) > 1e-4f) pose.scale(sc, sc, sc);
-            RenderPolicy.render(dispatcher, e, 0, 0, 0, 0f, pt, pose, buffers, light);
+            CrowdEquipmentRender.corpse(living, p.equipment,
+                    () -> RenderPolicy.render(dispatcher, e, 0, 0, 0, 0f, pt, pose, buffers, light));
         } finally {
             pose.popPose();
             e.setYRot(prevYRot); e.yRotO = prevYRotO;
             e.setXRot(prevXRot); e.xRotO = prevXRotO;
             e.setOnGround(prevOnGround);
             e.setPose(prevPose);
+            if (shifted) e.setShiftKeyDown(true);
             if (living != null) {
                 living.yBodyRot = prevBody; living.yBodyRotO = prevBodyO;
                 living.yHeadRot = prevHead; living.yHeadRotO = prevHeadO;
@@ -2468,7 +2480,7 @@ public final class CrowdRagdolls {
     }
 
     private static void renderRagdoll(ClientLevel level, PlayerModel<?> model, PoseStack pose,
-                                      VertexConsumer vertices, Vec3 cam, Ragdoll r, float pt, float shrink, int overlay, int color) {
+                                      VertexConsumer vertices, MultiBufferSource buffers, Vec3 cam, Ragdoll r, float pt, float shrink, int overlay, int color) {
         Vector3f pelvis = interp(r, N_PELVIS, pt);
         Vector3f chest = interp(r, N_CHEST, pt);
         Vector3f head = interp(r, N_HEAD, pt);
@@ -2507,49 +2519,75 @@ public final class CrowdRagdolls {
         Vector3f rHip = new Vector3f(pelvis).fma(-0.12f * s, leftDir);
 
         hideAllParts(model);
+        Vector3f origin = WorldSystem.showEquipment && r.equipment != null ? torsoPos : null;
         boolean lay = r.appearance.layered();
         if ((r.attachedMask & BIT_TORSO) != 0) {
-            renderOrientedLimb(model.body, lay ? model.jacket : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.body, lay ? model.jacket : null, pose, vertices, cam,
                     torsoPos, spineUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_HEAD) != 0) {
             Vector3f headUp = new Vector3f(head).sub(chest);
             if (headUp.lengthSquared() < 1e-5f) headUp.set(spineUp);
             else headUp.normalize();
-            renderOrientedLimb(model.head, lay ? model.hat : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.head, lay ? model.hat : null, pose, vertices, cam,
                     torsoPos, headUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_LARM) != 0) {
             Vector3f armUp = new Vector3f(lShoulderRef).sub(lHand);
             if (armUp.lengthSquared() < 1e-5f) armUp.set(spineUp);
             else armUp.normalize();
-            renderOrientedLimb(model.leftArm, lay ? model.leftSleeve : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.leftArm, lay ? model.leftSleeve : null, pose, vertices, cam,
                     lShoulder, armUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_RARM) != 0) {
             Vector3f armUp = new Vector3f(rShoulderRef).sub(rHand);
             if (armUp.lengthSquared() < 1e-5f) armUp.set(spineUp);
             else armUp.normalize();
-            renderOrientedLimb(model.rightArm, lay ? model.rightSleeve : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.rightArm, lay ? model.rightSleeve : null, pose, vertices, cam,
                     rShoulder, armUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_LLEG) != 0) {
             Vector3f legUp = new Vector3f(lHipRef).sub(lFoot);
             if (legUp.lengthSquared() < 1e-5f) legUp.set(spineUp);
             else legUp.normalize();
-            renderOrientedLimb(model.leftLeg, lay ? model.leftPants : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.leftLeg, lay ? model.leftPants : null, pose, vertices, cam,
                     lHip, legUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_RLEG) != 0) {
             Vector3f legUp = new Vector3f(rHipRef).sub(rFoot);
             if (legUp.lengthSquared() < 1e-5f) legUp.set(spineUp);
             else legUp.normalize();
-            renderOrientedLimb(model.rightLeg, lay ? model.rightPants : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.rightLeg, lay ? model.rightPants : null, pose, vertices, cam,
                     rHip, legUp, fwd, s, light, overlay, color);
+        }
+        if (origin != null && s > 1e-5f) {
+            pose.pushPose();
+            try {
+                pose.translate(origin.x-cam.x,origin.y-cam.y,origin.z-cam.z);
+                pose.scale(s,s,s);
+                // Armor layers copy the parent bones but override part visibility.
+                // Hide missing bones on the armor model as well.
+                if (r.attachedMask != ALL_PARTS) {
+                    for (ModelPart bone : new ModelPart[]{model.head,model.body,model.leftArm,model.rightArm,model.leftLeg,model.rightLeg})
+                        if (!bone.visible) {
+                            bone.setPos(0,0,0);
+                            bone.xScale = bone.yScale = bone.zScale = .0001f;
+                        }
+                }
+                model.hat.copyFrom(model.head);
+                CrowdEquipmentRender.fallen(model,pose,buffers,light,r.equipment);
+            } finally {
+                if (r.attachedMask != ALL_PARTS) {
+                    for (ModelPart bone : new ModelPart[]{model.head,model.hat,model.body,model.leftArm,model.rightArm,model.leftLeg,model.rightLeg})
+                        bone.xScale = bone.yScale = bone.zScale = 1;
+                }
+                hideAllParts(model);
+                pose.popPose();
+            }
         }
     }
 
-    private static void renderOrientedLimb(ModelPart part, ModelPart layer, PoseStack pose, VertexConsumer vertices,
+    private static void renderOrientedLimb(Vector3f origin, ModelPart part, ModelPart layer, PoseStack pose, VertexConsumer vertices,
                                            Vec3 cam, Vector3f pivotWorld, Vector3f upWorld, Vector3f fwdRef,
                                            float scale, int light, int overlay, int color) {
         Vector3f boneY = new Vector3f(upWorld).normalize();
@@ -2585,8 +2623,15 @@ public final class CrowdRagdolls {
             layer.render(pose, vertices, light, overlay, color);
             layer.visible = false;
         }
-        part.visible = false;
+        part.visible = origin != null;
         pose.popPose();
+        if (origin != null && scale > 1e-5f) {
+            // Convert the exact skin transform to player-model units for one equipment pass.
+            float factor = 16 / scale;
+            part.setPos((pivotWorld.x-origin.x)*factor,(pivotWorld.y-origin.y)*factor,(pivotWorld.z-origin.z)*factor);
+            Vector3f angles = q.rotateZ((float)Math.PI).getEulerAnglesZYX(new Vector3f());
+            part.setRotation(angles.x,angles.y,angles.z);
+        }
     }
 
     private static void renderShard(ClientLevel level, PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,

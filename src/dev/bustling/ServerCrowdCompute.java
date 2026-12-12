@@ -172,6 +172,7 @@ public final class ServerCrowdCompute {
         CrowdBed.BedSpot bed;
         BlockPos lastBedCell;
         long bedRetry;
+        final CrowdPanic panic = new CrowdPanic();
         final CrowdExcursion away = new CrowdExcursion();
         long alertRetry;
         final PointInfluence.Visit visit = new PointInfluence.Visit();
@@ -2059,6 +2060,7 @@ public final class ServerCrowdCompute {
             if (a.stepSeconds == 0) continue;
             double dt = a.stepSeconds;
             a.respectAversion = false;
+            a.panic.active = a.panic.crouching = false;
             dbgTotal++;
             if (a.needsGroundSnap || a.hidden || a.falling) {
                 a.interruptRest();
@@ -2114,7 +2116,8 @@ public final class ServerCrowdCompute {
                             if (rawDist <= 2.35 && Math.abs(dy) <= 2.4 && serverTick >= a.collisionCooldown
                                     && canReachTarget(level, g, a, attacker)) {
                                 a.collisionCooldown = serverTick + 20;
-                                if (attacker.hurt(attackDamageSource(level, false, a.x, a.y + 1.4, a.z), 2.5f)) {
+                                if (attacker.hurt(CrowdAttribution.named(attackDamageSource(level, false, a.x, a.y + 1.4, a.z),
+                                        CrowdAttribution.group(g.source,a.index)), 2.5f)) {
                                     attacker.push((rawDx / rawDist) * 0.08, 0.03, (rawDz / rawDist) * 0.08);
                                     attacker.hurtMarked = true;
                                 }
@@ -2140,6 +2143,11 @@ public final class ServerCrowdCompute {
                         double dx = a.x - attacker.getX(), dy = a.y - attacker.getY(), dz = a.z - attacker.getZ();
                         if (dx * dx + dy * dy + dz * dz <= 42.0 * 42.0) {
                             beginExcursion(a);
+                            if (a.panic.hide(level,serverTick,a.index,a.x,a.y,a.z,attacker.getX(),attacker.getEyeY(),
+                                    attacker.getZ(),!a.floating && CrowdRoster.mount(g.source,a.index) == null)) {
+                                a.speed = 0;
+                                continue;
+                            }
                             // Wait at a safe distance instead of fleeing to the edge of the simulation.
                             if (dx*dx + dz*dz >= 14*14) { a.speed = 0; continue; }
                             if (Math.hypot(dx, dz) < 1e-4) {
@@ -2240,6 +2248,11 @@ public final class ServerCrowdCompute {
                 double fx = a.fear.dx(), fz = a.fear.dz();
                 double fleeSpeed = baseSpeed + (3.6 - baseSpeed) * a.fear.intensity;
                 beginExcursion(a);
+                if (a.panic.hide(level,serverTick,a.index,a.x,a.y,a.z,a.x-FEAR.nearestX,
+                        a.y-FEAR.nearestY+.9,a.z-FEAR.nearestZ,!a.floating && CrowdRoster.mount(g.source,a.index) == null)) {
+                    a.speed = 0;
+                    continue;
+                }
                 if (serverTick >= a.panicBiasUntil) a.panicBias = 0;
                 double angle = Math.atan2(fx,fz) + a.panicBias;
                 if (!navigateActorToward(level,g,zones,a,a.x + Math.sin(angle)*6,a.z + Math.cos(angle)*6,
@@ -2440,6 +2453,7 @@ public final class ServerCrowdCompute {
 
     private static void beginExcursion(ServerActor a) {
         if (!a.away.start(a.x,a.z)) return;
+        a.panic.reset();
         a.detour.clear();
         a.crowdWait = a.stuckTicks = a.failedDetours = 0;
         a.followingId = -1;
@@ -3009,8 +3023,8 @@ public final class ServerCrowdCompute {
             if (d != null && d == worldDay) continue;
             syncActors.add(new LayoutPayloads.SyncActor(
                     a.index, a.x, a.bed != null ? a.bed.y() : a.seat == null ? a.y : seatAnchor(a), a.z, a.yaw,
-                    a.bed != null ? CrowdSeat.SLEEPING : a.seat == null ? a.speed : CrowdSeat.SITTING,
-                    a.hurtUntil >= serverTick, a.aggroUntil >= serverTick, a.aggroPlayerId));
+                    a.panic.crouching ? CrowdPanic.CROUCH : a.bed != null ? CrowdSeat.SLEEPING : a.seat == null ? a.speed : CrowdSeat.SITTING,
+                    a.hurtUntil >= serverTick, a.aggroUntil >= serverTick, a.aggroPlayerId, a.panic.active));
         }
         var syncDeaths = new ArrayList<LayoutPayloads.SyncDeath>(g.deadSites.size());
         for (var entry : g.deadSites.entrySet()) {
@@ -3117,19 +3131,22 @@ public final class ServerCrowdCompute {
         if (le instanceof ServerPlayer sp && (sp.isCreative() || sp.isSpectator())) return;
 
         TaczProfile profile = null;
+        Component groupName;
+        PathBranches.enterServerScope(ServerCrowdStore.emitters(), ServerCrowdStore.revision());
+        try {
+            var row = GROUPS.get(dim + ":" + req.emitterId()).source;
+            groupName = CrowdAttribution.group(row, req.actorIndex());
+            if (req.isGun()) profile = TaczProfile.lookup(row, req.actorIndex());
+        } finally {
+            PathBranches.exitServerScope();
+        }
         if (req.isGun()) {
-            PathBranches.enterServerScope(ServerCrowdStore.emitters(), ServerCrowdStore.revision());
-            try {
-                profile = TaczProfile.lookup(GROUPS.get(dim + ":" + req.emitterId()).source, req.actorIndex());
-            } finally {
-                PathBranches.exitServerScope();
-            }
             if (profile == null) return;
             kbX = Math.clamp(kbX, -.018f, .018f);
             kbZ = Math.clamp(kbZ, -.018f, .018f);
             kbY = 0f;
         }
-        if (dmg <= .01f || !le.hurt(attackDamageSource(level, req.isGun(), muzzle.x, muzzle.y, muzzle.z), dmg)) return;
+        if (dmg <= .01f || !le.hurt(CrowdAttribution.named(attackDamageSource(level, req.isGun(), muzzle.x, muzzle.y, muzzle.z), groupName), dmg)) return;
         if (profile != null) profile.apply(le);
         if (Math.abs(kbX) > 1e-4f || Math.abs(kbY) > 1e-4f || Math.abs(kbZ) > 1e-4f) {
             le.push(kbX, kbY, kbZ);

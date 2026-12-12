@@ -180,7 +180,7 @@ final class LayoutPayloads {
             var actors = new ArrayList<CrowdNavigation.SyncedActor>(payload.actors().size());
             for (SyncActor a : payload.actors()) {
                 actors.add(new CrowdNavigation.SyncedActor(a.index(), a.x(), a.y(), a.z(),
-                        a.yaw(), a.speed(), a.hurt(), a.aggro(), a.aggroTarget()));
+                        a.yaw(), a.speed(), a.hurt(), a.aggro(), a.aggroTarget(), a.panic()));
             }
             var deaths = new ArrayList<CrowdNavigation.SyncedDeathSite>(payload.deaths().size());
             for (SyncDeath d : payload.deaths()) {
@@ -257,7 +257,11 @@ final class LayoutPayloads {
         return new LayoutTransfer.Part(buf.readVarInt(), buf.readVarInt(), buf.readByteArray(LayoutTransfer.PART_BYTES));
     }
 
-    record SyncActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {}
+    record SyncActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget, boolean panic) {
+        SyncActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {
+            this(index,x,y,z,yaw,speed,hurt,aggro,aggroTarget,false);
+        }
+    }
     record SyncDeath(int index, double x, double y, double z) {}
 
     record ServerComputeState(boolean enabled) implements CustomPacketPayload {

@@ -136,6 +136,51 @@ final class CrowdEquipmentRender {
         return changed;
     }
 
+    /** Freeze the six resolved choices, including explicit empty slots, before the actor retires. */
+    static ItemStack[] snapshot(CrowdData.Emitter row, int index) {
+        var group = CrowdRoster.equipment(row, index);
+        if (row.equipment == null && group == null) return null;
+        ItemStack[] slots = new ItemStack[SLOTS.length];
+        for (var slot : SLOTS) {
+            var choices = CrowdLoadouts.row(group, slot);
+            if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, slot);
+            var choice = CrowdLoadouts.pick(choices, row.id, index, slot);
+            if (choice == null) continue;
+            var stack = item(choice);
+            if (stack != null && (stack.isEmpty() || fits(slot, naturalSlot(stack.getItem()))))
+                slots[slot.ordinal()] = stack.copy();
+        }
+        return slots;
+    }
+
+    static void corpse(LivingEntity living, ItemStack[] slots, Runnable render) {
+        if (living == null || slots == null && WorldSystem.showEquipment) {
+            render.run();
+            return;
+        }
+        var previous = takeScratch();
+        try {
+            if (!WorldSystem.showEquipment) conceal(living,previous);
+            else for (int i = 0; i < slots.length; i++) {
+                if (slots[i] == null) continue;
+                previous[i] = living.getItemBySlot(ENTITY_SLOTS[i]);
+                living.setItemSlot(ENTITY_SLOTS[i],slots[i]);
+            }
+            render.run();
+        } finally { restore(living,previous); }
+    }
+
+    @SuppressWarnings("unchecked")
+    static void fallen(PlayerModel<?> model, PoseStack pose, MultiBufferSource buffers, int light, ItemStack[] slots) {
+        var minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !WorldSystem.showEquipment || slots == null) return;
+        if (equipmentProxy == null || equipmentProxy.level() != minecraft.level)
+            equipmentProxy = new ArmorStand(EntityType.ARMOR_STAND, minecraft.level);
+        if (playerLayers == null) playerLayers = new PlayerLayers(minecraft);
+        playerLayers.model = (PlayerModel<LivingEntity>)model;
+        corpse(equipmentProxy,slots,() -> playerLayers.draw(equipmentProxy,pose,buffers,light,true));
+    }
+
     private static void conceal(LivingEntity entity, ItemStack[] previous) {
         for (int i = 0; i < ENTITY_SLOTS.length; i++) {
             var original = entity.getItemBySlot(ENTITY_SLOTS[i]);
@@ -274,7 +319,7 @@ final class CrowdEquipmentRender {
             if (!equip(proxy, row, group, ghost.idx(), previous, umbrella)) return;
             if (playerLayers == null) playerLayers = new PlayerLayers(minecraft);
             playerLayers.model = (PlayerModel<LivingEntity>)model;
-            playerLayers.draw(proxy, pose, buffers, light);
+            playerLayers.draw(proxy, pose, buffers, light, false);
         } finally { restore(proxy, previous); }
     }
 
@@ -300,10 +345,14 @@ final class CrowdEquipmentRender {
             return ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png");
         }
 
-        void draw(ArmorStand proxy, PoseStack pose, MultiBufferSource buffers, int light) {
+        void draw(ArmorStand proxy, PoseStack pose, MultiBufferSource buffers, int light, boolean fallen) {
             hands.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
             armor.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
-            wings.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
+            if (fallen) pose.pushPose();
+            try {
+                if (fallen) model.body.translateAndRotate(pose);
+                wings.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
+            } finally { if (fallen) pose.popPose(); }
             head.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
         }
     }

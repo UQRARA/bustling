@@ -11,7 +11,7 @@ final class CrowdFear {
 
     /** Reused scratch, independently owned by the server and local planners. */
     static final class Field {
-        double dx, dz, nearestX, nearestZ, strength, total;
+        double dx, dz, nearestX, nearestY, nearestZ, strength, total;
         void reset() {
             dx = dz = strength = total = 0;
         }
@@ -23,6 +23,7 @@ final class CrowdFear {
             double weight = 1 - distance / RADIUS;
             if (weight > strength) {
                 nearestX = x;
+                nearestY = y;
                 nearestZ = z;
                 strength = weight;
             }

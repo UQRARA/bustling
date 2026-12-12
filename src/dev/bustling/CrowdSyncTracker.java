@@ -36,7 +36,7 @@ final class CrowdSyncTracker {
         List<SyncActor> changed = null;
         for (var a : actors) {
             var old = sent.get(a.index());
-            boolean urgent = a.hurt() != old.hurt() || a.aggro() != old.aggro()
+            boolean urgent = a.panic() != old.panic() || a.hurt() != old.hurt() || a.aggro() != old.aggro()
                     || a.aggroTarget() != old.aggroTarget() || (a.speed() == 0) != (old.speed() == 0)
                     || (a.speed() < 0 || old.speed() < 0) && a.speed() != old.speed();
             if (!urgent) {

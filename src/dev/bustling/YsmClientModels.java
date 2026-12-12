@@ -273,7 +273,10 @@ public final class YsmClientModels {
             player.strideCadence = sitting || inWater ? 1 : CrowdNavigation.formationCadence(emitter, ghost.idx());
             boolean grounded = !inWater && CrowdNavigation.grounded(emitter, ghost.idx());
             if (player.onGround() != grounded) player.setOnGround(grounded);
-            Pose pose = sitting ? Pose.SITTING : swimming ? Pose.SWIMMING : Pose.STANDING;
+            var motion = CrowdNavigation.motionPose(emitter, ghost.idx());
+            boolean crouch = !sitting && !inWater && motion != null && motion.crouch > .45f;
+            if (player.isShiftKeyDown() != crouch) player.setShiftKeyDown(crouch);
+            Pose pose = sitting ? Pose.SITTING : swimming ? Pose.SWIMMING : crouch ? Pose.CROUCHING : Pose.STANDING;
             if (player.getPose() != pose) player.setPose(pose);
             boolean hasGun = emitter != null && CrowdEquipmentRender.hasTaczGun(emitter, ghost.idx());
             if (hasGun) {

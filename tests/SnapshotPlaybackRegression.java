@@ -97,6 +97,21 @@ public final class SnapshotPlaybackRegression {
         }
         if (worst > .85) throw new AssertionError("5 Hz jitter speed error " + worst);
         if (x-prev > .65) throw new AssertionError("batched samples left a permanent backlog");
+        var motion = (CrowdNavigation.MotionPose)field(type,"motionPose").get(agent);
+        var hide = new CrowdNavigation.SyncedActor(0,x,0,0,1.57f,CrowdPanic.CROUCH,false,false,-1,true);
+        sync.invoke(null,agent,hide,time,Math.round(time*20),false);
+        render.invoke(null,agent,time+.05);
+        if (motion.crouch<=0 || motion.crouch>=1) throw new AssertionError("crouch snapped or missing");
+        for (int frame=2;frame<=12;frame++) render.invoke(null,agent,time+.05*frame);
+        if (motion.crouch<.95 || motion.panic<.95) throw new AssertionError("cover pose did not settle");
+        var flee = new CrowdNavigation.SyncedActor(0,x+.4,0,0,1.57f,3.2f,false,false,-1,true);
+        sync.invoke(null,agent,flee,time+.6,Math.round(time*20)+12,false);
+        for (int frame=13;frame<=24;frame++) render.invoke(null,agent,time+.05*frame);
+        if (motion.crouch>.01 || motion.panic<.95) throw new AssertionError("running panic incorrectly reset");
+        sync.invoke(null,agent,receive(x+.4,0,false),time+1.2,Math.round(time*20)+24,false);
+        for (int frame=25;frame<=38;frame++) render.invoke(null,agent,time+.05*frame);
+        if (motion.panic>.01) throw new AssertionError("panic stuck");
+        System.out.println("PASS crouch, flight and recovery blends");
         System.out.println("PASS production snapshot heartbeat, delta merge, frame interpolation, prediction and stop");
     }
 }

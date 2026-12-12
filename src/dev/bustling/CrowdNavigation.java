@@ -209,11 +209,12 @@ public final class CrowdNavigation {
         boolean hadLos;
         double lastEscapeX = Double.NaN, lastEscapeZ = Double.NaN;
         long escapeStallTick = Long.MIN_VALUE;
+        final CrowdPanic panic = new CrowdPanic();
         final CrowdFear fear = new CrowdFear();
     }
 
     static final class MotionPose {
-        float turn, seat, sleep, water;
+        float turn, seat, sleep, water, panic, crouch;
     }
 
     static boolean inFormation(CrowdData.Emitter row, int index) {
@@ -302,7 +303,7 @@ public final class CrowdNavigation {
 
     @FunctionalInterface
     interface AggroStrikeHook {
-        void onStrike(int targetEntityId, double dirX, double dirZ, float damage);
+        void onStrike(CrowdData.Emitter row, int actorIndex, int targetEntityId, double dirX, double dirZ, float damage);
     }
 
     @FunctionalInterface
@@ -358,10 +359,14 @@ public final class CrowdNavigation {
     private static long serverSpawnGraceUntil = Long.MIN_VALUE;
     private static boolean lastServerComputeActive;
 
-    record SyncedActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {
+    record SyncedActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget, boolean panic) {
+        SyncedActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {
+            this(index,x,y,z,yaw,speed,hurt,aggro,aggroTarget,false);
+        }
+
         boolean samePose(SyncedActor other) {
             return other != null && x == other.x && y == other.y && z == other.z && yaw == other.yaw
-                    && speed == other.speed && hurt == other.hurt && aggro == other.aggro && aggroTarget == other.aggroTarget;
+                    && speed == other.speed && hurt == other.hurt && aggro == other.aggro && aggroTarget == other.aggroTarget && panic == other.panic;
         }
     }
     private record ServerGroupSnapshot(long clientTick, int totalCount, long worldDay, Map<Integer, SyncedActor> alive,
@@ -2175,6 +2180,7 @@ public final class CrowdNavigation {
                     double dt = Math.clamp(elapsed, .05, .15);
                     a.x=a.renderX;a.y=a.renderY;a.z=a.renderZ;
                     a.runEffort = 0;
+                    a.panic.active = a.panic.crouching = false;
                     if(settle(a,r,h,e.ground,time,dt)){
                         if (!groundAllowed(e, a.x, a.y, a.z, r, a.floating)) {
                             discardActor(group, g.idx(), a, tick);
@@ -2184,12 +2190,8 @@ public final class CrowdNavigation {
                         if (!a.away.active && !isAggroed(a, tick) && assigned(group, g.idx()) == null && hostileScanHook != null
                                 && WorldSystem.ragdollCombat
                                 && ((tick + g.idx()) & 3) == 0) {
-                            boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, g.idx());
-                            int mobId = hostileScanHook.nearestHostile(e, a.x, a.y, a.z, armed ? 22.0 : 7.5);
-                            if (mobId >= 0) {
-                                if (armed) markRetaliateAgent(a, mobId, tick + 120);
-                                else markPanicAgent(a, g.idx(), mobId, tick + 80);
-                            }
+                            int mobId = hostileScanHook.nearestHostile(e, a.x, a.y, a.z, 7.5);
+                            if (mobId >= 0) markPanicAgent(a, g.idx(), mobId, tick + 80);
                         }
                         boolean fearful = WorldSystem.ragdollCombat && !isAggroed(a, tick) && fearHook != null
                                 && fearHook.flee(e, a.x, a.y, a.z, FEAR_RESULT)
@@ -2214,7 +2216,7 @@ public final class CrowdNavigation {
                             freeRouteActive = true;
                             try {
                                 if (isAggroed(a,tick) || fearful) {
-                                    if (a.away.start(a.x,a.z)) a.detour.reset();
+                                    if (a.away.start(a.x,a.z)) { a.detour.reset(); a.panic.reset(); }
                                     boolean moved = fearful
                                             ? fleeFromDeath(e,a,g.idx(),r,h,a.fear.dx(),a.fear.dz(),a.fear.intensity,time,dt)
                                             : a.retaliateAggro ? chaseAndAttackPlayer(mc,e,a,g.idx(),r,h,tick,time,dt)
@@ -3027,7 +3029,7 @@ public final class CrowdNavigation {
                 double ddx = mDistXZ > 1e-4 ? mdx / mDistXZ : 0.0;
                 double ddz = mDistXZ > 1e-4 ? mdz / mDistXZ : 1.0;
                 if (aggroStrikeHook != null) {
-                    aggroStrikeHook.onStrike(targetId, ddx, ddz, 3.5f);
+                    aggroStrikeHook.onStrike(row, team.members[slot], targetId, ddx, ddz, 3.5f);
                 }
             }
             group.output[team.outputIndices[slot]] = team.seeds[slot];
@@ -5533,6 +5535,8 @@ public final class CrowdNavigation {
             double yawDelta = a.renderYaw - previousYaw;
             double turn = Math.clamp(Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) / dt * .20, -1, 1);
             motion.turn += (float)((turn - motion.turn) * (1 - Math.exp(-dt * 9)));
+            motion.crouch += (float)(((a.panic.crouching ? 1 : 0) - motion.crouch) * (1 - Math.exp(-dt * 12)));
+            motion.panic += (float)(((a.panic.active ? 1 : 0) - motion.panic) * (1 - Math.exp(-dt * 8)));
             motion.seat += (float)(((seated(a) ? 1 : 0) - motion.seat) * (1 - Math.exp(-dt * 9)));
             motion.sleep += (float)(((sleeping(a) ? 1 : 0) - motion.sleep) * (1 - Math.exp(-dt * 9)));
             motion.water += (float)(((a.floating ? 1 : 0) - motion.water) * (1 - Math.exp(-dt * 7)));
@@ -5691,6 +5695,8 @@ public final class CrowdNavigation {
         display(a, time);
         SyncedActor old = a.externalSample;
         a.externalSample = sample;
+        a.panic.active = sample.panic();
+        a.panic.crouching = sample.speed() == CrowdPanic.CROUCH;
         boolean sleeping = sample.speed() == CrowdSeat.SLEEPING;
         boolean changedSeat = (old != null && old.speed() == CrowdSeat.SITTING) != sitting
                 || (old != null && old.speed() == CrowdSeat.SLEEPING) != sleeping;
@@ -5889,7 +5895,7 @@ public final class CrowdNavigation {
                 a.attackCooldown = tick + 16;
                 a.swingUntil = tick + 12;
                 if (aggroStrikeHook != null) {
-                    aggroStrikeHook.onStrike(a.aggroPlayer, dx, dz, 3.5f);
+                    aggroStrikeHook.onStrike(e, index, a.aggroPlayer, dx, dz, 3.5f);
                 }
             }
             return true;
@@ -5910,7 +5916,7 @@ public final class CrowdNavigation {
             a.attackCooldown = tick + 16;
             a.swingUntil = tick + 12;
             if (aggroStrikeHook != null) {
-                aggroStrikeHook.onStrike(a.aggroPlayer, dx, dz, 3.5f);
+                aggroStrikeHook.onStrike(e, index, a.aggroPlayer, dx, dz, 3.5f);
             }
             return true;
         }
@@ -5919,6 +5925,11 @@ public final class CrowdNavigation {
 
     private static boolean fleeFromDeath(CrowdData.Emitter e, Agent a, int index, double r, double h,
                                          double fleeX, double fleeZ, double intensity, double time, double dt) {
+        if (a.panic.hide(world,simulationTick,index,a.x,a.y,a.z,a.x-FEAR_RESULT.nearestX,
+                a.y-FEAR_RESULT.nearestY+.9,a.z-FEAR_RESULT.nearestZ,!a.floating && !a.falling && CrowdRoster.mount(e,index)==null)) {
+            holdPosition(a);
+            return true;
+        }
         double len = Math.hypot(fleeX, fleeZ);
         if (len < 1e-6) return false;
         if (simulationTick >= a.panicBiasUntil) {
@@ -5945,6 +5956,11 @@ public final class CrowdNavigation {
         if (playerTarget(a.aggroPlayer) ? !retainPlayerTarget(e, a, tick) : dist3D > 42.0) {
             a.aggroUntil = Long.MIN_VALUE;
             return false;
+        }
+        if (a.panic.hide(world,tick,index,a.x,a.y,a.z,TARGET_XYZ[0],TARGET_XYZ[1]+1.55,TARGET_XYZ[2],
+                !a.floating && !a.falling && CrowdRoster.mount(e,index)==null)) {
+            holdPosition(a);
+            return true;
         }
         if (Math.hypot(ax,az) >= 14) { holdPosition(a); return true; }
         if (Math.hypot(ax, az) < 1e-4) {

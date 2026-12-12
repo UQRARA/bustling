@@ -29,6 +29,12 @@ class CrowdWireRegression {
     private static void scheduling() {
         var near = new CrowdSyncTracker();
         var far = new CrowdSyncTracker();
+        var alert = new CrowdSyncTracker();
+        var calm = List.of(actor(0,1,0,false,-1));
+        alert.update("d","g",1,0,0,100,64,0,calm,List.of());
+        var panic = List.of(new LayoutPayloads.SyncActor(0,1,64,0,0,0,false,false,-1,true));
+        check(alert.update("d","g",1,0,1,100,64,0,panic,List.of()) != null, "panic-only update skipped");
+        check(alert.update("d","g",1,0,2,100,64,0,calm,List.of()) != null, "panic reset skipped");
         var start = List.of(actor(0, 1, 1, false, -1), actor(1, 2, 0, false, -1));
         var changed = List.of(actor(0, 1.15, 1, false, -1), start.get(1));
         String d = "d", g = "g";
@@ -55,6 +61,8 @@ class CrowdWireRegression {
                 new LayoutPayloads.SyncActor(1, 30000000, 1.1, -29999999, (float)Math.PI-.001f, -1.2f, true, true, 330),
                 actor(3, 4, CrowdSeat.SITTING, false, -1),
                 actor(4, 5, CrowdSeat.SLEEPING, false, -1),
+                new LayoutPayloads.SyncActor(5,2,64,0,0,CrowdPanic.CROUCH,false,false,-1,true),
+                new LayoutPayloads.SyncActor(6,2,64,0,0,3.5f,false,true,42,true),
                 actor(304, -135, 20, false, -1));
         var p = new LayoutPayloads.CrowdComputeSync("d","跨区",305,15,false,rows,List.of());
         var q = roundTrip(LayoutPayloads.CrowdComputeSync.CODEC, p, CrowdWireSize.syncPacketWireBytes(p));
@@ -62,7 +70,7 @@ class CrowdWireRegression {
         for (int i=0; i<rows.size(); i++) {
             var a = rows.get(i); var b = q.actors().get(i);
             double yaw = a.yaw() - b.yaw();
-            check(a.index()==b.index() && a.hurt()==b.hurt() && a.aggro()==b.aggro() && a.aggroTarget()==b.aggroTarget()
+            check(a.index()==b.index() && a.hurt()==b.hurt() && a.aggro()==b.aggro() && a.aggroTarget()==b.aggroTarget() && a.panic()==b.panic()
                     && Math.abs(a.x()-b.x()) <= .5/256 && Math.abs(a.y()-b.y()) <= .5/256 && Math.abs(a.z()-b.z()) <= .5/256
                     && Math.abs(Math.atan2(Math.sin(yaw),Math.cos(yaw))) <= Math.PI/256+.000001
                     && Math.abs(a.speed()-b.speed()) <= .5/32, "quantized actor " + i);

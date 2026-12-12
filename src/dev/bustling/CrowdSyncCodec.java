@@ -7,7 +7,7 @@ import static dev.bustling.LayoutPayloads.*;
 
 /** Each packet is independently decodable. Delta semantics apply only to roster membership. */
 final class CrowdSyncCodec {
-    private static final int HURT = 1, AGGRO = 2, TARGET = 4, WIDE = 8, NEXT = 16, RAW_SPEED = 32, LEVEL_Y = 64;
+    private static final int HURT = 1, AGGRO = 2, TARGET = 4, WIDE = 8, NEXT = 16, RAW_SPEED = 32, LEVEL_Y = 64, PANIC = 128;
     private static final int SCALE = 256;
     private static final double YAW_STEP = Math.PI / 128;
     private record Anchor(int x, int y, int z) {}
@@ -22,6 +22,7 @@ final class CrowdSyncCodec {
     }
     private static int flags(SyncActor a, int previous, Anchor base) {
         int flags = (a.hurt() ? HURT : 0) | (a.aggro() ? AGGRO : 0);
+        if (a.panic()) flags |= PANIC;
         if (a.aggroTarget() >= 0) flags |= TARGET;
         if (a.index() == previous + 1) flags |= NEXT;
         if (!fits(a.x(), base.x) || !fits(a.y(), base.y) || !fits(a.z(), base.z)) flags |= WIDE;
@@ -102,7 +103,7 @@ final class CrowdSyncCodec {
                 float yaw = (float)(b.readByte() * YAW_STEP);
                 float speed = (f & RAW_SPEED) != 0 ? b.readFloat() : b.readUnsignedByte() / 32f;
                 int target = (f & TARGET) != 0 ? b.readVarInt() : -1;
-                actors.add(new SyncActor(index, x, y, z, yaw, speed, (f & HURT) != 0, (f & AGGRO) != 0, target));
+                actors.add(new SyncActor(index, x, y, z, yaw, speed, (f & HURT) != 0, (f & AGGRO) != 0, target, (f & PANIC) != 0));
                 previous = index;
             }
         }

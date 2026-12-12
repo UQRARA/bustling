@@ -475,8 +475,11 @@ final class ServerMotionRegression {
             }
             if (!away.active || peak<=10.95 || peak>11.71 || field(actorType,"hidden").getBoolean(actor))
                 throw new AssertionError("fence/wall peak="+peak+" away="+away.active);
+            var reaction=(CrowdPanic)field(actorType,"panic").get(actor);
+            if (!reaction.active) throw new AssertionError("missing panic state");
             sites.clear();
             advance(90,1);
+            if (reaction.active || reaction.crouching) throw new AssertionError("panic did not clear");
             if (away.active || !PathBranches.insideTravelArea(road,x(),z.getDouble(actor),.30))
                 throw new AssertionError("did not rejoin after panic "+x()+","+z.getDouble(actor));
         } finally {
@@ -484,6 +487,38 @@ final class ServerMotionRegression {
                 level.setBlockAndUpdate(new BlockPos(x,y,12),Blocks.AIR.defaultBlockState());
             LevelNavigation.invalidateCaches();
         }
+    }
+
+    void cover() {
+        var reaction = new CrowdPanic();
+        BlockPos a = new BlockPos(9,91,8), b = new BlockPos(8,90,9), c = new BlockPos(9,90,8);
+        try {
+            if (reaction.hide(level,1,0,8.5,90,8.5,12.5,91.6,8.5,true) || !reaction.active)
+                throw new AssertionError("open ground");
+            level.setBlockAndUpdate(a,Blocks.STONE.defaultBlockState());
+            if (!reaction.hide(level,7,0,8.5,90,8.5,12.5,91.6,8.5,true)) throw new AssertionError("concealed");
+            level.removeBlock(a,false);
+            if (reaction.hide(level,14,0,8.5,90,8.5,12.5,91.6,8.5,true)) throw new AssertionError("cover removed");
+            level.setBlockAndUpdate(b,Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(c,Blocks.STONE.defaultBlockState());
+            if (!reaction.hide(level,21,0,8.5,90,8.5,3.5,91.6,8.5,true)) throw new AssertionError("corner");
+            if (reaction.hide(level,22,0,8.5,90,8.5,3.5,91.6,8.5,false)) throw new AssertionError("airborne");
+            reaction.reset();
+            if (reaction.active || reaction.crouching) throw new AssertionError("still hiding");
+        } finally {
+            for (var pos : List.of(a,b,c)) level.removeBlock(pos,false);
+        }
+        road.count=5;
+        for (String label : List.of("Night Watch","城防队")) {
+            road.teams=List.of(new CrowdTeams.Team(CrowdTeams.Mode.COLUMN,2,null,1,label,null,null,null));
+            var name=CrowdAttribution.group(road,0);
+            if (name==null || !name.getString().equals(label) || CrowdAttribution.group(road,3)!=null)
+                throw new AssertionError("wrong group");
+            var message=CrowdAttribution.named(level.damageSources().generic(), name).getLocalizedDeathMessage(player);
+            if (!message.getString().contains(label)) throw new AssertionError("missing team name in " + message);
+        }
+        road.teams=List.of(new CrowdTeams.Team(CrowdTeams.Mode.WANDER,2));
+        if (CrowdAttribution.group(road,0)!=null) throw new AssertionError("wandering team retaliated");
     }
 
     void endpoint() throws ReflectiveOperationException {
