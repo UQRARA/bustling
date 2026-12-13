@@ -1,6 +1,6 @@
 # 构建 Bustling
 
-本分支面向 Minecraft Java 版 1.20.1 和 Forge 47.4.0。使用 JDK 17，在仓库根目录执行：
+本分支面向 Minecraft Java 版 1.20.1 和 Forge 47.3.0。使用 JDK 17，在仓库根目录执行：
 
 ```sh
 ./gradlew build

@@ -72,7 +72,7 @@ final class CrowdGround {
             for (int x = Mth.floor(body.minX); x <= Mth.floor(body.maxX); x++) {
                 for (int z = Mth.floor(body.minZ); z <= Mth.floor(body.maxZ); z++) {
                     for (var shape : block(world, pos.set(x, y, z)).shapes) {
-                        if (shape.intersects(body)) return true;
+                        if (shape.intersects(body) && !CrowdDoors.isHandOpenable(world.getBlockState(pos))) return true;
                     }
                 }
             }

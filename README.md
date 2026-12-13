@@ -2,9 +2,9 @@
 
 ![Bustling](src/main/resources/assets/bustling/icon.png)
 
-为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Forge 47.4.0**。
+为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Forge 47.3.0**。
 
-[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-forge-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 
@@ -23,7 +23,7 @@
 
 ## 联机
 
-服务端保存和同步布局，各客户端自行模拟和渲染人流。联机编辑时，客户端与服务端应使用同一发行版。未安装模组的客户端可加入服务器，扩散装置显示为刷怪笼。
+服务端保存和同步布局。默认由各客户端模拟和渲染人流。管理员可用 `/bustling servercompute on` 开启服务端计算，用 `/bustling servercompute off` 恢复本地计算。联机编辑时，客户端与服务端应使用同一发行版。未安装模组的客户端可加入服务器，扩散装置显示为刷怪笼。
 
 服务端的布局存档位于当前世界的 `data/bustling.json`，运行期间的已保存编辑记录在同目录的 `bustling.json.journal`。重启会恢复日志中的完整编辑，正常停服会把这些编辑合并到主文件。备份运行中的服务器时，两份文件需一起保存。首次迁移会保留原文件。
 
