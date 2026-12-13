@@ -14,14 +14,14 @@ import net.minecraft.world.phys.AABB;
 /** Resolves the block that actually supports a crowd body, including partial collision shapes. */
 final class CrowdGround {
     private static final double EPSILON = 1e-5;
-    private record BlockSurface(String id, List<AABB> shapes) {}
+    private record BlockSurface(String id, List<AABB> shapes, boolean movable) {}
     private static final class Cache {
         final Map<Long, BlockSurface> blocks = new HashMap<>();
         Level level;
         long tick = Long.MIN_VALUE;
     }
     private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
-    private static final BlockSurface EMPTY = new BlockSurface("", List.of());
+    private static final BlockSurface EMPTY = new BlockSurface("", List.of(), false);
     private static final String WATER = "minecraft:water";
 
     private CrowdGround() {}
@@ -48,7 +48,7 @@ final class CrowdGround {
             var shape = state.getCollisionShape(world, pos);
             var boxes = shape.isEmpty() ? List.<AABB>of()
                     : shape.move(pos.getX(), pos.getY(), pos.getZ()).toAabbs();
-            return new BlockSurface(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(), boxes);
+            return new BlockSurface(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(), boxes, CrowdDoors.isHandOpenable(state));
         });
     }
 
@@ -81,6 +81,13 @@ final class CrowdGround {
         return Double.isFinite(nearest) && matched != exclude;
     }
 
+    static void invalidate(BlockPos base) {
+        var blocks = CACHE.get().blocks;
+        blocks.remove(base.asLong());
+        blocks.remove(base.above().asLong());
+    }
+
+    // Only fixed terrain can retire a filtered actor. Doors still block movement sweeps.
     static boolean occupied(Level world, AABB body) {
         var pos = new BlockPos.MutableBlockPos();
         if (!world.hasChunkAt(BlockPos.containing(body.getCenter()))) return false;
@@ -88,7 +95,9 @@ final class CrowdGround {
         for (int y = Mth.floor(body.minY) - 1; y <= Mth.floor(body.maxY); y++) {
             for (int x = Mth.floor(body.minX); x <= Mth.floor(body.maxX); x++) {
                 for (int z = Mth.floor(body.minZ); z <= Mth.floor(body.maxZ); z++) {
-                    for (var shape : block(world, pos.set(x, y, z)).shapes) {
+                    var block = block(world, pos.set(x, y, z));
+                    if (block.movable) continue;
+                    for (var shape : block.shapes) {
                         if (shape.intersects(body)) return true;
                     }
                 }

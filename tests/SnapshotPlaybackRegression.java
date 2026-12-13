@@ -104,9 +104,11 @@ public final class SnapshotPlaybackRegression {
         if (motion.crouch<=0 || motion.crouch>=1) throw new AssertionError("crouch snapped or missing");
         for (int frame=2;frame<=12;frame++) render.invoke(null,agent,time+.05*frame);
         if (motion.crouch<.95 || motion.panic<.95) throw new AssertionError("cover pose did not settle");
-        var flee = new CrowdNavigation.SyncedActor(0,x+.4,0,0,1.57f,3.2f,false,false,-1,true);
+        var flee = new CrowdNavigation.SyncedActor(0,x+.4,0,0,-1.57f,3.2f,false,false,-1,true);
         sync.invoke(null,agent,flee,time+.6,Math.round(time*20)+12,false);
         for (int frame=13;frame<=24;frame++) render.invoke(null,agent,time+.05*frame);
+        if (Math.cos(field(type,"renderYaw").getDouble(agent)+1.57)<.98)
+            throw new AssertionError("panic yaw replaced by direction of travel");
         if (motion.crouch>.01 || motion.panic<.95) throw new AssertionError("running panic incorrectly reset");
         sync.invoke(null,agent,receive(x+.4,0,false),time+1.2,Math.round(time*20)+24,false);
         for (int frame=25;frame<=38;frame++) render.invoke(null,agent,time+.05*frame);

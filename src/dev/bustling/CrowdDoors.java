@@ -17,6 +17,8 @@ import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /** Lets walking and formation actors push open doors and fence gates, then closes them behind the crowd. */
 final class CrowdDoors {
@@ -83,6 +85,55 @@ final class CrowdDoors {
         return null;
     }
 
+    // Called only after a failed clearance check. A door can swing onto someone
+    // already in the opening. Resolve the overlap without disabling door collisions.
+    static Vec3 release(Level level, CrowdData.Emitter row, double x, double y, double z,
+                        double radius, double height, boolean ground, boolean swimming) {
+        AABB body = new AABB(x-radius, y+.025, z-radius, x+radius, y+height-.001, z+radius);
+        var pos = new BlockPos.MutableBlockPos();
+        for (int bx=Mth.floor(body.minX); bx<=Mth.floor(body.maxX); bx++)
+            for (int bz=Mth.floor(body.minZ); bz<=Mth.floor(body.maxZ); bz++)
+                for (int by=Mth.floor(body.minY)-1; by<=Mth.floor(body.maxY); by++) {
+                    pos.set(bx,by,bz);
+                    if (!level.hasChunkAt(pos)) continue;
+                    var state = level.getBlockState(pos);
+                    if (!isHandOpenable(state)) continue;
+                    for (var shape : state.getCollisionShape(level,pos).toAabbs()) {
+                        var leaf = shape.move(pos);
+                        if (!leaf.intersects(body)) continue;
+                        if (CrowdGround.occupied(level,body)) return null;
+                        // Prefer the smallest push. Never cross a closed door or
+                        // escape through an adjacent wall, even at a double door.
+                        boolean open = state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.OPEN);
+                        double margin = radius + .002;
+                        double[] shifts = {leaf.minX-margin-x, leaf.maxX+margin-x,
+                                           leaf.minZ-margin-z, leaf.maxZ+margin-z};
+                        boolean inside = PathBranches.insideTravelArea(row,x,z,radius);
+                        double best = Math.min(.85, radius+.25);
+                        Vec3 result = new Vec3(x,y,z);
+                        for (int i=0;i<4;i++) {
+                            double d = shifts[i];
+                            if (Math.abs(d) >= best || !open && Math.abs(d) > Math.abs(shifts[i^1])) continue;
+                            double dx = i<2 ? d : 0, dz = i<2 ? 0 : d;
+                            double tx = x+dx, tz = z+dz;
+                            if (inside && !PathBranches.insideTravelArea(row,tx,tz,radius)) continue;
+                            if (!LevelNavigation.loaded(level,tx,tz,radius)
+                                    || CrowdGround.occupied(level,body.expandTowards(dx,0,dz))
+                                    || LevelNavigation.query(level,body.move(dx,0,dz)).iterator().hasNext()) continue;
+                            if (ground && !swimming && !LevelNavigation.query(level,
+                                    new AABB(tx-radius,y-.027,tz-radius,tx+radius,y+.025,tz+radius)).iterator().hasNext()) continue;
+                            if (LevelNavigation.hasGroundFilter(row) && !LevelNavigation.groundAllowed(level,row,
+                                    LevelNavigation.groundIds(row),tx,y,tz,radius,swimming)) continue;
+                            best = Math.abs(d);
+                            result = new Vec3(tx,y,tz);
+                        }
+                        // No safe displacement yet: wait visibly and retry on the next step.
+                        return result;
+                    }
+                }
+        return null;
+    }
+
     static boolean tryOpen(Level level, long tick, BlockPos pos) {
         if (level == null || pos == null || !level.hasChunkAt(pos)) return false;
         BlockState state = level.getBlockState(pos);
@@ -143,7 +194,6 @@ final class CrowdDoors {
         if (tick < timer.nextOpen) return true;
         timer.nextOpen = tick + 4;
         setState(level, base, true, true);
-        CrowdBarrier.invalidate(base);
         return true;
     }
 
@@ -183,8 +233,6 @@ final class CrowdDoors {
                 continue;
             }
             setState(level, pos, false, true);
-            CrowdBarrier.invalidate(pos);
-            LevelNavigation.invalidateCaches();
             it.remove();
         }
         if (doors.isEmpty()) SERVER_DOORS.remove(level);
@@ -192,7 +240,6 @@ final class CrowdDoors {
 
     private static void toggleClientAndNotify(Level level, BlockPos pos, boolean open) {
         setState(level, pos, open, false);
-        CrowdBarrier.invalidate(pos);
         var hook = clientDoorSync;
         if (hook != null) hook.accept(pos, open);
     }
@@ -205,16 +252,24 @@ final class CrowdDoors {
         setState(level, pos, open, true);
     }
 
+    private static void invalidate(Level level, BlockPos base) {
+        CrowdBarrier.invalidate(base);
+        CrowdGround.invalidate(base);
+        if (level instanceof ServerLevel server) LevelNavigation.blockChanged(server,base);
+    }
+
     private static void setState(Level level, BlockPos pos, boolean open, boolean sound) {
         if (!level.hasChunkAt(pos)) return;
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()) {
             if (state.getValue(DoorBlock.OPEN) != open) {
                 door.setOpen(null, level, state, pos, open);
+                invalidate(level, normalize(state,pos));
             }
         } else if (state.getBlock() instanceof FenceGateBlock) {
             if (state.getValue(FenceGateBlock.OPEN) != open) {
                 level.setBlock(pos, state.setValue(FenceGateBlock.OPEN, open), 10);
+                invalidate(level, pos);
                 if (sound) {
                     level.playSound(null, pos, open ? SoundEvents.FENCE_GATE_OPEN : SoundEvents.FENCE_GATE_CLOSE,
                             SoundSource.BLOCKS, 1f, level.random.nextFloat() * .1f + .9f);

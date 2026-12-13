@@ -451,7 +451,7 @@ public final class CrowdNavigation {
                 if (a != null && !remote) {
                     if (!drawable(row,a,ghost)) continue;
                     x = a.renderX; y = renderY(a); z = a.renderZ;
-                    yaw = (float)a.renderYaw;
+                    yaw = (float)(Double.isFinite(a.gazeYaw) ? a.gazeYaw : a.renderYaw);
                     vx = (a.fx - a.x) * 4.0;
                     vz = (a.fz - a.z) * 4.0;
                 } else if (remote) {
@@ -1931,6 +1931,17 @@ public final class CrowdNavigation {
         group.agents.remove(index);
         group.failedUntil.put(index, tick + 20 + (index & 7));
     }
+    private static boolean releaseDoor(Agent a, double radius, double height, boolean ground) {
+        Vec3 safe = CrowdDoors.release(world,domain,a.x,a.y,a.z,radius,height,ground,a.floating);
+        if (safe == null) return false;
+        a.x = a.renderX = safe.x;
+        a.z = a.renderZ = safe.z;
+        holdPosition(a);
+        a.hidden = a.falling = false;
+        a.fallSpeed = 0;
+        return true;
+    }
+
     /** Revalidates support independently of horizontal walking; no stale height survives block removal. */
     private static boolean settle(Agent a,double radius,double height,boolean ground,double time,double dt){
         ground |= hasGroundFilter(domain);
@@ -1941,7 +1952,7 @@ public final class CrowdNavigation {
             a.fallSpeed = 0;
             double feet = CrowdWater.floatingFeet(world, a.x, a.z, water, height);
             if (!clear(a.x, a.y, a.z, radius, height)) {
-                if (remainingQueries() > 0) a.hidden = true;
+                if (remainingQueries() > 0 && !releaseDoor(a,radius,height,ground)) a.hidden = true;
                 return false;
             }
             a.hidden = false;
@@ -1959,7 +1970,13 @@ public final class CrowdNavigation {
             a.transitionDuration = dt;
             return false;
         }
-        if(!ground){a.hidden=false;a.falling=false;a.fallSpeed=0;return clear(a.x,a.y,a.z,radius,height);}
+        if (!ground) {
+            a.hidden = a.falling = false;
+            a.fallSpeed = 0;
+            if (clear(a.x,a.y,a.z,radius,height)) return true;
+            if (remainingQueries() > 0) releaseDoor(a,radius,height,false);
+            return false;
+        }
         if(flat(a.x,a.y,a.z,a.x,a.z,radius,height,true)){a.hidden=false;a.falling=false;a.fallSpeed=0;return true;}
         if(!loaded(a.x,a.z,radius)||remainingQueries()<2)return false;
         double velocity=Math.min(12,a.fallSpeed+9.8*dt),drop=Math.min(1.8,Math.max(.04,velocity*dt));
@@ -1971,6 +1988,7 @@ public final class CrowdNavigation {
             if(box.maxY<=a.y+.025&&box.maxY>=a.y-drop-.001)support=Math.max(support,box.maxY);
         }
         if(blocked){
+            if (releaseDoor(a,radius,height,ground)) return false;
             // A newly placed block may engulf an actor. Only accept a clear nearby top; hide sealed bodies.
             if(escape>a.y&&escape<=a.y+DiffuserData.climb(domain)+.001&&clear(a.x,escape,a.z,radius,height)){
                 a.y=a.fy=a.renderY=escape;a.x=a.fx=a.renderX;a.z=a.fz=a.renderZ;a.trackCount=0;a.stepMotion=false;
@@ -2248,7 +2266,7 @@ public final class CrowdNavigation {
                         double overlap = CrowdSpacing.pressure(a.body, NEIGHBORS, a.x, a.z, PRESSURE,
                                 nearest == null && fixedWalker(a));
                         boolean approaching = nearest != null && WorldSystem.playerRadius < 0;
-                        boolean retreating = nearest != null && !approaching && a.interactionStyle != CrowdPace.Style.WALK;
+                        boolean retreating = nearest != null && !approaching;
                         updateEscapePace(a, nearest, previousTarget, influence, elapsed);
                         int target = nearest == null ? -1 : nearest.getId();
                         Vec3 targetPosition = nearest == null ? null : playerPosition(nearest);
@@ -2259,8 +2277,7 @@ public final class CrowdNavigation {
                         }
                         a.interactionTarget = target;
                         a.interactionMode = dwellMode;
-                        a.facingPlayer = !a.floating && (approaching || (retreating
-                                && a.interactionStyle == CrowdPace.Style.BACKPEDAL && !a.escapeRunning));
+                        a.facingPlayer = nearest != null && !a.floating;
                         if (targetPosition != null) {
                             a.playerX = targetPosition.x;
                             a.playerZ = targetPosition.z;
@@ -4235,7 +4252,7 @@ public final class CrowdNavigation {
     }
 
     private static Player interactionPlayer(Minecraft mc, Agent actor, int index, int range) {
-        if (range > 0 && WorldSystem.playerRadius > 0 && actor.interactionStyle == CrowdPace.Style.BACKPEDAL) {
+        if (range > 0 && WorldSystem.playerRadius > 0) {
             if (mc.level.getEntity(actor.retreatPlayer) instanceof Player tracked && tracked.isAlive()) {
                 var position = playerPosition(tracked);
                 if (Math.abs(actor.y - position.y) < 3
@@ -4489,7 +4506,6 @@ public final class CrowdNavigation {
             double x = actor.x + dx, z = actor.z + dz;
             double y = trace(actor.x, actor.y, actor.z, x, z, radius, height, emitter.ground, actor, !approaching);
             if (Double.isFinite(y)) {
-                if (turnForEscape(actor, direction, time, dt)) return;
                 actor.fx = x;
                 actor.fy = y;
                 actor.fz = z;
@@ -4546,15 +4562,6 @@ public final class CrowdNavigation {
             }
         }
         return false;
-    }
-
-    private static boolean turnForEscape(Agent actor, double direction, double time, double dt) {
-        if (!actor.escapeRunning || Math.cos(direction - actor.renderYaw) >= .7) return false;
-        actor.lookFrom = actor.renderYaw;
-        actor.lookTo = CrowdFlow.rotate(actor.renderYaw, direction, 11 * dt);
-        actor.lookStart = time;
-        actor.lookDuration = dt;
-        return true;
     }
 
     private record BoundaryNormal(double x, double z, boolean onCenterline) {}
@@ -4633,13 +4640,11 @@ public final class CrowdNavigation {
                 double y = trace(actor.x, actor.y, actor.z, x, z, radius, height, emitter.ground, actor, repelled);
                 if (!Double.isFinite(y)) continue;
                 double heading = Math.atan2(dx, dz);
-                if (turnForEscape(actor, heading, time, dt)) return true;
                 actor.fx = x;
                 actor.fy = y;
                 actor.fz = z;
                 actor.flow.heading = heading;
                 actor.runEffort = effort;
-                if (repelled) actor.facingPlayer = false;
                 transition(actor, time, step / dt);
                 if (repelled && !actor.floating) actor.toYaw = CrowdFlow.rotate(actor.fromYaw, heading, 8 * actor.transitionDuration);
                 return true;
@@ -5516,7 +5521,7 @@ public final class CrowdNavigation {
         if(!a.facingPlayer&&a.lookDuration>0){double t=Math.max(0,Math.min(1,(time-a.lookStart)/a.lookDuration));double eased=t*t*(3-2*t);double ldy=Math.atan2(Math.sin(a.lookTo-a.lookFrom),Math.cos(a.lookTo-a.lookFrom));a.renderYaw=a.lookFrom+ldy*eased;}
         double moved=Math.hypot(a.renderX-previousX,a.renderZ-previousZ);
         double dt=Double.isNaN(a.clock)?0:Math.max(0,Math.min(.1,time-a.clock));
-        if (a.facingPlayer && dt > 0) {
+        if (a.facingPlayer && !a.panic.active && dt > 0) {
             double dx = a.playerX - a.renderX, dz = a.playerZ - a.renderZ;
             if (dx * dx + dz * dz > 1e-6) a.renderYaw = CrowdFlow.rotate(a.renderYaw, Math.atan2(dx, dz), 10 * dt);
         }
@@ -5543,7 +5548,9 @@ public final class CrowdNavigation {
         }
         double stride = moved * Math.PI * 2 * a.cadence / (1.25 + .5 * a.runBlend);
         double dx = a.renderX - previousX, dz = a.renderZ - previousZ;
-        boolean steppingBackward = a.facingPlayer && ((a.playerX - previousX) * dx + (a.playerZ - previousZ) * dz < -1e-7)
+        double facing = Double.isFinite(a.gazeYaw) ? a.gazeYaw : a.renderYaw;
+        boolean steppingBackward = a.panic.active && Math.sin(facing)*dx + Math.cos(facing)*dz < -moved*.4
+                || a.facingPlayer && ((a.playerX - previousX) * dx + (a.playerZ - previousZ) * dz < -1e-7)
                 || (!WorldSystem.serverComputeActive && a.body.formation != null && Math.sin(a.renderYaw) * dx + Math.cos(a.renderYaw) * dz < -moved * .4);
         a.gait += steppingBackward ? -stride : stride;
         a.footstepPhase += stride;
@@ -5555,6 +5562,14 @@ public final class CrowdNavigation {
         a.clock=time;
     }
     private static void lookTowardsInterest(Agent actor, double dt) {
+        if (actor.panic.active) {
+            // Synced yaw already contains the server's bearing, including death sites.
+            if (actor.externalSample == null) {
+                double from = Double.isFinite(actor.gazeYaw) ? actor.gazeYaw : actor.renderYaw;
+                actor.gazeYaw = CrowdFlow.rotate(from, actor.panic.facing(actor.renderX,actor.renderZ,from), 12*dt);
+            } else actor.gazeYaw = Double.NaN;
+            return;
+        }
         CrowdData.Emitter interest = actor.body.formation == null ? actor.pointRoute : actor.formationFocus;
         if (actor.facingPlayer || interest == null || InfoPoints.type(interest) != InfoPoints.Type.INTEREST) {
             if (Double.isFinite(actor.gazeYaw)) {
@@ -5626,7 +5641,7 @@ public final class CrowdNavigation {
                     double dx = TARGET_XYZ[0] - sa.x(), dy = TARGET_XYZ[1] - sa.y(), dz = TARGET_XYZ[2] - sa.z();
                     double distXZ = Math.hypot(dx, dz);
                     boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, idx);
-                    // Only guards/gunners within engagement range face the target; fleeing civilians face their sprint heading!
+                    // Combat aiming is independent of the panic bearing in the snapshot.
                     boolean inForm = a.body != null && a.body.formation != null;
                     boolean shouldFaceTarget = (inForm || armed) && distXZ <= (armed ? 28.0 : 4.2);
                     a.facingPlayer = shouldFaceTarget;
@@ -5962,7 +5977,7 @@ public final class CrowdNavigation {
             holdPosition(a);
             return true;
         }
-        if (Math.hypot(ax,az) >= 14) { holdPosition(a); return true; }
+        if (Math.hypot(ax,az) >= 14 && !a.panic.fleeing(tick)) { holdPosition(a); return true; }
         if (Math.hypot(ax, az) < 1e-4) {
             double ang = (index * 2.3999632297);
             ax = Math.sin(ang);

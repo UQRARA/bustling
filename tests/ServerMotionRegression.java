@@ -30,7 +30,8 @@ final class ServerMotionRegression {
     @SuppressWarnings("unchecked")
     ServerMotionRegression(ServerLevel level) throws ReflectiveOperationException {
         this.level = level;
-        player = FakePlayerFactory.getMinecraft(level);
+        player = new net.neoforged.neoforge.common.util.FakePlayer(level,
+                FakePlayerFactory.getMinecraft(level).getGameProfile());
         player.setPos(4, 90, 3);
         road.a = new double[]{2.5,90,8.5};
         road.b = new double[]{14.5,90,8.5};
@@ -248,7 +249,24 @@ final class ServerMotionRegression {
         }
     }
 
+    // FakePlayer has no network channels by default. Only scenarios for a
+    // participating client receive the four negotiated crowd channels.
+    private void connectPeer() {
+        var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND) {
+            @Override public boolean isConnected() { return true; }
+        };
+        player.connection = new net.minecraft.server.network.ServerGamePacketListenerImpl(level.getServer(),connection,
+                player, net.minecraft.server.network.CommonListenerCookie.createInitial(player.getGameProfile(),false)) {
+            @Override public boolean hasChannel(net.minecraft.resources.ResourceLocation id) {
+                return id.equals(LayoutPayloads.ServerComputeState.TYPE.id()) || id.equals(LayoutPayloads.CrowdComputeSync.TYPE.id())
+                        || id.equals(LayoutPayloads.RagdollState.TYPE.id()) || id.equals(LayoutPayloads.CrowdHitBroadcast.TYPE.id());
+            }
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+        };
+    }
+
     void playerMemory() throws ReflectiveOperationException {
+        connectPeer();
         var server = level.getServer();
         ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
         ServerCrowdCompute.setRagdollMode(server,true);
@@ -345,6 +363,7 @@ final class ServerMotionRegression {
     }
 
     void influence() throws ReflectiveOperationException {
+        connectPeer();
         var server = level.getServer();
         ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
         ServerCrowdCompute.setRagdollMode(server,true);
@@ -361,6 +380,9 @@ final class ServerMotionRegression {
             ServerCrowdCompute.setInfluence(player,30);
             advance(35,1);
             if (x() < near + .5) throw new AssertionError("signed avoidance "+x());
+            double bearing = Math.atan2(player.getX()-x(),player.getZ()-field(actorType,"z").getDouble(actor));
+            if (Math.cos(field(actorType,"yaw").getFloat(actor)-bearing)<.95)
+                throw new AssertionError("lost sight of player during retreat");
             ServerCrowdCompute.setInfluence(player,0);
             advance(1,1);
             if (field(actorType,"followingId").getInt(actor)!=-1) throw new AssertionError("stale visitor");
@@ -489,14 +511,78 @@ final class ServerMotionRegression {
         }
     }
 
+    void swingingDoor() {
+        var base = new BlockPos(8,90,8);
+        for (var pos : BlockPos.betweenClosed(base.offset(-1,0,-1),base.offset(1,2,1)))
+            level.setBlockAndUpdate(pos,Blocks.AIR.defaultBlockState());
+        CrowdGround.clear();
+        long now = level.getGameTime();
+        try {
+            for (var facing : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                for (var hinge : net.minecraft.world.level.block.state.properties.DoorHingeSide.values()) {
+                    var door = Blocks.OAK_DOOR.defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.DoorBlock.FACING,facing)
+                            .setValue(net.minecraft.world.level.block.DoorBlock.HINGE,hinge);
+                    level.setBlock(base,door,2);
+                    level.setBlock(base.above(),door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER),2);
+                    var leaf = door.setValue(net.minecraft.world.level.block.DoorBlock.OPEN,true)
+                            .getCollisionShape(level,base).bounds().move(base);
+                    double x = 8.5+(leaf.getCenter().x-8.5)*.55;
+                    double z = 8.5+(leaf.getCenter().z-8.5)*.55;
+                    var body = new net.minecraft.world.phys.AABB(x-.30,90.025,z-.30,x+.30,91.87,z+.30);
+                    if (level.getBlockCollisions(null,body).iterator().hasNext()) throw new AssertionError("fixture behind door "+facing+" "+hinge+" "+body);
+                    if (!CrowdDoors.tryOpenServer(level,now += 6,base))
+                        throw new AssertionError("door did not open");
+                    if (!level.getBlockCollisions(null,body).iterator().hasNext()) throw new AssertionError("leaf missed actor "+facing+" "+hinge+" "+level.getBlockState(base));
+                    if (CrowdGround.occupied(level,body)) throw new AssertionError("retired during door swing");
+                    LevelNavigation.invalidateCaches();
+                    for (boolean filter : new boolean[]{false,true}) {
+                        road.groundBlocks = filter ? List.of("minecraft:stone") : List.of();
+                        double[] pos = {x,90,z,0};
+                        boolean[] flags = {false,false,false};
+                        LevelNavigation.settle(level,road,pos,flags,.3,1.875,1,true,.05);
+                        if (flags[2] || pos[1]!=90 || !LevelNavigation.clear(level,pos[0],90,pos[2],.3,1.875)
+                                || Math.hypot(x-pos[0],z-pos[2]) > .4) throw new AssertionError("swing "+facing+" "+hinge);
+                        if (!LevelNavigation.settle(level,road,pos,flags,.3,1.875,1,true,.05))
+                            throw new AssertionError("cannot resume");
+                    }
+                    level.removeBlock(base,false);
+                    level.removeBlock(base.above(),false);
+                }
+            }
+            level.setBlockAndUpdate(base,Blocks.STONE.defaultBlockState());
+            CrowdGround.invalidate(base);
+            if (!CrowdGround.occupied(level,new net.minecraft.world.phys.AABB(8.2,90.03,8.2,8.8,91.8,8.8)))
+                throw new AssertionError("solid wall skipped");
+        } finally {
+            level.removeBlock(base,false);
+            level.removeBlock(base.above(),false);
+            LevelNavigation.invalidateCaches();
+            CrowdGround.invalidate(base);
+        }
+    }
+
     void cover() {
         var reaction = new CrowdPanic();
         BlockPos a = new BlockPos(9,91,8), b = new BlockPos(8,90,9), c = new BlockPos(9,90,8);
         try {
             if (reaction.hide(level,1,0,8.5,90,8.5,12.5,91.6,8.5,true) || !reaction.active)
                 throw new AssertionError("open ground");
+            if (Math.abs(reaction.facing(8.5,8.5,0)-Math.PI/2)>1e-6) throw new AssertionError("wrong panic bearing");
+            BlockPos far = new BlockPos(11,91,8);
+            level.setBlockAndUpdate(far,Blocks.STONE.defaultBlockState());
+            try {
+                if (reaction.hide(level,6,0,8.5,90,8.5,13.5,91.6,8.5,true)) throw new AssertionError("distant wall on plain");
+            } finally { level.removeBlock(far,false); }
+            reaction.reset();
             level.setBlockAndUpdate(a,Blocks.STONE.defaultBlockState());
             if (!reaction.hide(level,7,0,8.5,90,8.5,12.5,91.6,8.5,true)) throw new AssertionError("concealed");
+            if (reaction.hide(level,8,0,8.5,90,8.5,12.1,91.6,8.5,true) || !reaction.fleeing(8))
+                throw new AssertionError("approach did not break cover");
+            if (reaction.hide(level,13,0,8.5,90,8.5,12.1,91.6,8.5,true))
+                throw new AssertionError("immediate recrouch");
+            reaction.reset();
             level.removeBlock(a,false);
             if (reaction.hide(level,14,0,8.5,90,8.5,12.5,91.6,8.5,true)) throw new AssertionError("cover removed");
             level.setBlockAndUpdate(b,Blocks.STONE.defaultBlockState());
@@ -628,6 +714,11 @@ final class ServerMotionRegression {
         field(groupType,"activeLimit").setInt(group,1);
         var hit = new LayoutPayloads.CrowdHitRequest(dim,road.id,0,1,3f,1f,false,false,(byte)0,5,90,8,1,0,0);
         var hp = (Map<Integer,Float>)field(groupType,"hp").get(group);
+        ServerCrowdCompute.setRagdollMode(server,true);
+        ServerCrowdCompute.handleClientHit(player,hit);
+        if (!hp.isEmpty()) throw new AssertionError("unnegotiated client changed hit points");
+        ServerCrowdCompute.setRagdollMode(server,false);
+        connectPeer();
         ServerCrowdCompute.handleClientHit(player,hit);
         advance(1,1);
         if (!hp.isEmpty() || field(actorType,"body").get(actor) != null)

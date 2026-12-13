@@ -64,11 +64,9 @@ final class CrowdPlayerAnimation {
                 * land * (1 - sleep);
         if (transition != null && transition.panic > .01f) {
             float alarm = transition.panic * land;
-            double scan = CrowdNavigation.animationTime() * (3.35 + .15 * (ghost.idx() & 3)) + phase;
-            // Ease into each glance and pause briefly before looking the other way.
-            yaw += alarm * (.67f + .19f * transition.crouch)
-                    * (float)Math.tanh(1.6 * Math.sin(scan + .55 * Math.sin(scan * .6)));
-            pitch += alarm * (.08f + .10f * (float)Math.sin(scan * .78 + phase));
+            // The actor already tracks the threat. Suppress idle glances while alert.
+            yaw *= 1 - alarm;
+            pitch += alarm * .06f;
         }
         return new HeadPose(pitch, yaw, roll);
     }

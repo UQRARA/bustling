@@ -144,6 +144,8 @@ public final class ServerCrowdCompute {
         long checkSight;
         boolean canSee;
         int followingId = -1, interactionMode;
+        double lastPlayerX, lastPlayerZ, pursuit;
+        boolean retreatRunning;
         double escapeHeading = Double.NaN;
         long escapeHeadingUntil = Long.MIN_VALUE;
         double panicBias;
@@ -1563,7 +1565,9 @@ public final class ServerCrowdCompute {
         flags[1] = a.floating;
         flags[2] = a.hidden;
         boolean grounded = LevelNavigation.settle(level, row, pos, flags, radius, height, climb, row.ground, dt);
+        a.x = pos[0];
         a.y = pos[1];
+        a.z = pos[2];
         a.fallSpeed = pos[3];
         a.falling = flags[0];
         a.floating = flags[1];
@@ -2024,7 +2028,7 @@ public final class ServerCrowdCompute {
                                 continue;
                             }
                             // Wait at a safe distance instead of fleeing to the edge of the simulation.
-                            if (dx*dx + dz*dz >= 14*14) { a.speed = 0; continue; }
+                            if (dx*dx + dz*dz >= 14*14 && !a.panic.fleeing(serverTick)) { a.speed = 0; continue; }
                             if (Math.hypot(dx, dz) < 1e-4) {
                                 double ang = (a.index * 2.3999632297);
                                 dx = Math.sin(ang); dz = Math.cos(ang);
@@ -2871,11 +2875,22 @@ public final class ServerCrowdCompute {
         if (id != a.followingId || Integer.signum(mode) != a.interactionMode) {
             a.detour.clear();
             a.followingId = id;
+            a.pursuit = 0;
+            a.retreatRunning = false;
+            if (best != null) { a.lastPlayerX = best.getX(); a.lastPlayerZ = best.getZ(); }
             a.interactionMode = Integer.signum(mode);
         }
         if (best == null) return false;
         double dx = best.getX() - a.x, dz = best.getZ() - a.z;
         double distance = Math.hypot(dx, dz);
+        if (mode > 0) {
+            double previous = Math.hypot(a.lastPlayerX-a.x,a.lastPlayerZ-a.z);
+            a.pursuit = CrowdPace.pursuit(a.pursuit,previous-distance,dt);
+            a.retreatRunning = CrowdPace.escapeRunning(a.retreatRunning,a.pursuit,distance,mode,.28+(a.index&3)*.08);
+            a.lastPlayerX = best.getX();
+            a.lastPlayerZ = best.getZ();
+            if (a.retreatRunning) speed = Math.max(speed,3.5);
+        }
         double bearing = distance > .01 ? Math.atan2(dx, dz) : a.yaw;
         double travel = mode < 0 ? distance - (PlayerApproach.HOLD_DISTANCE + (a.index % 5) * .14) : -4;
         float oldYaw = a.yaw;
@@ -2888,7 +2903,7 @@ public final class ServerCrowdCompute {
             else navigateActorToward(level, g, zones, a, goal[0], goal[1],
                     Math.min(Math.abs(travel)/dt, speed * (PlayerApproach.perceptive(a.index) ? 1.5 : 1.12)), dt, null, false);
         }
-        if (mode < 0 || (a.index & 3) == 1) a.yaw = (float) turnTowards(oldYaw, bearing, dt * 6);
+        a.yaw = (float) turnTowards(oldYaw, bearing, dt * (mode > 0 ? 10 : 6));
         return true;
     }
 
@@ -2899,7 +2914,8 @@ public final class ServerCrowdCompute {
             Long d = g.deadDay.get(a.index);
             if (d != null && d == worldDay) continue;
             syncActors.add(new LayoutPayloads.SyncActor(
-                    a.index, a.x, a.bed != null ? a.bed.y() : a.seat == null ? a.y : seatAnchor(a), a.z, a.yaw,
+                    a.index, a.x, a.bed != null ? a.bed.y() : a.seat == null ? a.y : seatAnchor(a), a.z,
+                    a.panic.active ? (float)a.panic.facing(a.x,a.z,a.yaw) : a.yaw,
                     a.panic.crouching ? CrowdPanic.CROUCH : a.bed != null ? CrowdSeat.SLEEPING : a.seat == null ? a.speed : CrowdSeat.SITTING,
                     a.hurtUntil >= serverTick, a.aggroUntil >= serverTick, a.aggroPlayerId, a.panic.active));
         }

@@ -446,6 +446,17 @@ public final class LevelNavigation {
         return Double.NaN;
     }
 
+    private static boolean releaseDoor(Level level, CrowdData.Emitter row, double[] pos, boolean[] flags,
+                                       double radius, double height, boolean ground) {
+        var safe = CrowdDoors.release(level,row,pos[0],pos[1],pos[2],radius,height,ground,flags[1]);
+        if (safe == null) return false;
+        pos[0] = safe.x;
+        pos[2] = safe.z;
+        pos[3] = 0;
+        flags[0] = flags[2] = false;
+        return true;
+    }
+
     /**
      * Exact CrowdNavigation.settle gravity / water / block-escape validation.
      * posAndFallSpeed = [x, y, z, fallSpeed] (mutated), stateFlags = [falling, floating, hidden] (mutated).
@@ -474,6 +485,7 @@ public final class LevelNavigation {
             posAndFallSpeed[3] = 0.0;
             double feet = CrowdWater.floatingFeet(level, x, z, water, height);
             if (!clear(level, x, y, z, radius, height)) {
+                if (releaseDoor(level,row,posAndFallSpeed,stateFlags,radius,height,ground)) return false;
                 stateFlags[2] = true;
                 return false;
             }
@@ -487,6 +499,7 @@ public final class LevelNavigation {
 
         if (!ground) {
             stateFlags[2] = !clear(level, x, y, z, radius, height);
+            if (stateFlags[2] && releaseDoor(level,row,posAndFallSpeed,stateFlags,radius,height,false)) return false;
             stateFlags[0] = false;
             posAndFallSpeed[3] = 0.0;
             return !stateFlags[2];
@@ -527,6 +540,7 @@ public final class LevelNavigation {
         }
 
         if (blocked) {
+            if (releaseDoor(level,row,posAndFallSpeed,stateFlags,radius,height,ground)) return false;
             if (escape > y && escape <= y + climb + .001 && clear(level, x, escape, z, radius, height)) {
                 posAndFallSpeed[1] = escape;
                 stateFlags[2] = false;
