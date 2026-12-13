@@ -177,15 +177,11 @@ public abstract class UiScreen extends Screen {
         }
         headerContentRight = nextX + HEADER_BUTTON_W - 2;
         headerContentLeft = left + inset + 3;
-        String light = tr("style.light"), dark = tr("style.dark");
-        int segment = UiMetrics.styleWidth(headerContentRight-headerContentLeft,
-                Math.max(font.width(light),font.width(dark)));
-        if (segment > 0) {
-            addRenderableWidget(new UiButton(headerContentLeft,top+5,segment,14,light,-1,
-                    UiButton.Style.LIGHT,() -> UiStyle.select(true)).tip(tr("style.light_tip")));
-            addRenderableWidget(new UiButton(headerContentLeft+segment+1,top+5,segment,14,dark,-1,
-                    UiButton.Style.DARK,() -> UiStyle.select(false)).tip(tr("style.dark_tip")));
-            headerContentLeft += segment*2+6;
+        int toggleWidth = UiMetrics.styleWidth(headerContentRight - headerContentLeft);
+        if (toggleWidth > 0) {
+            addRenderableWidget(new UiButton(headerContentLeft, top + 5, toggleWidth, HEADER_BUTTON_H,
+                    "", -1, UiButton.Style.THEME, UiStyle::toggle));
+            headerContentLeft += toggleWidth + 5;
         }
     }
 

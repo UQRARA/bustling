@@ -44,9 +44,8 @@ public final class UiMetrics {
     public static final int OVERLAY_MARGIN = 4;
 
     /** Keep space for the existing header tools and title at high GUI scales. */
-    static int styleWidth(int room, int label) {
-        int full = Math.max(30, label + 19);
-        return room >= 2 * full + 72 ? full : room >= 74 ? 16 : 0;
+    static int styleWidth(int room) {
+        return room >= 56 ? 16 : 0;
     }
 
     private UiMetrics() {}

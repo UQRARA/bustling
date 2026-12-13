@@ -395,6 +395,13 @@ public final class UiKit {
     public static void icon(GuiGraphics gg, int index, int x, int y, int rgb) {
         if (index < 0) return;
         int[] uv = UiIcons.uv(index);
+        if (UiStyle.orbit()) {
+            // The day atlas already has its own ink and signal colors. Applying a second tint
+            // would collapse its highlights and strokes into one dark silhouette.
+            int bank = rgb == UiTheme.dim ? 64 : 0;
+            blit(gg, UiStyle.ICONS, x, y, uv[0], uv[1] + bank, ICON_SIZE, ICON_SIZE);
+            return;
+        }
         blit(gg, TEX_ICONS, x, y, uv[0], uv[1], ICON_SIZE, ICON_SIZE, rgb);
     }
 

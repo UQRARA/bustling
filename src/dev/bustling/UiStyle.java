@@ -5,10 +5,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.network.chat.Component;
 
 /** Client-only skin, applied only while painting a mod screen. */
 final class UiStyle {
     static final int INK = 0x203344, ORANGE = 0xd85220, BLUE = 0x205c79;
+    static final ResourceLocation ICONS = texture("orbit_icons");
     static final ResourceLocation HARDWARE = texture("orbit_hardware");
     private static final ResourceLocation GRID = texture("orbit_grid");
     private static boolean loaded, light, painting;
@@ -29,9 +31,12 @@ final class UiStyle {
         }
     }
 
-    static void select(boolean next) {
-        if (next == light) return;
-        light = next;
+    static Component narration() {
+        return Component.translatable(light ? "bustling.style.to_dark" : "bustling.style.to_light");
+    }
+
+    static void toggle() {
+        light = !light;
         try {
             Path path = file();
             Files.createDirectories(path.getParent());
@@ -129,29 +134,33 @@ final class UiStyle {
         UiKit.fill(g,x+1,y+h-2,w-2,1,0xafffffff);
     }
 
-    static void segment(GuiGraphics g,int x,int y,int w,int h,String name,boolean sun,boolean hover) {
-        boolean active = sun == light;
-        int bg = active ? (light ? INK : 0x96b9cf) : light ? 0xdce1df : 0x273340;
-        int fg = active ? (light ? 0xfff8e7 : 0x172836) : light ? INK : 0xd6e1ea;
-        UiKit.fill(g,x,y,w,h,0xff000000 | bg);
-        if (hover) g.renderOutline(x,y,w,h,light ? 0xffde5624 : 0xffebc58f);
-        if (active) UiKit.fill(g,x+2,y+h-2,w-4,1,light?0xffff7838:0xff35546e);
-        int cx=x+(w<27 ? w/2 : 7), cy=y+h/2-1;
-        if (sun) {
-            int ink = active ? 0xffff873f : 0xff000000|fg;
-            UiKit.fill(g,cx-1,cy-1,3,3,ink);
-            for (int i=-1;i<=1;i+=2) {
-                UiKit.fill(g,cx+4*i,cy,1,1,ink);
-                UiKit.fill(g,cx,cy+4*i,1,1,ink);
-                UiKit.fill(g,cx+3*i,cy-3,1,1,ink);
-                UiKit.fill(g,cx+3*i,cy+3,1,1,ink);
+    static void toggleIcon(GuiGraphics g, int x, int y, int w, int h, boolean highlight) {
+        int bg = light ? (highlight ? 0xfffee5c8 : 0xfffffdf2)
+                       : (highlight ? 0xff3c536a : 0xff253748);
+        UiKit.fill(g, x, y, w, h, bg);
+        g.renderOutline(x, y, w, h, highlight ? (light ? 0xffc45323 : 0xffeac387)
+                                             : (light ? 0xff829399 : 0xff17232d));
+        int cx = x + w / 2, cy = y + h / 2;
+        if (light) {
+            int sun = 0xffc74f1d;
+            UiKit.fill(g, cx - 2, cy - 1, 5, 3, sun);
+            UiKit.fill(g, cx - 1, cy - 2, 3, 5, sun);
+            UiKit.fill(g, cx - 1, cy - 1, 3, 3, 0xffffbf56);
+            for (int i = -1; i <= 1; i += 2) {
+                UiKit.fill(g, cx + 4*i, cy, 1, 1, sun);
+                UiKit.fill(g, cx, cy + 4*i, 1, 1, sun);
+                UiKit.fill(g, cx + 3*i, cy - 3, 1, 1, sun);
+                UiKit.fill(g, cx + 3*i, cy + 3, 1, 1, sun);
             }
         } else {
-            UiKit.fill(g,cx-3,cy-2,5,5,0xff000000|fg);
-            UiKit.fill(g,cx-2,cy-3,3,7,0xff000000|fg);
-            UiKit.fill(g,cx,cy-3,3,5,0xff000000|bg);
-            UiKit.fill(g,cx+3,cy-2,1,1,0xff000000|fg);
+            int moon = 0xffd8edf7;
+            UiKit.fill(g, cx - 4, cy - 2, 8, 5, moon);
+            UiKit.fill(g, cx - 3, cy - 3, 6, 7, moon);
+            UiKit.fill(g, cx - 2, cy - 4, 4, 9, moon);
+            UiKit.fill(g, cx - 1, cy - 4, 5, 6, bg);
+            UiKit.fill(g, cx - 2, cy - 3, 1, 4, bg);
+            UiKit.fill(g, cx + 2, cy - 3, 1, 3, 0xfff8c37a);
+            UiKit.fill(g, cx + 1, cy - 2, 3, 1, 0xfff8c37a);
         }
-        if (w>=27) UiKit.text(g,name,x+14,y+3,fg);
     }
 }

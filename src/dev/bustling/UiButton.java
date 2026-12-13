@@ -9,7 +9,7 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 public class UiButton extends AbstractWidget {
-    public enum Style { BUTTON, TAB, ROW, LIGHT, DARK }
+    public enum Style { BUTTON, TAB, ROW, THEME }
     public interface Press { void run(); }
 
     private final Style style;
@@ -86,7 +86,7 @@ public class UiButton extends AbstractWidget {
         int icon = currentIcon();
         int x = this.getX(), y = this.getY();
         switch (this.style) {
-            case LIGHT, DARK -> UiStyle.segment(gg,x,y,width,height,label,style == Style.LIGHT,isHoveredOrFocused());
+            case THEME -> UiStyle.toggleIcon(gg, x, y, width, height, isHoveredOrFocused());
             case TAB -> UiKit.tab(gg, x, y, this.width, this.height, this.selected,
                     this.isHoveredOrFocused(), this.accent, icon, label, !this.active);
             case ROW -> renderRow(gg, x, y, label, icon);
@@ -162,7 +162,7 @@ public class UiButton extends AbstractWidget {
 
     @Override
     protected void updateWidgetNarration(NarrationElementOutput output) {
-        Component title = this.getMessage();
+        Component title = style == Style.THEME ? UiStyle.narration() : this.getMessage();
         if (title.getString().isEmpty() && this.tooltip != null) {
             title = Component.literal(this.tooltip);
         }

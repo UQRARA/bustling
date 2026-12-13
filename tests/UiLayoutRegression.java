@@ -21,14 +21,9 @@ public final class UiLayoutRegression {
     }
 
     private static void testStyleSelector() {
-        for (int label : new int[]{18, 25, 80}) {
-            int full = label + 19;
-            int enough = 2 * full + 72;
-            check(UiMetrics.styleWidth(enough, label) == full, "missing full style labels");
-            check(UiMetrics.styleWidth(enough - 1, label) == 16, "compact style selector");
-            check(UiMetrics.styleWidth(74, label) == 16, "icon width");
-            check(UiMetrics.styleWidth(73, label) == 0, "avoid header overlap");
-        }
+        check(UiMetrics.styleWidth(300) == 16, "one fixed-size theme toggle");
+        check(UiMetrics.styleWidth(56) == 16, "compact theme toggle");
+        check(UiMetrics.styleWidth(55) == 0, "avoid title and action overlap");
     }
 
     private static void testViewportFit() {
