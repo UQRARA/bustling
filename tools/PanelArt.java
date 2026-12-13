@@ -105,12 +105,12 @@ public class PanelArt {
     // Enamel console, 24 px registration grid and slotted rotary encoders.
     static void orbit() throws Exception {
         canvas(336,216);
-        rect(0,0,336,216,0xe5e6dd);
+        // Keep the grid transparent so the panel palette controls the background.
         for (int x=0;x<336;x+=24) for (int y=0;y<216;y+=24) {
-            rect(x+12,y,1,24,0xdaddd6);
-            rect(x,y+12,24,1,0xdaddd6);
-            rect(x+10,y+12,5,1,0xbfc9c7);
-            rect(x+12,y+10,1,5,0xbfc9c7);
+            rect(x+12,y,1,24,0xb5bebd);
+            rect(x,y+12,24,1,0xb5bebd);
+            rect(x+10,y+12,5,1,0x94a5a7);
+            rect(x+12,y+10,1,5,0x94a5a7);
         }
         save("orbit_grid");
         canvas(128,64);

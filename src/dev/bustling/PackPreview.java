@@ -44,9 +44,9 @@ final class PackPreview {
         int left = box.x(), top = box.y(), w = box.w(), h = box.h();
         int center = box.centerX();
         var font = Minecraft.getInstance().font;
-        g.fill(left, top, left + w, top + h, UiStyle.orbit() ? 0xffe4e8df : 0xFF19232E);
+        g.fill(left, top, left + w, top + h, UiStyle.orbit() ? 0xff000000 | UiTheme.panel : 0xFF19232E);
         g.renderOutline(left, top, w, h, 0xFF60798A);
-        g.fill(left + 1, top + 1, left + w - 1, top + 16, UiStyle.orbit() ? 0xffc6dce1 : 0xFF2A3B49);
+        g.fill(left + 1, top + 1, left + w - 1, top + 16, UiStyle.orbit() ? UiStyle.SELECTED : 0xFF2A3B49);
         UiKit.fillA(g, left + 1, top + 16, w - 2, 1, UiTheme.copper, 130);
         UiKit.textCenter(g, UiKit.ellipsis(font, row.name(), w - 8), center, top + 5, UiTheme.text);
         boolean details = !row.description().isBlank() && h >= 72;

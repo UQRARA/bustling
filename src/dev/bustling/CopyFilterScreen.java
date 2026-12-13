@@ -154,7 +154,7 @@ final class CopyFilterScreen extends UiScreen {
             boolean highlighted = isHoveredOrFocused();
             if (highlighted) g.fill(x, getY(), x + getWidth(), getY() + getHeight(), UiStyle.orbit() ? 0x60348593 : 0x80394250);
             g.fill(x + 1, y, x + 10, y + 9, highlighted ? 0xffe3b681 : 0xff6f7580);
-            g.fill(x + 2, y + 1, x + 9, y + 8, UiStyle.orbit() ? (checked ? 0xff205c79 : 0xfffaf8ee) : (checked ? 0xff634d3c : 0xff29303b));
+            g.fill(x + 2, y + 1, x + 9, y + 8, UiStyle.orbit() ? (checked ? 0xff205c79 : 0xff000000 | UiTheme.card) : (checked ? 0xff634d3c : 0xff29303b));
             if (checked) {
                 int mark = 0xfff3d6ab;
                 g.fill(x + 3, y + 4, x + 4, y + 6, mark);

@@ -157,7 +157,7 @@ public final class UiKit {
     static void tab(GuiGraphics gg, int x, int y, int w, int h, boolean selected, boolean hovered,
                     int accent, int icon, String label, boolean locked) {
         if (UiStyle.orbit()) {
-            fill(gg,x,y,w,h,selected ? 0xffd4e2e5 : hovered ? 0xffffe3ce : 0xffeff0eb);
+            fill(gg,x,y,w,h,selected ? UiStyle.SELECTED : hovered ? UiStyle.HOVERED : 0xff000000 | UiTheme.list);
             fill(gg,x,y+h-2,w,2,selected ? 0xffd85220 : 0xffa3afb2);
             if (selected) fill(gg,x,y,3,h-2,0xff203344);
         } else if (selected) {
@@ -361,7 +361,7 @@ public final class UiKit {
         if (UiStyle.orbit()) {
             fill(gg,x-1,y,8,6,0xff304653);
             fill(gg,x,y+1,6,4,on ? 0xff309286 : 0xffa5b0af);
-            fill(gg,x+(on?3:0),y+1,3,4,0xfffffaf0);
+            fill(gg,x+(on?3:0),y+1,3,4,0xff000000 | UiTheme.bevel);
             return;
         }
         blit(gg, TEX_PANEL, x, y, on ? 174 : 184, 0, 6, 6, on ? accent : UiTheme.dim);

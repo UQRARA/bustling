@@ -38,7 +38,8 @@ public final class WorldScreen extends UiScreen {
     private int fieldWidth, compactFieldWidth, rowHeight, presetNameX, plannerLeftX;
     private int displayedEnvironmentPercent;
     private boolean showFooter;
-    private float leverPos = WorldSystem.enabled ? 1f : 0f;
+    private static final int LEVER_SPACE = 52;
+    private float leverDegrees = targetLeverDegrees();
     private long lastOverlayMs;
     private final float[] gearAngles = { (float)Math.PI / 8, 0, (float)Math.PI / 8 };
 
@@ -58,9 +59,9 @@ public final class WorldScreen extends UiScreen {
     @Override protected String titleText() { return tr("common.settings"); }
     @Override protected Screen parentScreen() { return parent; }
 
-    // Reserve outer safe space for the left bronze gears (18px) and right 15-deg long lever (24px)
-    @Override protected int outerMarginLeft() { return 18; }
-    @Override protected int outerMarginRight() { return 24; }
+    // Reserve the swing once so toggling the HUD never moves the controls.
+    @Override protected int outerMarginLeft() { return Math.clamp(width - W - LEVER_SPACE, 18, 46); }
+    @Override protected int outerMarginRight() { return Math.clamp(width - 18 - 278, 24, LEVER_SPACE); }
 
     @Override protected void resetDefaults() { WorldSystem.resetDefaults(); syncLocks(); }
     @Override protected String resetTip() { return tr("world.reset"); }
@@ -132,12 +133,26 @@ public final class WorldScreen extends UiScreen {
         return -1;
     }
 
-    private int rightLeverEdgeX() { return Math.min(width - 24, left + panelW - 1); }
+    private static float targetLeverDegrees() {
+        return ModPerfHud.isVisible() ? 45f : WorldSystem.enabled ? 15f : 0f;
+    }
+
+    private int rightLeverEdgeX() { return left + panelW - 1; }
+    private float leverScale() {
+        return Math.min(1f, (width - rightLeverEdgeX() - 4f) / (LEVER_SPACE - 4f));
+    }
     private int rightLeverPivotY() { return top + 48; }
 
     private boolean overRightLever(double mx, double my) {
         int rx = rightLeverEdgeX(), py = rightLeverPivotY();
-        return mx >= rx - 2 && mx <= rx + 24 && my >= py - 14 && my <= py + 60;
+        if (mx >= rx && mx <= rx + 14 && my >= py - 14 && my <= py + 56) return true;
+        // Transform the cursor back into the handle's local space, including during the swing.
+        double dx = mx - rx - 3, dy = my - py;
+        double radians = Math.toRadians(leverDegrees);
+        double cos = Math.cos(radians), sin = Math.sin(radians);
+        double x = (dx * cos - dy * sin) / leverScale();
+        double y = (dx * sin + dy * cos) / leverScale();
+        return mx >= rx && x >= -7 && x <= 13 && y >= -9 && y <= 59;
     }
 
     @Override protected void buildWidgets() {
@@ -557,13 +572,9 @@ public final class WorldScreen extends UiScreen {
         }
         gg.fill(leftX, top + 33, leftX + 1, top + 127, 0xff171b22);
 
-        // ---- Right Edge: Top-pivot long lever matching client_settings.bbmodel (0 deg flush / 15 deg open) ----
-        float targetLever = WorldSystem.enabled ? 1f : 0f;
-        if (Math.abs(leverPos - targetLever) > 0.005f) {
-            leverPos += (targetLever - leverPos) * Math.min(1f, dt * 14f);
-        } else {
-            leverPos = targetLever;
-        }
+        float target = targetLeverDegrees();
+        leverDegrees += (target - leverDegrees) * (float) -Math.expm1(-dt * 18);
+        if (Math.abs(target - leverDegrees) < 0.05f) leverDegrees = target;
 
         int rightX = rightLeverEdgeX();
         int pivotY = rightLeverPivotY();
@@ -573,14 +584,16 @@ public final class WorldScreen extends UiScreen {
         gg.blit(hardware, rightX - 1, pivotY - 8, 64, 0, 16, 64, 128, 64);
         // Compact status LED cleanly mounted above the top pivot
         gg.fill(rightX, pivotY - 14, rightX + 5, pivotY - 9, 0xff171b22);
-        gg.fill(rightX + 1, pivotY - 13, rightX + 4, pivotY - 10, WorldSystem.enabled ? 0xff75f3a2 : 0xffff716b);
+        int lamp = WorldSystem.enabled ? 0xff75f3a2 : 0xffff716b;
+        if (ModPerfHud.isVisible()) lamp = nowMs % 1000 < 550 ? 0xffffdf49 : 0xff80631d;
+        gg.fill(rightX + 1, pivotY - 13, rightX + 4, pivotY - 10, lamp);
 
-        // Top-pivot long lever: OFF = 0 deg (flush with sidebar), ON = -15 deg (swings 15 deg outward to the right)
-        float armAngle = -leverPos * (float) Math.toRadians(15.0);
+        float armAngle = -(float) Math.toRadians(leverDegrees);
         if (overLever) gg.setColor(1.12f, 1.08f, 1.04f, 1f);
         gg.pose().pushPose();
         gg.pose().translate(rightX + 3f, pivotY, 0f);
         gg.pose().mulPose(Axis.ZP.rotation(armAngle));
+        gg.pose().scale(leverScale(), leverScale(), 1f);
         gg.blit(hardware, -5, -7, 80, 0, 16, 64, 128, 64);
         gg.pose().popPose();
         gg.setColor(1f, 1f, 1f, 1f);

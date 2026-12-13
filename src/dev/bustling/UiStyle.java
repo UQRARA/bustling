@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 /** Client-only skin, applied only while painting a mod screen. */
 final class UiStyle {
     static final int INK = 0x203344, ORANGE = 0xd85220, BLUE = 0x205c79;
+    static final int SELECTED = 0xffa6c4ca, HOVERED = 0xffe0c3a6;
     static final ResourceLocation ICONS = texture("orbit_icons");
     static final ResourceLocation HARDWARE = texture("orbit_hardware");
     private static final ResourceLocation GRID = texture("orbit_grid");
@@ -61,8 +62,8 @@ final class UiStyle {
             UiTheme.copper=copper; UiTheme.area=area; UiTheme.path=path; UiTheme.walk=walk; UiTheme.delete=delete;
         }
     }
-    private static final Palette ORBIT = new Palette(0xe2e2d9,0xfaf9f2,0xe5ebea,0xf4f4ef,
-            INK,0xffffff,0x8d9aa0,0xf9f8ef,0x93c3cc,0x182c39,0x344b59,0x526372,ORANGE,
+    private static final Palette ORBIT = new Palette(0xbfc6c4,0xd6d9d2,0xc6d1d1,0xcdd3ce,
+            INK,0xe5e8df,0x78888e,0xdadcd4,0x80adb8,0x112632,0x263e4c,0x394f5c,ORANGE,
             BLUE,0x984019,0x18665d,0xa2342a);
     private static Palette previous;
     static boolean orbit() { return painting; }
@@ -93,11 +94,11 @@ final class UiStyle {
 
     static void frame(GuiGraphics g,int x,int y,int w,int h) {
         UiKit.shadow(g,x,y,w,h);
-        UiKit.fill(g,x+1,y+1,w-2,h-2,0xffd5d8d4);
+        UiKit.fill(g,x+1,y+1,w-2,h-2,0xffa5b1b1);
         UiKit.border(g,x,y,w,h,INK,3);
-        UiKit.border(g,x+1,y+1,w-2,h-2,0xffffff,2);
+        UiKit.border(g,x+1,y+1,w-2,h-2,UiTheme.bevel,2);
         UiKit.fill(g,x+3,y+h-3,w-6,2,0xff89999f);
-        UiKit.fill(g,x+3,y+3,w-6,h-6,0xffe8e8df);
+        UiKit.fill(g,x+3,y+3,w-6,h-6,0xff000000 | UiTheme.panel);
         for (int i=0;i<3;i++) UiKit.fill(g,x+10+i*7,y+h-3,5,2,i==0?0xffd85220:i==1?0xff31828c:0xff243c50);
         for (int i=0;i<9;i++) UiKit.fill(g,x+w-12-i*3,y+h-3,1,2,0xff435662);
     }
@@ -108,22 +109,22 @@ final class UiStyle {
     }
 
     static void banner(GuiGraphics g,int x,int y,int w) {
-        UiKit.fill(g,x,y,w,18,0xfff8f6eb);
+        UiKit.fill(g,x,y,w,18,0xff000000 | UiTheme.card);
         UiKit.fill(g,x,y+17,w,2,0xff243947);
         UiKit.fill(g,x,y+17,w/5,2,0xffdd5423);
         UiKit.fill(g,x+w/5+2,y+17,w/12,2,0xff317c8a);
-        UiKit.fill(g,x+w/5,y+17,2,2,0xfff8f6eb);
-        UiKit.fill(g,x+w/5+2+w/12,y+17,2,2,0xfff8f6eb);
+        UiKit.fill(g,x+w/5,y+17,2,2,0xff000000 | UiTheme.card);
+        UiKit.fill(g,x+w/5+2+w/12,y+17,2,2,0xff000000 | UiTheme.card);
     }
 
     static void key(GuiGraphics g,int x,int y,int w,int h,UiKit.BtnState state) {
         boolean down = state == UiKit.BtnState.ACTIVE;
         boolean hover = state == UiKit.BtnState.HOVER;
-        int surface = down ? 0xffc2dce0 : hover ? 0xffffe4c9 : state == UiKit.BtnState.DISABLED ? 0xffdce0de : 0xfffbfaf4;
+        int surface = down ? SELECTED : hover ? HOVERED : state == UiKit.BtnState.DISABLED ? 0xffb4bfc1 : 0xff000000 | UiTheme.button;
         UiKit.fill(g,x+1,y+1,w-2,h-2,surface);
         UiKit.border(g,x,y,w,h,hover ? ORANGE : down ? BLUE : 0x75868c,1);
-        UiKit.fill(g,x+2,y+1,w-4,1,down ? 0xff92adb4 : 0xffffffff);
-        UiKit.fill(g,x+1,y+h-2,w-2,1,down ? 0xffdeeff0 : 0xffc1c7c5);
+        UiKit.fill(g,x+2,y+1,w-4,1,down ? 0xff79949b : 0xff000000 | UiTheme.bevel);
+        UiKit.fill(g,x+1,y+h-2,w-2,1,down ? 0xffcadada : 0xffa3aead);
         if (down && w>22) UiKit.fill(g,x+2,y+3,2,h-6,0xffcf491b);
     }
 
@@ -131,11 +132,11 @@ final class UiStyle {
         UiKit.fill(g,x,y,w,h,0xff000000 | color);
         UiKit.border(g,x,y,w,h,0x748590,1);
         UiKit.fill(g,x+1,y+1,w-2,1,0x380f314b);
-        UiKit.fill(g,x+1,y+h-2,w-2,1,0xafffffff);
+        UiKit.fill(g,x+1,y+h-2,w-2,1,0x85e9eeea);
     }
 
     static void toggleIcon(GuiGraphics g, int x, int y, int w, int h, boolean highlight) {
-        int bg = light ? (highlight ? 0xfffee5c8 : 0xfffffdf2)
+        int bg = light ? (highlight ? HOVERED : 0xff000000 | ORBIT.button)
                        : (highlight ? 0xff3c536a : 0xff253748);
         UiKit.fill(g, x, y, w, h, bg);
         g.renderOutline(x, y, w, h, highlight ? (light ? 0xffc45323 : 0xffeac387)

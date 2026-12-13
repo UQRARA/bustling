@@ -1274,7 +1274,7 @@ public final class EditScreen extends UiScreen {
                 gg.pose().pushPose();
                 try {
                     gg.pose().translate(0, 0, 400);
-                    gg.fill(bx, by, bx + bw, by + 14, UiStyle.orbit() ? 0xfff7f7ec : 0xec222730);
+                    gg.fill(bx, by, bx + bw, by + 14, UiStyle.orbit() ? 0xff000000 | UiTheme.card : 0xec222730);
                     gg.renderOutline(bx, by, bw, 14, UiTheme.alpha(borderColor, hasTarget ? 235 : 185));
                     UiKit.text(gg, UiKit.ellipsis(font, badge, bw - 8), bx + 4, by + 3,
                             hasTarget ? (UiStyle.orbit() ? 0x775013 : GROUP_LIST_ACCENT) : UiTheme.text);
@@ -1294,7 +1294,7 @@ public final class EditScreen extends UiScreen {
         gg.pose().pushPose();
         try {
             gg.pose().translate(0, 0, 400);
-            gg.fill(menuX, menuY, menuX + menuWidth, menuY + menuHeight(), UiStyle.orbit() ? 0xfff7f7ec : 0xff202630);
+            gg.fill(menuX, menuY, menuX + menuWidth, menuY + menuHeight(), UiStyle.orbit() ? 0xff000000 | UiTheme.card : 0xff202630);
             int highlight = listAccent();
             gg.renderOutline(menuX, menuY, menuWidth, menuHeight(), UiTheme.alpha(highlight, 185));
             for (int i = 0; i < groupMenu.size(); i++) {
