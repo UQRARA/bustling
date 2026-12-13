@@ -8,21 +8,16 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
-import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-/** Tools and devices alias vanilla entries; CrowdNpcEntity provides optional server combat entities. */
+/** Use vanilla carriers so players without Bustling can join. */
 public final class WorldItems {
-    static DeferredHolder<EntityType<?>, EntityType<CrowdNpcEntity>> CROWD_NPC_TYPE;
 
     private WorldItems() {}
 
@@ -45,17 +40,9 @@ public final class WorldItems {
         alias(blocks, "diffusion_device", "spawner");
         blocks.register(bus);
 
-        var entities = DeferredRegister.create(Registries.ENTITY_TYPE, "bustling");
-        CROWD_NPC_TYPE = entities.register("crowd_npc", () -> EntityType.Builder.<CrowdNpcEntity>of(
-                        CrowdNpcEntity::new, MobCategory.MISC)
-                .sized(0.6f, 1.8f)
-                .clientTrackingRange(8)
-                .updateInterval(2)
-                .build("crowd_npc"));
-        entities.register(bus);
-
+        // Concrete entity types are part of NeoForge's mandatory registry handshake.
+        // Crowd actors, including combatants, are virtual and need no registry entry.
         if (FMLEnvironment.dist.isClient()) registerToolsTab(bus);
-        bus.addListener(WorldItems::registerEntityAttributes);
         bus.addListener(DiffuserPowerPayload::register);
         bus.addListener(LayoutPayloads::register);
         NeoForge.EVENT_BUS.addListener(WorldItems::registerCommands);
@@ -65,9 +52,7 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerTick);
         NeoForge.EVENT_BUS.addListener(LevelNavigation::chunkUnloaded);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onExplosionDetonate);
-        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onEntityJoinLevel);
-        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onLivingDamage);
-        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onLivingDeath);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onCrowdProjectileImpact);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(DeviceBlocks::drop);
@@ -77,12 +62,6 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::tick);
         NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopping);
         NeoForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopped);
-    }
-
-    private static void registerEntityAttributes(EntityAttributeCreationEvent event) {
-        if (CROWD_NPC_TYPE != null) {
-            event.put(CROWD_NPC_TYPE.get(), CrowdNpcEntity.createAttributes().build());
-        }
     }
 
     private static void alias(DeferredRegister<?> registry, String old, String vanilla) {

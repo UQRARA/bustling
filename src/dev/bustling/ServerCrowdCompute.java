@@ -15,13 +15,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.projectile.AbstractArrow;
@@ -32,11 +30,10 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.sounds.SoundEvents;
-import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
@@ -49,7 +46,7 @@ import net.neoforged.neoforge.server.permission.nodes.PermissionNode;
 import net.neoforged.neoforge.server.permission.nodes.PermissionTypes;
 
 /**
- * Server-authoritative crowd simulation, standard CrowdNpcEntity lifecycle,
+ * Server-authoritative virtual crowd simulation,
  * hostile mob targeting, formation retaliation, and multiplayer synchronization.
  * Pure common/server code: zero client class imports so dedicated servers load cleanly.
  */
@@ -62,9 +59,6 @@ public final class ServerCrowdCompute {
     private static final int MAX_ACTIVE_RADIUS = 144;
     private static final int DEFAULT_ACTIVE_RADIUS = 64;
     private static final double BODY_RADIUS = 0.30;
-    private static final double ENTITY_SPAWN_RANGE = 46.0;
-    private static final double ENTITY_DESPAWN_RANGE = 58.0;
-    private static final int MAX_LIVE_ENTITIES_PER_LEVEL = 64;
     private static final int SERVER_BASE_BUDGET = 320;
     static final int PLAYER_EXIT_TICKS = 160;
     private static final int IDLE_UNLOAD_TICKS = 600;
@@ -123,6 +117,7 @@ public final class ServerCrowdCompute {
 
     private static final Map<UUID, Integer> INFLUENCE = new HashMap<>();
     static void setInfluence(ServerPlayer player, int signedRadius) {
+        if (!participates(player)) return;
         int radius = Math.clamp(signedRadius, -30, 30);
         UUID id = player.getUUID();
         int previous = INFLUENCE.getOrDefault(id, 0);
@@ -210,7 +205,6 @@ public final class ServerCrowdCompute {
         final CrowdFear fear = new CrowdFear();
         final CrowdRelief relief = new CrowdRelief();
         CrowdSpacing.Body body;
-        CrowdNpcEntity entity;
         ServerTeam team;
         ServerActor nextInBucket;
         int slotIndex;
@@ -407,7 +401,6 @@ public final class ServerCrowdCompute {
     }
 
     private static void resetRuntime() {
-        discardAllEntities();
         GROUPS.clear();
         chairs.clear();
         behavior = new BehaviorRules();
@@ -452,23 +445,12 @@ public final class ServerCrowdCompute {
         metricWindowTicks = 0;
     }
 
-    private static void discardAllEntities() {
-        for (ServerGroup g : GROUPS.values()) {
-            for (ServerActor a : g.actors.values()) {
-                if (a.entity != null && a.entity.isAlive()) {
-                    a.entity.discard();
-                }
-                a.entity = null;
-            }
-        }
-    }
-
     private static Path behaviorFile(MinecraftServer server) {
         return server.getWorldPath(LevelResource.ROOT).resolve("data/bustling-behavior.properties");
     }
 
     private static void sendBehavior(ServerPlayer player) {
-        if (enabled && connected(player) && player.connection.hasChannel(LayoutPayloads.BehaviorState.TYPE)
+        if (enabled && participates(player) && player.connection.hasChannel(LayoutPayloads.BehaviorState.TYPE)
                 && player.connection.hasChannel(LayoutPayloads.BehaviorEdit.TYPE)) {
             var packet = new LayoutPayloads.BehaviorState(!behaviorConfigured, behavior.encode());
             PacketDistributor.sendToPlayer(player, packet);
@@ -477,7 +459,7 @@ public final class ServerCrowdCompute {
     }
 
     static void editBehavior(ServerPlayer sender, LayoutPayloads.BehaviorEdit edit) {
-        if (!enabled || !connected(sender) || !hasPermission(sender.createCommandSourceStack())
+        if (!enabled || !participates(sender) || !hasPermission(sender.createCommandSourceStack())
                 && !sender.server.isSingleplayerOwner(sender.getGameProfile())) return;
         if (edit.initial() && behaviorConfigured) { sendBehavior(sender); return; }
         try {
@@ -538,7 +520,7 @@ public final class ServerCrowdCompute {
     }
 
     static void handleClientRagdollToggle(ServerPlayer sender, boolean next) {
-        if (sender == null) return;
+        if (!combatPeer(sender)) return;
         MinecraftServer server = sender.getServer();
         if (server == null) return;
         if (!hasPermission(sender.createCommandSourceStack()) && !server.isSingleplayerOwner(sender.getGameProfile())
@@ -572,7 +554,7 @@ public final class ServerCrowdCompute {
     }
 
     private static void sendRagdollState(ServerPlayer player, boolean permissionChangesOnly) {
-        if (connected(player) && player.connection.hasChannel(LayoutPayloads.RagdollState.TYPE)) {
+        if (combatPeer(player)) {
             boolean allowed = hasPermission(player.createCommandSourceStack()) || player.server.isSingleplayerOwner(player.getGameProfile());
             Boolean previous = ragdollPermissions.put(player.getUUID(), allowed);
             if (permissionChangesOnly && previous != null && previous == allowed) return;
@@ -594,7 +576,6 @@ public final class ServerCrowdCompute {
         enabled = next;
         if (!next) {
             ragdollsEnabled = false;
-            discardAllEntities();
             GROUPS.clear();
             INFLUENCE.clear();
             SERVER_SPACING.clear();
@@ -620,95 +601,10 @@ public final class ServerCrowdCompute {
             PacketDistributor.sendToPlayer(player, new LayoutPayloads.ServerComputeState(enabled && player.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)));
             sendRagdollState(player);
         }
-        if (enabled) {
+        if (enabled && participates(player)) {
             MinecraftServer server = player.getServer();
             if (server != null) syncToPlayer(server, player);
         }
-    }
-
-    static void onEntityJoinLevel(EntityJoinLevelEvent event) {
-        // Pure crowd mode: no hostile-mob targeting hooks for CrowdNpcEntity.
-    }
-
-    static void onLivingDamage(LivingDamageEvent.Post event) {
-        if (!combatActive() || !(event.getEntity() instanceof CrowdNpcEntity npc)) return;
-        if (!(npc.level() instanceof ServerLevel level)) return;
-        float newHp = npc.getHealth();
-        if (newHp <= 0.001f) return; // Handled cleanly by onLivingDeath
-        float dmg = event.getNewDamage();
-        if (dmg <= 0.05f) return;
-        DamageSource src = event.getSource();
-        Vec3 srcPos = src.getSourcePosition();
-        if (srcPos == null && src.getEntity() != null) srcPos = src.getEntity().getEyePosition();
-        if (srcPos == null) srcPos = npc.position().add(0, 1.0, 1.0);
-        Vec3 npcCenter = npc.position().add(0, 1.0, 0);
-        Vec3 dir = npcCenter.subtract(srcPos);
-        dir = dir.lengthSqr() < 1e-6 ? new Vec3(0, 0, 1) : dir.normalize();
-        boolean explosive = src.is(DamageTypeTags.IS_EXPLOSION);
-        byte bloodKind = (byte) (explosive ? 2 : (src.is(DamageTypeTags.IS_PROJECTILE) ? 1 : 0));
-        int attackerId = src.getEntity() != null ? src.getEntity().getId() : -1;
-        int part = (srcPos.y - npc.getY()) >= 1.38 ? 0 : 1;
-
-        var bcast = new LayoutPayloads.CrowdHitBroadcast(
-                npc.emitterDim(), npc.emitterId(), npc.actorIndex(), attackerId, part,
-                dmg, explosive ? 1.4f : 0.7f, newHp, false, npc.isFormation(), false, explosive, bloodKind,
-                (float) npcCenter.x, (float) npcCenter.y, (float) npcCenter.z,
-                (float) srcPos.x, (float) srcPos.y, (float) srcPos.z,
-                (float) dir.x, (float) dir.y, (float) dir.z);
-        double sr = syncRange(level.getServer());
-        int sent = 0;
-        for (ServerPlayer sp : level.players()) {
-            if (sp.distanceToSqr(npc) <= sr * sr
-                    && connected(sp) && sp.connection.hasChannel(LayoutPayloads.CrowdHitBroadcast.TYPE)) {
-                PacketDistributor.sendToPlayer(sp, bcast);
-                sent++;
-            }
-        }
-        recordNetSend(CrowdWireSize.hitBroadcastWireBytes(bcast), sent, 0);
-    }
-
-    static void onLivingDeath(LivingDeathEvent event) {
-        if (!combatActive() || !(event.getEntity() instanceof CrowdNpcEntity npc)) return;
-        if (!(npc.level() instanceof ServerLevel level)) return;
-        String dim = npc.emitterDim();
-        String id = npc.emitterId();
-        int idx = npc.actorIndex();
-        ServerGroup g = GROUPS.get(dim + ":" + id);
-        long worldDay = Math.floorDiv(level.getDayTime(), 24000L);
-        if (g != null) {
-            g.hp.put(idx, 0f);
-            g.deadDay.put(idx, worldDay);
-            g.deadSites.put(idx, new DeathPos(npc.getX(), npc.getY(), npc.getZ()));
-            ServerActor a = g.actors.get(idx);
-            if (a != null) a.entity = null;
-        }
-        DamageSource src = event.getSource();
-        Vec3 srcPos = src.getSourcePosition();
-        if (srcPos == null && src.getEntity() != null) srcPos = src.getEntity().getEyePosition();
-        if (srcPos == null) srcPos = npc.position().add(0, 1.0, 1.0);
-        Vec3 npcCenter = npc.position().add(0, 1.0, 0);
-        Vec3 dir = npcCenter.subtract(srcPos);
-        dir = dir.lengthSqr() < 1e-6 ? new Vec3(0, 0.25, 1).normalize() : dir.normalize();
-        boolean explosive = src.is(DamageTypeTags.IS_EXPLOSION);
-        byte bloodKind = (byte) (explosive ? 2 : (src.is(DamageTypeTags.IS_PROJECTILE) ? 1 : 0));
-        int attackerId = src.getEntity() != null ? src.getEntity().getId() : -1;
-        int part = (srcPos.y - npc.getY()) >= 1.38 ? 0 : 1;
-
-        var bcast = new LayoutPayloads.CrowdHitBroadcast(
-                dim, id, idx, attackerId, part,
-                12.0f, explosive ? 1.8f : 1.0f, 0f, true, npc.isFormation(), true, explosive, bloodKind,
-                (float) npcCenter.x, (float) npcCenter.y, (float) npcCenter.z,
-                (float) srcPos.x, (float) srcPos.y, (float) srcPos.z,
-                (float) dir.x, (float) dir.y, (float) dir.z);
-        int sent = 0;
-        for (ServerPlayer sp : level.players()) {
-            if (sp.distanceToSqr(npc) <= syncRange(level.getServer()) * syncRange(level.getServer())
-                    && connected(sp) && sp.connection.hasChannel(LayoutPayloads.CrowdHitBroadcast.TYPE)) {
-                PacketDistributor.sendToPlayer(sp, bcast);
-                sent++;
-            }
-        }
-        recordNetSend(CrowdWireSize.hitBroadcastWireBytes(bcast), sent, 0);
     }
 
     private static double syncRange(MinecraftServer server) {
@@ -749,7 +645,7 @@ public final class ServerCrowdCompute {
         for (UUID uid : playerIds) {
             g.viewers.remove(uid);
             ServerPlayer sp = server.getPlayerList().getPlayer(uid);
-            if (sp != null && connected(sp) && sp.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)) {
+            if (participates(sp)) {
                 PacketDistributor.sendToPlayer(sp, empty);
                 sent++;
             }
@@ -772,8 +668,8 @@ public final class ServerCrowdCompute {
         UUID uid = player.getUUID();
         ragdollPermissions.remove(uid);
         INFLUENCE.remove(uid);
-        for (ServerGroup group : GROUPS.values()) group.entered.remove(uid);
         for (ServerGroup g : GROUPS.values()) {
+            g.entered.remove(uid);
             g.syncedPlayers.remove(uid);
             g.viewers.remove(uid);
         }
@@ -811,6 +707,14 @@ public final class ServerCrowdCompute {
         Map<ServerGroup, ServerLevel> groupLevels = new IdentityHashMap<>();
         Map<ServerGroup, List<ServerPlayer>> groupPlayers = new IdentityHashMap<>();
 
+        // Resolve the negotiated channels once per online player, not per layout or actor.
+        // Use current connections rather than UUIDs: the same account can rejoin without the mod.
+        Map<ServerLevel, List<ServerPlayer>> participants = new IdentityHashMap<>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (participates(player)) {
+                participants.computeIfAbsent(player.serverLevel(), k -> new ArrayList<>()).add(player);
+            }
+        }
         PathBranches.enterServerScope(rows, ServerCrowdStore.revision());
         try {
             PointInfluence.refresh(null, ServerCrowdStore.revision());
@@ -838,12 +742,12 @@ public final class ServerCrowdCompute {
                 group.requestedCount = requested;
                 group.formationCount = Math.min(requested, serverFormationCount(row));
 
-                List<ServerPlayer> nearbyPlayers = findNearbyPlayers(level, group, range);
+                List<ServerPlayer> nearbyPlayers = nearbyParticipants(
+                        participants.getOrDefault(level, List.of()), group, range);
                 if (nearbyPlayers.isEmpty()) {
                     if (group.emptyTicks == 0) {
+                        group.entered.clear();
                         for (ServerActor a : group.actors.values()) {
-                            if (a.entity != null && a.entity.isAlive()) a.entity.discard();
-                            a.entity = null;
                             if (a.aggroPlayerId >= 0) checkAggro(level, group, a);
                         }
                     }
@@ -889,7 +793,7 @@ public final class ServerCrowdCompute {
 
             structures.keySet().removeIf(level -> !groupLevels.containsValue(level));
             for (var level : new HashSet<>(groupLevels.values()))
-                structures.computeIfAbsent(level, k -> new ServerStructures()).begin(level,serverTick,range);
+                structures.computeIfAbsent(level, k -> new ServerStructures()).begin(level, serverTick, range, participants.get(level));
             allocateServerBudgets(activeNearbyGroups);
             chairs.clear();
             for (var group : activeNearbyGroups) {
@@ -910,9 +814,6 @@ public final class ServerCrowdCompute {
                 List<CrowdData.Emitter> roads = PathBranches.roads(row);
                 long sig = computeSignature(row, serverCount(row), roads, zones);
                 if (group.signature != sig) {
-                    for (ServerActor old : group.actors.values()) {
-                        if (old.entity != null && old.entity.isAlive()) old.entity.discard();
-                    }
                     group.viewers.clear();
                     group.actors.clear();
                     group.teams.clear();
@@ -958,9 +859,6 @@ public final class ServerCrowdCompute {
         GROUPS.entrySet().removeIf(entry -> {
             if (!activeKeys.contains(entry.getKey())) {
                 ServerGroup g = entry.getValue();
-                for (ServerActor a : g.actors.values()) {
-                    if (a.entity != null && a.entity.isAlive()) a.entity.discard();
-                }
                 if (!g.syncedPlayers.isEmpty()) {
                     sendUnloadToPlayers(server, g, new ArrayList<>(g.syncedPlayers), 0L);
                     g.syncedPlayers.clear();
@@ -1036,59 +934,6 @@ public final class ServerCrowdCompute {
         }
     }
 
-    private static int maintainStandardEntities(ServerLevel level, ServerGroup g, CrowdData.Emitter row,
-                                              long worldDay, List<ServerPlayer> players, int liveCount) {
-        double cx = (g.minX + g.maxX) * 0.5, cz = (g.minZ + g.maxZ) * 0.5;
-        double rad = Math.max(8.0, Math.hypot(g.maxX - g.minX, g.maxZ - g.minZ) * 0.5);
-        int formCount = serverFormationCount(row);
-        for (ServerActor a : g.actors.values()) {
-            Long dead = g.deadDay.get(a.index);
-            if (dead != null && dead == worldDay) {
-                if (a.entity != null && a.entity.isAlive()) a.entity.discard();
-                a.entity = null;
-                continue;
-            }
-            a.formation = a.index < formCount;
-            if (a.entity != null && !a.entity.isAlive()) {
-                a.entity = null;
-            }
-            double minDistSq = Double.POSITIVE_INFINITY;
-            for (ServerPlayer sp : players) {
-                minDistSq = Math.min(minDistSq, sp.distanceToSqr(a.x, a.y, a.z));
-            }
-            if (a.entity != null) {
-                if (minDistSq > ENTITY_DESPAWN_RANGE * ENTITY_DESPAWN_RANGE) {
-                    a.entity.discard();
-                    a.entity = null;
-                    liveCount = Math.max(0, liveCount - 1);
-                } else {
-                    a.x = a.entity.getX();
-                    a.y = a.entity.getY();
-                    a.z = a.entity.getZ();
-                    a.yaw = (float) Math.toRadians(-a.entity.getYHeadRot());
-                    a.speed = (float) (a.entity.getDeltaMovement().horizontalDistance() * 20.0);
-                    g.hp.put(a.index, a.entity.getHealth());
-                }
-            } else if (minDistSq <= ENTITY_SPAWN_RANGE * ENTITY_SPAWN_RANGE && liveCount < MAX_LIVE_ENTITIES_PER_LEVEL) {
-                BlockPos bp = BlockPos.containing(a.x, a.y, a.z);
-                if (level.hasChunkAt(bp)) {
-                    CrowdNpcEntity npc = WorldItems.CROWD_NPC_TYPE.get().create(level);
-                    if (npc != null) {
-                        npc.moveTo(a.x, a.y, a.z, (float) (-Math.toDegrees(a.yaw)), 0f);
-                        npc.bindActor(g.dim, g.id, a.index, a.formation, cx, g.baseY, cz, rad);
-                        float savedHp = g.hp.getOrDefault(a.index, MAX_HP);
-                        npc.setHealth(Math.clamp(savedHp, 1.0f, MAX_HP));
-                        if (level.addFreshEntity(npc)) {
-                            a.entity = npc;
-                            liveCount++;
-                        }
-                    }
-                }
-            }
-        }
-        return liveCount;
-    }
-
     private static int environmentalCount(ServerLevel level, ServerGroup g, int baseline, ServerPlayer fallback) {
         if (g.populationTick == Long.MIN_VALUE || serverTick - g.populationTick >= 5) {
             BlockPos center = BlockPos.containing((g.minX + g.maxX) * .5, g.baseY, (g.minZ + g.maxZ) * .5);
@@ -1121,13 +966,45 @@ public final class ServerCrowdCompute {
 
     // Fake players have a listener but no Netty channel to query for optional payloads.
     private static boolean connected(ServerPlayer player) {
-        return player.connection != null && player.connection.getConnection().isConnected();
+        return player != null && player.connection != null && player.connection.getConnection().isConnected();
+    }
+
+    private static boolean participates(ServerPlayer player) {
+        return connected(player)
+                && player.connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)
+                && player.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE);
+    }
+
+    private static boolean combatPeer(ServerPlayer player) {
+        return participates(player)
+                && player.connection.hasChannel(LayoutPayloads.RagdollState.TYPE)
+                && player.connection.hasChannel(LayoutPayloads.CrowdHitBroadcast.TYPE);
+    }
+
+    // Mob projectiles created specifically by crowd combat can outlive the group or its viewers.
+    // Leave ordinary vanilla projectiles and damage events alone.
+    private static final String CROWD_SHOT = "bustling:crowd_shot";
+
+    static void onCrowdProjectileImpact(ProjectileImpactEvent event) {
+        if (event.getRayTraceResult() instanceof EntityHitResult hit
+                && hit.getEntity() instanceof ServerPlayer player
+                && event.getProjectile() instanceof Arrow arrow
+                && arrow.getPersistentData().getBoolean(CROWD_SHOT)
+                && (!combatActive() || !combatPeer(player))) {
+            event.setCanceled(true);
+            arrow.discard();
+        }
     }
 
     private static List<ServerPlayer> findNearbyPlayers(ServerLevel level, ServerGroup group, double range) {
+        return nearbyParticipants(level.players().stream().filter(ServerCrowdCompute::participates).toList(), group, range);
+    }
+
+    private static List<ServerPlayer> nearbyParticipants(List<ServerPlayer> viewers, ServerGroup group, double range) {
+        if (viewers.isEmpty()) return List.of();
         List<ServerPlayer> list = new ArrayList<>();
         double rSq = range * range;
-        for (ServerPlayer sp : level.players()) {
+        for (ServerPlayer sp : viewers) {
             double cx = Math.clamp(sp.getX(), group.minX, group.maxX);
             double cz = Math.clamp(sp.getZ(), group.minZ, group.maxZ);
             double dx = sp.getX() - cx, dz = sp.getZ() - cz;
@@ -1923,7 +1800,6 @@ public final class ServerCrowdCompute {
             if (a.index >= activeLimit) continue;
             Long dead = g.deadDay.get(a.index);
             if (dead != null && dead == worldDay) continue;
-            if (a.entity != null && a.entity.isAlive()) continue;
             checkAggro(level, g, a);
             if (serverTick < a.recoverAt) {
                 a.stepSeconds = 0;
@@ -2056,7 +1932,6 @@ public final class ServerCrowdCompute {
             if (a.index >= activeLimit) continue;
             Long dead = g.deadDay.get(a.index);
             if (dead != null && dead == worldDay) continue;
-            if (a.entity != null && a.entity.isAlive()) continue;
             if (a.stepSeconds == 0) continue;
             double dt = a.stepSeconds;
             a.respectAversion = false;
@@ -2903,6 +2778,7 @@ public final class ServerCrowdCompute {
 
     private static boolean canReachTarget(ServerLevel level, ServerGroup g, ServerActor a, LivingEntity target) {
         if (target instanceof ServerPlayer p) {
+            if (!combatPeer(p)) return false;
             var viewer = g.viewers.get(p.getUUID());
             if (viewer == null || !viewer.hasActor(a.index) || p.isCreative() || p.isSpectator()) return false;
         }
@@ -2924,7 +2800,8 @@ public final class ServerCrowdCompute {
         if (a.aggroPlayerId < 0) return;
         Entity target = level.getEntity(a.aggroPlayerId);
         if (!combatActive() || a.aggroUntil < serverTick || !(target instanceof LivingEntity living)
-                || !living.isAlive() || living.isSpectator()) {
+                || !living.isAlive() || living.isSpectator()
+                || (living instanceof ServerPlayer p && !combatPeer(p))) {
             clearAggro(a);
             return;
         }
@@ -3035,7 +2912,7 @@ public final class ServerCrowdCompute {
             syncDeaths.add(new LayoutPayloads.SyncDeath(entry.getKey(), p.x(), p.y(), p.z()));
         }
         for (ServerPlayer sp : players) {
-            if (!connected(sp) || !sp.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)) continue;
+            if (!participates(sp)) continue;
             var tracker = g.viewers.computeIfAbsent(sp.getUUID(), ignored -> new CrowdSyncTracker());
             var packet = tracker.update(g.dim, g.id, totalCount, worldDay, serverTick,
                     sp.getX(), sp.getY(), sp.getZ(), syncActors, syncDeaths);
@@ -3075,7 +2952,7 @@ public final class ServerCrowdCompute {
     }
 
     static void handleClientHit(ServerPlayer sender, LayoutPayloads.CrowdHitRequest req) {
-        if (!combatActive() || sender == null || !sender.isAlive() || sender.isSpectator()) return;
+        if (!combatActive() || !combatPeer(sender) || !sender.isAlive() || sender.isSpectator()) return;
         ServerLevel level = sender.serverLevel();
         String dim = level.dimension().location().toString();
         if (!dim.equals(req.dim())) return;
@@ -3087,12 +2964,6 @@ public final class ServerCrowdCompute {
         if (!Float.isFinite(req.damage()) || !Float.isFinite(req.kbFactor())
                 || !Float.isFinite(req.dirX()) || !Float.isFinite(req.dirY()) || !Float.isFinite(req.dirZ())
                 || !Float.isFinite(req.srcX()) || !Float.isFinite(req.srcY()) || !Float.isFinite(req.srcZ())) return;
-        if (a.entity != null && a.entity.isAlive()) {
-            // If bound to a live standard CrowdNpcEntity, hurt it directly via vanilla DamageSource
-            a.entity.hurt(level.damageSources().playerAttack(sender), Math.clamp(req.damage(), 0.25f, 80.0f));
-            return;
-        }
-
         Vec3 dir = new Vec3(req.dirX(), req.dirY(), req.dirZ());
         if (dir.lengthSqr() < 1e-6) dir = new Vec3(0, 0, 1);
         else dir = dir.normalize();
@@ -3106,7 +2977,7 @@ public final class ServerCrowdCompute {
 
     /** Server-authoritative crowd walker melee or TaCZ gunfire strike for both singleplayer and multiplayer servers. */
     static void handleWalkerStrike(ServerPlayer sender, LayoutPayloads.CrowdStrikeRequest req) {
-        if (!combatActive() || sender == null || !sender.isAlive() || req == null) return;
+        if (!combatActive() || !combatPeer(sender) || !sender.isAlive() || req == null) return;
         ServerLevel level = sender.serverLevel();
         String dim = level.dimension().location().toString();
         if (!dim.equals(req.dim())) return;
@@ -3163,7 +3034,7 @@ public final class ServerCrowdCompute {
 
     /** Relays crowd gunfire muzzle/tracer/bullet-hole FX to other nearby players in multiplayer. */
     static void handleWalkerGunFx(ServerPlayer sender, LayoutPayloads.CrowdGunFxRequest req) {
-        if (!combatActive() || sender == null || req == null) return;
+        if (!combatActive() || !combatPeer(sender) || req == null) return;
         MinecraftServer server = sender.getServer();
         if (server != null && server.isSingleplayer()) return;
         ServerLevel level = sender.serverLevel();
@@ -3179,7 +3050,7 @@ public final class ServerCrowdCompute {
                 req.hasBlockHit(), req.blockPos(), req.hitFaceOrdinal());
         int sent = 0;
         for (ServerPlayer sp : level.players()) {
-            if (sp == sender || !connected(sp) || !sp.connection.hasChannel(LayoutPayloads.CrowdGunFxBroadcast.TYPE)) continue;
+            if (sp == sender || !combatPeer(sp) || !sp.connection.hasChannel(LayoutPayloads.CrowdGunFxBroadcast.TYPE)) continue;
             double r = syncRange(level.getServer());
             if (sp.distanceToSqr(req.muzzleX(), req.muzzleY(), req.muzzleZ()) <= r * r) {
                 PacketDistributor.sendToPlayer(sp, bcast);
@@ -3263,6 +3134,7 @@ public final class ServerCrowdCompute {
                                 double vz = targetCenter.z - eye.z;
                                 double vy = targetCenter.y - eye.y + Math.hypot(vx, vz) * 0.18;
                                 arrow.shoot(vx, vy, vz, 1.55f, 4.0f);
+                                arrow.getPersistentData().putBoolean(CROWD_SHOT, true);
                                 level.addFreshEntity(arrow);
                                 mob.playSound(SoundEvents.SKELETON_SHOOT, 1.0f, 1.0f);
                             }
@@ -3300,6 +3172,7 @@ public final class ServerCrowdCompute {
         String dim = level.dimension().location().toString();
         Vec3 center = event.getExplosion().center();
         LivingEntity owner = event.getExplosion().getIndirectSourceEntity();
+        if (owner instanceof ServerPlayer player && !combatPeer(player)) return;
         float power = Math.max(1.5f, event.getExplosion().radius());
         double radius = Math.max(3.0, power * 2.1);
         double rSq = radius * radius;
@@ -3312,7 +3185,6 @@ public final class ServerCrowdCompute {
             if (nearby.isEmpty()) continue;
             for (ServerActor a : g.actors.values()) {
                 if (!presentActor(g, a, worldDay)) continue;
-                if (a.entity != null && a.entity.isAlive()) continue; // Vanilla Explosion.explode already damages living entities!
 
                 Vec3 pos = new Vec3(a.x, a.y + 0.9, a.z);
                 double dSq = pos.distanceToSqr(center);
@@ -3386,7 +3258,7 @@ public final class ServerCrowdCompute {
         }
         int sent = 0;
         for (ServerPlayer sp : notifyPlayers) {
-            if (connected(sp) && sp.connection.hasChannel(LayoutPayloads.CrowdHitBroadcast.TYPE)) {
+            if (combatPeer(sp)) {
                 PacketDistributor.sendToPlayer(sp, bcast);
                 sent++;
             }

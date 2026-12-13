@@ -1,5 +1,7 @@
 package dev.bustling;
 
+import java.util.List;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.AABB;
 
@@ -9,10 +11,10 @@ final class ServerStructures {
     private final SableObstacles sable = new SableObstacles();
     boolean active;
 
-    void begin(ServerLevel level, long tick, double range) {
+    void begin(ServerLevel level, long tick, double range, List<ServerPlayer> viewers) {
         sable.begin(level);
         boolean first = true;
-        for (var player : level.players()) {
+        for (var player : viewers) {
             if (first) create.begin(level,player.position(),tick,range,false);
             else create.scan(level,player.position(),tick,range,false);
             first = false;

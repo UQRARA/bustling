@@ -4,7 +4,6 @@ import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
-import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 public final class WorldClient {
@@ -18,13 +17,6 @@ public final class WorldClient {
             bus.addListener(ToolModels::wrapDeviceCarrier);
             bus.addListener(ToolModels::bakingCompleted);
             bus.addListener(CrowdRagdolls::onLoadComplete);
-            bus.addListener(WorldClient::registerEntityRenderers);
-        }
-    }
-
-    private static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
-        if (WorldItems.CROWD_NPC_TYPE != null) {
-            event.registerEntityRenderer(WorldItems.CROWD_NPC_TYPE.get(), CrowdNpcRenderer::new);
         }
     }
 
