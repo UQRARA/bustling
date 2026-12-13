@@ -2,9 +2,9 @@
 
 ![Bustling](src/main/resources/assets/bustling/icon.png)
 
-为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Fabric 0.15.11+**。
+为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Fabric Loader 0.15.11+ 和 Fabric API 0.92.2+**。
 
-[下载 Beta 27](https://github.com/UQRARA/bustling/releases/tag/v0.1.0-beta.27-fabric-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 
