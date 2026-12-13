@@ -100,7 +100,7 @@ public abstract class UiScreen extends Screen {
     protected int backgroundIcon() { return titleIcon(); }
     protected String backgroundMode() { return "world"; }
     protected int addHeaderTools(int nextX) { return nextX; }
-    private int headerContentRight;
+    private int headerContentRight, headerContentLeft;
     private static final java.util.Map<String, ResourceLocation> BACKDROPS = new java.util.HashMap<>();
 
     /** 屏幕浮层安全区（用于下拉菜单、右键菜单、悬浮预览的边界夹紧）。 */
@@ -113,6 +113,10 @@ public abstract class UiScreen extends Screen {
     /** Repeat at native resolution so short and wide dialogs have the same line weight. */
     protected void drawModeBackground(GuiGraphics gg) {
         if (!drawBackdrop()) return;
+        if (UiStyle.orbit()) {
+            UiStyle.grid(gg,left+4,top+23,panelW-8,panelH-27);
+            return;
+        }
         ResourceLocation backdrop = BACKDROPS.computeIfAbsent(backgroundMode(),
                 key -> ResourceLocation.fromNamespaceAndPath("bustling", "textures/gui/background_" + key + ".png"));
         gg.setColor(1, 1, 1, 1);
@@ -131,6 +135,7 @@ public abstract class UiScreen extends Screen {
     protected void init() {
         UiTheme.reloadIfChanged();
         this.accent = accentColor();
+        UiStyle.load();
         this.panelRect = UiRect.fitCentered(nominalWidth(), nominalHeight(), this.width, this.height,
                 outerMarginLeft(), outerMarginTop(), outerMarginRight(), outerMarginBottom());
         this.left = panelRect.x();
@@ -171,6 +176,17 @@ public abstract class UiScreen extends Screen {
             nextX -= headerStep;
         }
         headerContentRight = nextX + HEADER_BUTTON_W - 2;
+        headerContentLeft = left + inset + 3;
+        String light = tr("style.light"), dark = tr("style.dark");
+        int segment = UiMetrics.styleWidth(headerContentRight-headerContentLeft,
+                Math.max(font.width(light),font.width(dark)));
+        if (segment > 0) {
+            addRenderableWidget(new UiButton(headerContentLeft,top+5,segment,14,light,-1,
+                    UiButton.Style.LIGHT,() -> UiStyle.select(true)).tip(tr("style.light_tip")));
+            addRenderableWidget(new UiButton(headerContentLeft+segment+1,top+5,segment,14,dark,-1,
+                    UiButton.Style.DARK,() -> UiStyle.select(false)).tip(tr("style.dark_tip")));
+            headerContentLeft += segment*2+6;
+        }
     }
 
     protected boolean hasSettingsShortcut() {
@@ -202,7 +218,16 @@ public abstract class UiScreen extends Screen {
     @Override
     public void render(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
         UiTheme.reloadIfChanged();
-        this.accent = accentColor();
+        UiStyle.begin();
+        try {
+            renderPanel(gg,mouseX,mouseY,partialTick);
+        } finally {
+            UiStyle.end();
+        }
+    }
+
+    private void renderPanel(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
+        this.accent = UiStyle.accent(accentColor());
         for (Renderable renderable : this.renderables) {
             if (renderable instanceof UiButton button) {
                 button.accent(this.accent);
@@ -228,13 +253,13 @@ public abstract class UiScreen extends Screen {
     protected void drawTitleBar(GuiGraphics gg) {
         int inset = bannerInset();
         int icon = titleIcon();
-        if (icon >= 0) {
-            UiKit.icon(gg, icon, left + inset + 5, top + inset + 3, accent);
-        }
-        int titleLeft = left + inset + (icon >= 0 ? 24 : 8);
-        int titleRight = headerContentRight;
-        String title = UiKit.ellipsis(Minecraft.getInstance().font, titleText(), Math.max(0, titleRight - titleLeft));
-        UiKit.textCenter(gg, title, (titleLeft + titleRight) / 2, top + inset + (UiMetrics.BANNER_H - UiKit.FONT_H) / 2, UiTheme.text);
+        int room = Math.max(0,headerContentRight-headerContentLeft);
+        int iconWidth = icon >= 0 && room >= 60 ? 16 : 0;
+        String title = UiKit.ellipsis(font,titleText(),room-iconWidth);
+        int span = font.width(title) + iconWidth;
+        int x = Math.max(headerContentLeft,Math.min(left+(panelW-span)/2,headerContentRight-span));
+        if (iconWidth != 0) UiKit.icon(gg,icon,x,top+inset+3,accent);
+        UiKit.text(gg,title,x+iconWidth,top+inset+(UiMetrics.BANNER_H-UiKit.FONT_H)/2,UiTheme.text);
     }
 
     protected void drawTooltips(GuiGraphics gg, int mouseX, int mouseY) {

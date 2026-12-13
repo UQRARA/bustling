@@ -434,7 +434,7 @@ public final class WorldScreen extends UiScreen {
 
     private void drawStatus(GuiGraphics gg, UiRect row, String label, String value, int color) {
         int y = row.y() + row.h() / 2;
-        int used = UiKit.badge(gg, font, row.right(), y - 5, value, color);
+        int used = UiKit.badge(gg, font, row.right(), y - 5, value, UiStyle.accent(color));
         UiKit.text(gg, UiKit.ellipsis(font, label, Math.max(0, row.w() - used - 4)),
                 row.x() + 2, y - 3, UiTheme.muted);
     }
@@ -488,7 +488,7 @@ public final class WorldScreen extends UiScreen {
             UiKit.text(gg, tr("world.presets"), presetBand.x(), presetBand.y() + 3, UiTheme.muted);
             PerformancePreset preset = WorldSystem.performancePreset();
             String presetLabel = preset == null ? tr("world.preset_custom") : tr("world.preset_" + preset.key());
-            int presetColor = preset == null ? UiTheme.dim : (0xff000000 | preset.color);
+            int presetColor = preset == null ? UiTheme.dim : UiStyle.orbit() ? UiTheme.text : (0xff000000 | preset.color);
             int maxPresetNameW = (detailButton.getY() == presetBand.y() ? detailButton.getX() : plannerLeftX) - presetNameX - 5;
             if (maxPresetNameW >= 18) {
                 UiKit.text(gg, UiKit.ellipsis(font, presetLabel, maxPresetNameW), presetNameX, presetBand.y() + 3, presetColor);
@@ -513,6 +513,7 @@ public final class WorldScreen extends UiScreen {
         lastOverlayMs = nowMs;
 
         // ---- Left Edge: 3 continuously rotating BB-matched bronze gears (Small / LARGE / Small) ----
+        var hardware = UiStyle.orbit() ? UiStyle.HARDWARE : TEX_HARDWARE;
         int leftX = leftGearEdgeX();
         int hoveredGear = hitLeftGear(mouseX, mouseY);
         if (page == 2) support.drawOverlay(gg, mouseX, mouseY);
@@ -540,7 +541,7 @@ public final class WorldScreen extends UiScreen {
                 gg.pose().pushPose();
                 gg.pose().translate(cx, cy, 0f);
                 gg.pose().mulPose(Axis.ZP.rotation(angle));
-                gg.blit(TEX_HARDWARE, -size / 2, -size / 2, u, 0, size, size, 128, 64);
+                gg.blit(hardware, -size / 2, -size / 2, u, 0, size, size, 128, 64);
                 gg.pose().popPose();
                 if (over) gg.setColor(1f, 1f, 1f, 1f);
 
@@ -569,7 +570,7 @@ public final class WorldScreen extends UiScreen {
         boolean overLever = overRightLever(mouseX, mouseY);
 
         // Side rail & top pivot bracket
-        gg.blit(TEX_HARDWARE, rightX - 1, pivotY - 8, 64, 0, 16, 64, 128, 64);
+        gg.blit(hardware, rightX - 1, pivotY - 8, 64, 0, 16, 64, 128, 64);
         // Compact status LED cleanly mounted above the top pivot
         gg.fill(rightX, pivotY - 14, rightX + 5, pivotY - 9, 0xff171b22);
         gg.fill(rightX + 1, pivotY - 13, rightX + 4, pivotY - 10, WorldSystem.enabled ? 0xff75f3a2 : 0xffff716b);
@@ -580,7 +581,7 @@ public final class WorldScreen extends UiScreen {
         gg.pose().pushPose();
         gg.pose().translate(rightX + 3f, pivotY, 0f);
         gg.pose().mulPose(Axis.ZP.rotation(armAngle));
-        gg.blit(TEX_HARDWARE, -5, -7, 80, 0, 16, 64, 128, 64);
+        gg.blit(hardware, -5, -7, 80, 0, 16, 64, 128, 64);
         gg.pose().popPose();
         gg.setColor(1f, 1f, 1f, 1f);
 

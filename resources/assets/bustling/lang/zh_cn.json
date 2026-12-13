@@ -1,4 +1,8 @@
 {
+  "bustling.style.light": "亮色",
+  "bustling.style.dark": "暗色",
+  "bustling.style.light_tip": "界面风格 · 亮色（NASA 朋克）",
+  "bustling.style.dark_tip": "界面风格 · 暗色（经典）",
   "bustling.world.sync_unavailable": "此服务器未提供人流同步。",
   "bustling.world.sync_permission": "需要服务器人流管理权限。",
   "bustling.world.compute_source": "计算端",

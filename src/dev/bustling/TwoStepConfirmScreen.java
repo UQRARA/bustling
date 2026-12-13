@@ -150,7 +150,7 @@ final class TwoStepConfirmScreen extends UiScreen {
             }
             textY += 4;
             for (FormattedCharSequence line : warnLines) {
-                graphics.drawString(font, line, inner.x(), textY, mode.warnColor, false);
+                graphics.drawString(font, line, inner.x(), textY, UiStyle.orbit() ? 0xff9c391c : mode.warnColor, false);
                 textY += 10;
             }
         }

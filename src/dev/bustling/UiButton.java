@@ -9,7 +9,7 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 public class UiButton extends AbstractWidget {
-    public enum Style { BUTTON, TAB, ROW }
+    public enum Style { BUTTON, TAB, ROW, LIGHT, DARK }
     public interface Press { void run(); }
 
     private final Style style;
@@ -86,6 +86,7 @@ public class UiButton extends AbstractWidget {
         int icon = currentIcon();
         int x = this.getX(), y = this.getY();
         switch (this.style) {
+            case LIGHT, DARK -> UiStyle.segment(gg,x,y,width,height,label,style == Style.LIGHT,isHoveredOrFocused());
             case TAB -> UiKit.tab(gg, x, y, this.width, this.height, this.selected,
                     this.isHoveredOrFocused(), this.accent, icon, label, !this.active);
             case ROW -> renderRow(gg, x, y, label, icon);
@@ -101,7 +102,7 @@ public class UiButton extends AbstractWidget {
             }
         }
         if (!this.active) {
-            UiKit.fillA(gg, x + 1, y + 1, this.width - 2, this.height - 2, UiTheme.shade, 85);
+            UiKit.fillA(gg, x + 1, y + 1, this.width - 2, this.height - 2, UiTheme.shade, UiStyle.orbit() ? 38 : 85);
             if (this.style == Style.TAB) {
                 UiKit.lock(gg, x + this.width - 10, y + (this.height - 6) / 2, UiTheme.dim);
             }
@@ -109,7 +110,7 @@ public class UiButton extends AbstractWidget {
     }
 
     private void renderRow(GuiGraphics gg, int x, int y, String label, int icon) {
-        UiKit.fillA(gg, x, y, this.width, this.height, UiTheme.card, 58);
+        UiKit.fillA(gg, x, y, this.width, this.height, UiTheme.card, UiStyle.orbit() ? 220 : 58);
         UiKit.fillA(gg, x, y, this.width, 1, UiTheme.bevel, 55);
         UiKit.fillA(gg, x, y + this.height - 1, this.width, 1, UiTheme.shade, 125);
         if (this.active && this.isHoveredOrFocused()) {

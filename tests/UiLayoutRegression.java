@@ -10,6 +10,7 @@ public final class UiLayoutRegression {
     }
 
     public static void main(String[] args) {
+        testStyleSelector();
         testViewportFit();
         testAsymmetricOuterMargins();
         testSlicingAndColumns();
@@ -17,6 +18,17 @@ public final class UiLayoutRegression {
         testPopoverClamping();
         testScrollAreaMath();
         System.out.println("UiLayoutRegression passed.");
+    }
+
+    private static void testStyleSelector() {
+        for (int label : new int[]{18, 25, 80}) {
+            int full = label + 19;
+            int enough = 2 * full + 72;
+            check(UiMetrics.styleWidth(enough, label) == full, "missing full style labels");
+            check(UiMetrics.styleWidth(enough - 1, label) == 16, "compact style selector");
+            check(UiMetrics.styleWidth(74, label) == 16, "icon width");
+            check(UiMetrics.styleWidth(73, label) == 0, "avoid header overlap");
+        }
     }
 
     private static void testViewportFit() {

@@ -94,6 +94,7 @@ public final class UiKit {
     }
 
     public static void panel(GuiGraphics gg, int x, int y, int w, int h) {
+        if (UiStyle.orbit()) { UiStyle.frame(gg,x,y,w,h); return; }
         for (int i = 0; i < PANEL_BANDS; i++) {
             double t = i / 9.0d;
             int color = t < 0.5d ? UiTheme.lighten(UiTheme.panel, 0.05d * (1.0d - t))
@@ -133,6 +134,7 @@ public final class UiKit {
     }
 
     public static void banner(GuiGraphics gg, int x, int y, int w, int accent) {
+        if (UiStyle.orbit()) { UiStyle.banner(gg,x,y,w); return; }
         int tint = lightPanel() ? UiTheme.mix(accent, UiTheme.panel, 0.86d)
                 : UiTheme.mix(UiTheme.darken(accent, 0.34d), UiTheme.panel, 0.28d);
         int u = 0, v = 0, s = 8;
@@ -154,7 +156,11 @@ public final class UiKit {
 
     static void tab(GuiGraphics gg, int x, int y, int w, int h, boolean selected, boolean hovered,
                     int accent, int icon, String label, boolean locked) {
-        if (selected) {
+        if (UiStyle.orbit()) {
+            fill(gg,x,y,w,h,selected ? 0xffd4e2e5 : hovered ? 0xffffe3ce : 0xffeff0eb);
+            fill(gg,x,y+h-2,w,2,selected ? 0xffd85220 : 0xffa3afb2);
+            if (selected) fill(gg,x,y,3,h-2,0xff203344);
+        } else if (selected) {
             fill(gg, x, y, w, h, 0xff000000 | UiTheme.card);
             fillA(gg, x, y, w, 1, UiTheme.bevel, 210);
             fillA(gg, x, y, 1, h, UiTheme.bevel, 110);
@@ -191,20 +197,23 @@ public final class UiKit {
 
     static void button(GuiGraphics gg, int x, int y, int w, int h, BtnState state, int accent,
                        int icon, String label, boolean iconOnly, int rightReserve) {
-        int bg = switch (state) {
-            case HOVER -> UiTheme.lighten(UiTheme.button, 0.18d);
-            case DISABLED -> lightPanel() ? UiTheme.mix(UiTheme.button, UiTheme.panel, 0.6d)
-                    : UiTheme.darken(UiTheme.button, 0.25d);
-            case ACTIVE -> UiTheme.lighten(UiTheme.button, 0.06d);
-            case NORMAL -> UiTheme.button;
-        };
-        nine(gg, TEX_PANEL, 32, 0, 12, 4, x, y, w, h, bg);
-        if (state == BtnState.HOVER) {
-            fillA(gg, x + 3, y + 1, w - 6, 1, UiTheme.lighten(bg, 0.5d), 120);
-        }
-        if (state == BtnState.ACTIVE) {
-            fillA(gg, x + 2, y + 2, w - 4, h - 4, accent, 52);
-            fillA(gg, x + 3, y + h - 3, w - 6, 1, accent, 170);
+        if (UiStyle.orbit()) UiStyle.key(gg,x,y,w,h,state);
+        else {
+            int bg = switch (state) {
+                case HOVER -> UiTheme.lighten(UiTheme.button, 0.18d);
+                case DISABLED -> lightPanel() ? UiTheme.mix(UiTheme.button, UiTheme.panel, 0.6d)
+                        : UiTheme.darken(UiTheme.button, 0.25d);
+                case ACTIVE -> UiTheme.lighten(UiTheme.button, 0.06d);
+                case NORMAL -> UiTheme.button;
+            };
+            nine(gg, TEX_PANEL, 32, 0, 12, 4, x, y, w, h, bg);
+            if (state == BtnState.HOVER) {
+                fillA(gg, x + 3, y + 1, w - 6, 1, UiTheme.lighten(bg, 0.5d), 120);
+            }
+            if (state == BtnState.ACTIVE) {
+                fillA(gg, x + 2, y + 2, w - 4, h - 4, accent, 52);
+                fillA(gg, x + 3, y + h - 3, w - 6, 1, accent, 170);
+            }
         }
         int textColor = state == BtnState.DISABLED ? UiTheme.dim : UiTheme.text;
         int iconColor = state == BtnState.DISABLED ? UiTheme.dim : (state == BtnState.ACTIVE ? accent : UiTheme.text);
@@ -270,6 +279,7 @@ public final class UiKit {
     }
 
     public static void field(GuiGraphics gg, int x, int y, int w, int h, int rgb) {
+        if (UiStyle.orbit()) { UiStyle.field(gg,x,y,w,h,rgb); return; }
         nine(gg, TEX_PANEL, 72, 0, 12, 4, x, y, w, h, rgb);
         fillA(gg, x + 2, y + 1, w - 4, 1, 0, 46);
         fillA(gg, x + 1, y + 2, 1, h - 4, 0, 34);
@@ -348,6 +358,12 @@ public final class UiKit {
     }
 
     public static void led(GuiGraphics gg, int x, int y, boolean on, int accent) {
+        if (UiStyle.orbit()) {
+            fill(gg,x-1,y,8,6,0xff304653);
+            fill(gg,x,y+1,6,4,on ? 0xff309286 : 0xffa5b0af);
+            fill(gg,x+(on?3:0),y+1,3,4,0xfffffaf0);
+            return;
+        }
         blit(gg, TEX_PANEL, x, y, on ? 174 : 184, 0, 6, 6, on ? accent : UiTheme.dim);
     }
 

@@ -412,7 +412,9 @@ final class InfoPointScreen extends UiScreen {
                 int i = menuScroll + rowIdx;
                 int y0 = y + rowIdx * OPTION_HEIGHT;
                 boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y0 && mouseY < y0 + OPTION_HEIGHT;
-                graphics.fill(x, y0, x + w, y0 + OPTION_HEIGHT, hovered || i == activeOption ? 0xff506371 : 0xff29323d);
+                graphics.fill(x, y0, x + w, y0 + OPTION_HEIGHT, UiStyle.orbit()
+                        ? (hovered || i == activeOption ? 0xffc6dce1 : 0xfffaf8ee)
+                        : (hovered || i == activeOption ? 0xff506371 : 0xff29323d));
                 int color = optionColor(i);
                 String label = optionLabel(i);
                 graphics.fill(x + 4, y0 + 5, x + 9, y0 + 10, 0xff000000 | color);

@@ -43,5 +43,11 @@ public final class UiMetrics {
     /** Minimum screen-edge margin for floating popovers, context menus, and previews. */
     public static final int OVERLAY_MARGIN = 4;
 
+    /** Keep space for the existing header tools and title at high GUI scales. */
+    static int styleWidth(int room, int label) {
+        int full = Math.max(30, label + 19);
+        return room >= 2 * full + 72 ? full : room >= 74 ? 16 : 0;
+    }
+
     private UiMetrics() {}
 }

@@ -152,11 +152,11 @@ final class ModSupportTab {
         String desc = tr("world.support." + hovered.key() + ".desc");
         Font font = Minecraft.getInstance().font;
         List<FormattedCharSequence> lines = new ArrayList<>();
-        lines.add(Component.literal(header).withColor(headerColor).getVisualOrderText());
-        lines.addAll(font.split(Component.literal(desc).withColor(UiTheme.text), 196));
+        lines.add(Component.literal(header).withColor(!installed && UiStyle.orbit() ? 0xc9d1db : headerColor).getVisualOrderText());
+        lines.addAll(font.split(Component.literal(desc).withColor(UiStyle.orbit() ? 0xf3f3ee : UiTheme.text), 196));
         if (installed) {
             lines.add(Component.literal(tr(enabled ? "world.support_click_disable" : "world.support_click_enable"))
-                    .withColor(UiTheme.muted).getVisualOrderText());
+                    .withColor(UiStyle.orbit() ? 0xb9c8cc : UiTheme.muted).getVisualOrderText());
         }
         gg.flush();
         gg.renderTooltip(font, lines, mouseX, mouseY);

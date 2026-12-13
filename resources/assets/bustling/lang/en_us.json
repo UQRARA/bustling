@@ -1,4 +1,8 @@
 {
+  "bustling.style.light": "Light",
+  "bustling.style.dark": "Dark",
+  "bustling.style.light_tip": "Light theme (NASApunk)",
+  "bustling.style.dark_tip": "Dark theme (Classic)",
   "bustling.world.sync_unavailable": "Crowd sync is unavailable on this server.",
   "bustling.world.sync_permission": "Requires permission to manage server crowds.",
   "bustling.world.compute_source": "Simulation",

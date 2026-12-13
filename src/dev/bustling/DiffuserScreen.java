@@ -169,7 +169,8 @@ public final class DiffuserScreen extends UiScreen {
         int rightReserve = 0;
         if (displayed != null && Boolean.TRUE.equals(displayed.redstoneControlled)) {
             String pwr = displayed.enabled ? tr("device.powered") : tr("device.await_power");
-            int badgeColor = displayed.enabled ? 0x75f3a2 : 0xe8a962;
+            int badgeColor = UiStyle.orbit() ? (displayed.enabled ? 0x12695f : 0x9f431b)
+                    : (displayed.enabled ? 0x75f3a2 : 0xe8a962);
             rightReserve = UiKit.badge(gg, font, footerRect.right(), footerRect.y() + 1, pwr, badgeColor) + UiMetrics.GAP;
         }
         String state = displayed == null ? tr("device.sync_wait") : tr("common.planned", displayed.enabled ? displayed.count : 0);

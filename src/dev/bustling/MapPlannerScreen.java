@@ -592,7 +592,7 @@ final class MapPlannerScreen extends UiScreen {
     private String sliceLabel() { return ceiling == topY() ? tr("planner.surface") : tr("planner.cut_y", ceiling); }
 
     private void drawSidebar(GuiGraphics g) {
-        g.fill(sideX, py(49), sideX + sideW, py(panelH - 19), 0xff233141);
+        g.fill(sideX, py(49), sideX + sideW, py(panelH - 19), UiStyle.orbit() ? 0xfff3f3e9 : 0xff233141);
         int x = sideX + 4;
         UiKit.text(g, sliceSlider.getMessage().getString(), x, py(51), UiTheme.text);
         inspector.draw(g);

@@ -102,5 +102,47 @@ public class PanelArt {
         }
         save("world_hardware");
     }
-    public static void main(String[] args) throws Exception { patterns(); hardware(); }
+    // Enamel console, 24 px registration grid and slotted rotary encoders.
+    static void orbit() throws Exception {
+        canvas(336,216);
+        rect(0,0,336,216,0xe5e6dd);
+        for (int x=0;x<336;x+=24) for (int y=0;y<216;y+=24) {
+            rect(x+12,y,1,24,0xdaddd6);
+            rect(x,y+12,24,1,0xdaddd6);
+            rect(x+10,y+12,5,1,0xbfc9c7);
+            rect(x+12,y+10,1,5,0xbfc9c7);
+        }
+        save("orbit_grid");
+        canvas(128,64);
+        int ink=0x223644,red=0xe3632b,white=0xf8f6ea,silver=0xc0c9c8;
+        for (int n : new int[]{32,24}) {
+            int u = n==32 ? 0 : 32;
+            for (int x=0;x<n;x++) for (int y=0;y<n;y++) {
+                double dx=x+.5-n/2,dy=y+.5-n/2,r=Math.hypot(dx,dy),a=Math.atan2(dy,dx);
+                double edge=n/2.-(Math.cos((n==32?16:12)*a)>.05?0:2);
+                if (r>edge) continue;
+                int c = r>edge-1 ? ink : r>n/2.-4 ? (dx+dy<0?white:silver)
+                    : r>n/2.-5 ? ink : r>n/2.-6 ? (Math.abs(a)<1.2?red:0x4d7c86)
+                    : r>4.6 ? (Math.cos(6*a)>.5 ? 0x78919a:white)
+                    : r>3.6 ? ink : r>2.2 ? red : ink;
+                rect(u+x,y,1,1,c);
+            }
+        }
+        rect(64,1,11,62,ink); rect(65,2,9,60,silver);
+        rect(67,6,5,51,ink);
+        for(int y=9;y<56;y+=4)rect(65,y,y%8==1?3:2,1,0x566774);
+        for(int y : new int[]{3,58}) rect(68,y,3,3,white);
+        rect(81,3,9,54,ink); rect(82,4,5,50,silver); rect(83,5,2,48,white);
+        rect(80,1,11,12,ink); rect(81,2,9,9,white); rect(83,4,5,5,ink); rect(84,5,3,3,silver);
+        rect(80,33,12,28,ink); rect(81,34,10,26,red); rect(81,34,2,26,0xffb97d);
+        for(int y=36;y<60;y+=4) {
+            rect(82,y,9,1,0xa33918); rect(82,y+1,9,1,0xffaf64);
+        }
+        save("orbit_hardware");
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 0) { patterns(); hardware(); }
+        orbit();
+    }
 }
