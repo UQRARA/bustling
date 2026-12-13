@@ -363,6 +363,11 @@ final class ServerMotionRegression {
     }
 
     void influence() throws ReflectiveOperationException {
+        // The blocked-waypoint scenario leaves a wall with one narrow opening.
+        // Test signed player interaction on a clear lane, independent of that door.
+        for (int z=3; z<=13; z++) for (int y=90; y<=93; y++)
+            level.setBlockAndUpdate(new BlockPos(8,y,z), Blocks.AIR.defaultBlockState());
+        LevelNavigation.invalidateCaches();
         connectPeer();
         var server = level.getServer();
         ServerCrowdCompute.setEnabled(server,true,server.createCommandSourceStack());
@@ -376,13 +381,14 @@ final class ServerMotionRegression {
             advance(24,1);
             double near = x();
             if (near >= 9.35 || field(actorType,"followingId").getInt(actor)!=player.getId())
-                throw new AssertionError("signed attraction "+near);
+                throw new AssertionError("signed attraction "+near+" follower="+field(actorType,"followingId").getInt(actor)+" expected="+player.getId()+" tick="+tick.getLong(null));
             ServerCrowdCompute.setInfluence(player,30);
             advance(35,1);
             if (x() < near + .5) throw new AssertionError("signed avoidance "+x());
             double bearing = Math.atan2(player.getX()-x(),player.getZ()-field(actorType,"z").getDouble(actor));
-            if (Math.cos(field(actorType,"yaw").getFloat(actor)-bearing)<.95)
-                throw new AssertionError("lost sight of player during retreat");
+            // Actor zero walks away. Only the backpedal style may keep watching.
+            if (Math.cos(field(actorType,"yaw").getFloat(actor)-bearing)>-.5)
+                throw new AssertionError("walker faced player during retreat");
             ServerCrowdCompute.setInfluence(player,0);
             advance(1,1);
             if (field(actorType,"followingId").getInt(actor)!=-1) throw new AssertionError("stale visitor");
