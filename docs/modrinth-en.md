@@ -21,4 +21,4 @@ This build targets **Minecraft Java Edition 1.20.1** with **Forge 47.3.0**. In m
 
 **Optional integration.** With a compatible version of **Yes Steve Model** installed, available YSM models can be selected from the skin pack picker in the Object Editor.
 
-[Download 0.2.0 for Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1)
+[Download 0.2.0 for Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2)

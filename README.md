@@ -4,7 +4,7 @@
 
 为街道、车站和广场添加装饰性人流。支持 **Minecraft Java 版 1.20.1 · Forge 47.3.0**。
 
-[下载 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
+[下载 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2) · [English](docs/modrinth-en.md) · [构建指南](docs/build.md)
 
 ## 使用
 

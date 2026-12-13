@@ -2254,7 +2254,7 @@ public final class CrowdNavigation {
                         double overlap = CrowdSpacing.pressure(a.body, NEIGHBORS, a.x, a.z, PRESSURE,
                                 nearest == null && fixedWalker(a));
                         boolean approaching = nearest != null && WorldSystem.playerRadius < 0;
-                        boolean retreating = nearest != null && !approaching;
+                        boolean retreating = nearest != null && !approaching && a.interactionStyle != CrowdPace.Style.WALK;
                         updateEscapePace(a, nearest, previousTarget, influence, elapsed);
                         int target = nearest == null ? -1 : nearest.getId();
                         Vec3 targetPosition = nearest == null ? null : playerPosition(nearest);
@@ -2265,7 +2265,8 @@ public final class CrowdNavigation {
                         }
                         a.interactionTarget = target;
                         a.interactionMode = dwellMode;
-                        a.facingPlayer = nearest != null && !a.floating;
+                        a.facingPlayer = !a.floating && (approaching || (retreating
+                                && a.interactionStyle == CrowdPace.Style.BACKPEDAL && !a.escapeRunning));
                         if (targetPosition != null) {
                             a.playerX = targetPosition.x;
                             a.playerZ = targetPosition.z;
@@ -4165,7 +4166,7 @@ public final class CrowdNavigation {
     }
 
     private static Player interactionPlayer(Minecraft mc, Agent actor, int index, int range) {
-        if (range > 0 && WorldSystem.playerRadius > 0) {
+        if (range > 0 && WorldSystem.playerRadius > 0 && actor.interactionStyle == CrowdPace.Style.BACKPEDAL) {
             if (mc.level.getEntity(actor.retreatPlayer) instanceof Player tracked && tracked.isAlive()) {
                 var position = playerPosition(tracked);
                 if (Math.abs(actor.y - position.y) < 3
@@ -4419,6 +4420,7 @@ public final class CrowdNavigation {
             double x = actor.x + dx, z = actor.z + dz;
             double y = trace(actor.x, actor.y, actor.z, x, z, radius, height, emitter.ground, actor, !approaching);
             if (Double.isFinite(y)) {
+                if (turnForEscape(actor, direction, time, dt)) return;
                 actor.fx = x;
                 actor.fy = y;
                 actor.fz = z;
@@ -4475,6 +4477,15 @@ public final class CrowdNavigation {
             }
         }
         return false;
+    }
+
+    private static boolean turnForEscape(Agent actor, double direction, double time, double dt) {
+        if (!actor.escapeRunning || Math.cos(direction - actor.renderYaw) >= .7) return false;
+        actor.lookFrom = actor.renderYaw;
+        actor.lookTo = CrowdFlow.rotate(actor.renderYaw, direction, 11 * dt);
+        actor.lookStart = time;
+        actor.lookDuration = dt;
+        return true;
     }
 
     private record BoundaryNormal(double x, double z, boolean onCenterline) {}
@@ -4553,11 +4564,13 @@ public final class CrowdNavigation {
                 double y = trace(actor.x, actor.y, actor.z, x, z, radius, height, emitter.ground, actor, repelled);
                 if (!Double.isFinite(y)) continue;
                 double heading = Math.atan2(dx, dz);
+                if (turnForEscape(actor, heading, time, dt)) return true;
                 actor.fx = x;
                 actor.fy = y;
                 actor.fz = z;
                 actor.flow.heading = heading;
                 actor.runEffort = effort;
+                if (repelled) actor.facingPlayer = false;
                 transition(actor, time, step / dt);
                 if (repelled && !actor.floating) actor.toYaw = CrowdFlow.rotate(actor.fromYaw, heading, 8 * actor.transitionDuration);
                 return true;
