@@ -1277,7 +1277,7 @@ public final class EditScreen extends UiScreen {
                     gg.fill(bx, by, bx + bw, by + 14, UiStyle.orbit() ? 0xfff7f7ec : 0xec222730);
                     gg.renderOutline(bx, by, bw, 14, UiTheme.alpha(borderColor, hasTarget ? 235 : 185));
                     UiKit.text(gg, UiKit.ellipsis(font, badge, bw - 8), bx + 4, by + 3,
-                            hasTarget ? GROUP_LIST_ACCENT : UiTheme.text);
+                            hasTarget ? (UiStyle.orbit() ? 0x775013 : GROUP_LIST_ACCENT) : UiTheme.text);
                     gg.flush();
                 } finally {
                     gg.pose().popPose();
@@ -1304,7 +1304,7 @@ public final class EditScreen extends UiScreen {
                 if (hovered || item.selected()) UiKit.fillA(gg, menuX + 2, y, menuWidth - 4, MENU_ROW_H, highlight, hovered ? 65 : 40);
                 if (item.selected()) UiKit.fillA(gg, menuX + 5, y + 5, 3, 3, highlight, 230);
                 UiKit.text(gg, UiKit.ellipsis(font, item.label(), menuWidth - 18), menuX + 12, y + 3,
-                        openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
+                        openTeam == null || UiStyle.orbit() ? UiTheme.text : GROUP_LIST_TEXT);
             }
             gg.flush();
         } finally {
@@ -1400,7 +1400,7 @@ public final class EditScreen extends UiScreen {
             UiKit.textCenter(gg, modeLabel(g.mode()), x + previewWidth / 2, y + 38, UiTheme.muted);
             if (g.mount() != null) {
                 UiKit.textCenter(gg, UiKit.ellipsis(font, tr("mount.badge", CrowdMounts.displayName(g.mount())),
-                        previewWidth - 8), x + previewWidth / 2, y + 51, GROUP_LIST_ACCENT);
+                        previewWidth - 8), x + previewWidth / 2, y + 51, UiStyle.orbit() ? 0x775013 : GROUP_LIST_ACCENT);
             }
             return;
         }
