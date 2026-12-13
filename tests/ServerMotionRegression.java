@@ -569,7 +569,7 @@ final class ServerMotionRegression {
         try {
             if (reaction.hide(level,1,0,8.5,90,8.5,12.5,91.6,8.5,true) || !reaction.active)
                 throw new AssertionError("open ground");
-            if (Math.abs(reaction.facing(8.5,8.5,0)-Math.PI/2)>1e-6) throw new AssertionError("wrong panic bearing");
+            if (reaction.facing(8.5,8.5,-1) != -1) throw new AssertionError("watching source on open ground");
             BlockPos far = new BlockPos(11,91,8);
             level.setBlockAndUpdate(far,Blocks.STONE.defaultBlockState());
             try {
@@ -578,8 +578,10 @@ final class ServerMotionRegression {
             reaction.reset();
             level.setBlockAndUpdate(a,Blocks.STONE.defaultBlockState());
             if (!reaction.hide(level,7,0,8.5,90,8.5,12.5,91.6,8.5,true)) throw new AssertionError("concealed");
+            if (Math.abs(reaction.facing(8.5,8.5,0)-Math.PI/2)>1e-6) throw new AssertionError("wrong cover bearing");
             if (reaction.hide(level,8,0,8.5,90,8.5,12.1,91.6,8.5,true) || !reaction.fleeing(8))
                 throw new AssertionError("approach did not break cover");
+            if (reaction.facing(8.5,8.5,-1) != -1) throw new AssertionError("fleeing backwards");
             if (reaction.hide(level,13,0,8.5,90,8.5,12.1,91.6,8.5,true))
                 throw new AssertionError("immediate recrouch");
             reaction.reset();

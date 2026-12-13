@@ -25,6 +25,12 @@ public final class PlayerApproachRegression {
                 "glances are staggered after the dwell threshold");
         check(!PlayerApproach.perceptive(0) && PlayerApproach.perceptive(4), "only some individuals react early");
 
+        for (var style : CrowdPace.Style.values()) {
+            check(CrowdPace.facesPlayer(style,true,false), "attraction faces the player");
+            check(!CrowdPace.facesPlayer(style,false,true), "sprints follow the escape heading");
+            check(CrowdPace.facesPlayer(style,false,false) == (style == CrowdPace.Style.BACKPEDAL),
+                    "only backpedaling walkers face the player while avoiding");
+        }
         WorldSystem.avoidPlayers = true;
         WorldSystem.playerRadius = -45;
         WorldSystem.normalize();

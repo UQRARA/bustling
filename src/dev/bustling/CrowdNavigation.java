@@ -2266,7 +2266,7 @@ public final class CrowdNavigation {
                         double overlap = CrowdSpacing.pressure(a.body, NEIGHBORS, a.x, a.z, PRESSURE,
                                 nearest == null && fixedWalker(a));
                         boolean approaching = nearest != null && WorldSystem.playerRadius < 0;
-                        boolean retreating = nearest != null && !approaching;
+                        boolean retreating = nearest != null && !approaching && a.interactionStyle != CrowdPace.Style.WALK;
                         updateEscapePace(a, nearest, previousTarget, influence, elapsed);
                         int target = nearest == null ? -1 : nearest.getId();
                         Vec3 targetPosition = nearest == null ? null : playerPosition(nearest);
@@ -2277,7 +2277,8 @@ public final class CrowdNavigation {
                         }
                         a.interactionTarget = target;
                         a.interactionMode = dwellMode;
-                        a.facingPlayer = nearest != null && !a.floating;
+                        a.facingPlayer = nearest != null && !a.floating
+                                && CrowdPace.facesPlayer(a.interactionStyle, approaching, a.escapeRunning);
                         if (targetPosition != null) {
                             a.playerX = targetPosition.x;
                             a.playerZ = targetPosition.z;
@@ -4252,7 +4253,7 @@ public final class CrowdNavigation {
     }
 
     private static Player interactionPlayer(Minecraft mc, Agent actor, int index, int range) {
-        if (range > 0 && WorldSystem.playerRadius > 0) {
+        if (range > 0 && WorldSystem.playerRadius > 0 && actor.interactionStyle == CrowdPace.Style.BACKPEDAL) {
             if (mc.level.getEntity(actor.retreatPlayer) instanceof Player tracked && tracked.isAlive()) {
                 var position = playerPosition(tracked);
                 if (Math.abs(actor.y - position.y) < 3
@@ -4506,6 +4507,7 @@ public final class CrowdNavigation {
             double x = actor.x + dx, z = actor.z + dz;
             double y = trace(actor.x, actor.y, actor.z, x, z, radius, height, emitter.ground, actor, !approaching);
             if (Double.isFinite(y)) {
+                if (turnForEscape(actor, direction, time, dt)) return;
                 actor.fx = x;
                 actor.fy = y;
                 actor.fz = z;
@@ -4562,6 +4564,15 @@ public final class CrowdNavigation {
             }
         }
         return false;
+    }
+
+    private static boolean turnForEscape(Agent actor, double direction, double time, double dt) {
+        if (!actor.escapeRunning || Math.cos(direction - actor.renderYaw) >= .7) return false;
+        actor.lookFrom = actor.renderYaw;
+        actor.lookTo = CrowdFlow.rotate(actor.renderYaw, direction, 11 * dt);
+        actor.lookStart = time;
+        actor.lookDuration = dt;
+        return true;
     }
 
     private record BoundaryNormal(double x, double z, boolean onCenterline) {}
@@ -4640,11 +4651,13 @@ public final class CrowdNavigation {
                 double y = trace(actor.x, actor.y, actor.z, x, z, radius, height, emitter.ground, actor, repelled);
                 if (!Double.isFinite(y)) continue;
                 double heading = Math.atan2(dx, dz);
+                if (turnForEscape(actor, heading, time, dt)) return true;
                 actor.fx = x;
                 actor.fy = y;
                 actor.fz = z;
                 actor.flow.heading = heading;
                 actor.runEffort = effort;
+                if (repelled) actor.facingPlayer = false;
                 transition(actor, time, step / dt);
                 if (repelled && !actor.floating) actor.toYaw = CrowdFlow.rotate(actor.fromYaw, heading, 8 * actor.transitionDuration);
                 return true;
@@ -5548,9 +5561,7 @@ public final class CrowdNavigation {
         }
         double stride = moved * Math.PI * 2 * a.cadence / (1.25 + .5 * a.runBlend);
         double dx = a.renderX - previousX, dz = a.renderZ - previousZ;
-        double facing = Double.isFinite(a.gazeYaw) ? a.gazeYaw : a.renderYaw;
-        boolean steppingBackward = a.panic.active && Math.sin(facing)*dx + Math.cos(facing)*dz < -moved*.4
-                || a.facingPlayer && ((a.playerX - previousX) * dx + (a.playerZ - previousZ) * dz < -1e-7)
+        boolean steppingBackward = !a.panic.active && a.facingPlayer && ((a.playerX - previousX) * dx + (a.playerZ - previousZ) * dz < -1e-7)
                 || (!WorldSystem.serverComputeActive && a.body.formation != null && Math.sin(a.renderYaw) * dx + Math.cos(a.renderYaw) * dz < -moved * .4);
         a.gait += steppingBackward ? -stride : stride;
         a.footstepPhase += stride;
@@ -5563,11 +5574,17 @@ public final class CrowdNavigation {
     }
     private static void lookTowardsInterest(Agent actor, double dt) {
         if (actor.panic.active) {
-            // Synced yaw already contains the server's bearing, including death sites.
-            if (actor.externalSample == null) {
+            // Synced actors already interpolate the owner's yaw. Locally, ease
+            // out of the cover pose without acquiring an interest point mid-flight.
+            if (actor.externalSample != null) {
+                actor.gazeYaw = Double.NaN;
+            } else if (actor.panic.crouching || Double.isFinite(actor.gazeYaw)) {
                 double from = Double.isFinite(actor.gazeYaw) ? actor.gazeYaw : actor.renderYaw;
-                actor.gazeYaw = CrowdFlow.rotate(from, actor.panic.facing(actor.renderX,actor.renderZ,from), 12*dt);
-            } else actor.gazeYaw = Double.NaN;
+                double target = actor.panic.facing(actor.renderX, actor.renderZ, actor.renderYaw);
+                actor.gazeYaw = CrowdFlow.rotate(from, target, 12 * dt);
+                if (!actor.panic.crouching && Math.cos(actor.gazeYaw - target) >= .9999)
+                    actor.gazeYaw = Double.NaN;
+            }
             return;
         }
         CrowdData.Emitter interest = actor.body.formation == null ? actor.pointRoute : actor.formationFocus;

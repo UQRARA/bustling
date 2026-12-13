@@ -17,7 +17,7 @@ Bustling 为街道、车站和建筑群添加可编辑的人流。你可以让�
 
 ## 0.2.0 联机测试版 · NeoForge 1.21.1
 
-**[下载测试版 JAR](https://github.com/UQRARA/bustling/releases/download/v0.2.0-beta.2/bustling-0.2.0.jar)** · [测试版说明](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.2) · [联机设置与命令](docs/server.md)
+**[下载测试版 JAR](https://github.com/UQRARA/bustling/releases/download/v0.2.0-beta.3/bustling-0.2.0.jar)** · [测试版说明](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.3) · [联机设置与命令](docs/server.md)
 
 想让多名玩家在同一个路口看到同一支队伍，可以开启服务器同步。如果只需共享路线和外观，继续使用本地计算即可。
 
@@ -37,9 +37,9 @@ Bustling 为街道、车站和建筑群添加可编辑的人流。你可以让�
 
 | Minecraft Java 版 | 加载器 | 发行包 | 源码 |
 | --- | --- | --- | --- |
-| 1.21.1 | NeoForge 21.1.x | [下载 0.2.0 Beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.2) | [main](https://github.com/UQRARA/bustling/tree/main) |
-| 1.20.1 | Forge 47.3.0 至 47.x | [下载 Forge 版](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1) | [forge-1.20.1](https://github.com/UQRARA/bustling/tree/forge-1.20.1) |
-| 1.20.1 | Fabric Loader 0.15.11+ 和 Fabric API | [下载 Fabric 版](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1) | [fabric-1.20.1](https://github.com/UQRARA/bustling/tree/fabric-1.20.1) |
+| 1.21.1 | NeoForge 21.1.x | [下载 0.2.0 Beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.3) | [main](https://github.com/UQRARA/bustling/tree/main) |
+| 1.20.1 | Forge 47.3.0 至 47.x | [下载 Forge 版](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2) | [forge-1.20.1](https://github.com/UQRARA/bustling/tree/forge-1.20.1) |
+| 1.20.1 | Fabric Loader 0.15.11+ 和 Fabric API | [下载 Fabric 版](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-r2) | [fabric-1.20.1](https://github.com/UQRARA/bustling/tree/fabric-1.20.1) |
 
 各版本的联机功能有差异。Forge 1.20.1 支持可选服务端计算，Fabric 1.20.1 由客户端模拟人流。上面的联机测试说明适用于 NeoForge 1.21.1。
 

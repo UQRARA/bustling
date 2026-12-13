@@ -14,6 +14,10 @@ final class CrowdPace {
         };
     }
 
+    static boolean facesPlayer(Style style, boolean approaching, boolean escaping) {
+        return approaching || (style == Style.BACKPEDAL && !escaping);
+    }
+
     static double repulsionSpeed(double baseSpeed, double distance, int range) {
         if (range <= 0) return 0;
         double influence = Math.clamp(1 - distance / range, 0, 1);

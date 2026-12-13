@@ -64,8 +64,8 @@ final class CrowdPlayerAnimation {
                 * land * (1 - sleep);
         if (transition != null && transition.panic > .01f) {
             float alarm = transition.panic * land;
-            // The actor already tracks the threat. Suppress idle glances while alert.
-            yaw *= 1 - alarm;
+            // Keep the gaze steady in cover. Runners can glance around their travel axis.
+            yaw *= 1 - alarm * transition.crouch;
             pitch += alarm * .06f;
         }
         return new HeadPose(pitch, yaw, roll);

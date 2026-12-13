@@ -2903,7 +2903,8 @@ public final class ServerCrowdCompute {
             else navigateActorToward(level, g, zones, a, goal[0], goal[1],
                     Math.min(Math.abs(travel)/dt, speed * (PlayerApproach.perceptive(a.index) ? 1.5 : 1.12)), dt, null, false);
         }
-        a.yaw = (float) turnTowards(oldYaw, bearing, dt * (mode > 0 ? 10 : 6));
+        if (CrowdPace.facesPlayer(CrowdPace.style(a.index), mode < 0, a.retreatRunning))
+            a.yaw = (float) turnTowards(oldYaw, bearing, dt * 6);
         return true;
     }
 
@@ -2915,7 +2916,7 @@ public final class ServerCrowdCompute {
             if (d != null && d == worldDay) continue;
             syncActors.add(new LayoutPayloads.SyncActor(
                     a.index, a.x, a.bed != null ? a.bed.y() : a.seat == null ? a.y : seatAnchor(a), a.z,
-                    a.panic.active ? (float)a.panic.facing(a.x,a.z,a.yaw) : a.yaw,
+                    (float)a.panic.facing(a.x,a.z,a.yaw),
                     a.panic.crouching ? CrowdPanic.CROUCH : a.bed != null ? CrowdSeat.SLEEPING : a.seat == null ? a.speed : CrowdSeat.SITTING,
                     a.hurtUntil >= serverTick, a.aggroUntil >= serverTick, a.aggroPlayerId, a.panic.active));
         }

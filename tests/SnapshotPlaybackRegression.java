@@ -98,22 +98,43 @@ public final class SnapshotPlaybackRegression {
         if (worst > .85) throw new AssertionError("5 Hz jitter speed error " + worst);
         if (x-prev > .65) throw new AssertionError("batched samples left a permanent backlog");
         var motion = (CrowdNavigation.MotionPose)field(type,"motionPose").get(agent);
-        var hide = new CrowdNavigation.SyncedActor(0,x,0,0,1.57f,CrowdPanic.CROUCH,false,false,-1,true);
+        var hide = new CrowdNavigation.SyncedActor(0,x,0,0,-1.57f,CrowdPanic.CROUCH,false,false,-1,true);
         sync.invoke(null,agent,hide,time,Math.round(time*20),false);
         render.invoke(null,agent,time+.05);
         if (motion.crouch<=0 || motion.crouch>=1) throw new AssertionError("crouch snapped or missing");
         for (int frame=2;frame<=12;frame++) render.invoke(null,agent,time+.05*frame);
         if (motion.crouch<.95 || motion.panic<.95) throw new AssertionError("cover pose did not settle");
-        var flee = new CrowdNavigation.SyncedActor(0,x+.4,0,0,-1.57f,3.2f,false,false,-1,true);
+        if (Math.cos(field(type,"renderYaw").getDouble(agent)+1.57)<.98)
+            throw new AssertionError("lost threat bearing while hidden");
+        var flee = new CrowdNavigation.SyncedActor(0,x+.4,0,0,1.57f,3.2f,false,false,-1,true);
         sync.invoke(null,agent,flee,time+.6,Math.round(time*20)+12,false);
         for (int frame=13;frame<=24;frame++) render.invoke(null,agent,time+.05*frame);
-        if (Math.cos(field(type,"renderYaw").getDouble(agent)+1.57)<.98)
-            throw new AssertionError("panic yaw replaced by direction of travel");
+        if (Math.cos(field(type,"renderYaw").getDouble(agent)-1.57)<.98)
+            throw new AssertionError("still facing threat during flight");
         if (motion.crouch>.01 || motion.panic<.95) throw new AssertionError("running panic incorrectly reset");
         sync.invoke(null,agent,receive(x+.4,0,false),time+1.2,Math.round(time*20)+24,false);
         for (int frame=25;frame<=38;frame++) render.invoke(null,agent,time+.05*frame);
         if (motion.panic>.01) throw new AssertionError("panic stuck");
-        System.out.println("PASS crouch, flight and recovery blends");
+        var local = ctor.newInstance();
+        var panic = (CrowdPanic)field(type,"panic").get(local);
+        var look = CrowdNavigation.class.getDeclaredMethod("lookTowardsInterest",type,double.class);
+        look.setAccessible(true);
+        for (int i=0;i<16;i++) {
+            double angle = i*Math.PI/8;
+            field(CrowdPanic.class,"threatX").setDouble(panic,4*Math.sin(angle));
+            field(CrowdPanic.class,"threatZ").setDouble(panic,4*Math.cos(angle));
+            field(type,"renderYaw").setDouble(local,angle+Math.PI);
+            panic.active = panic.crouching = true;
+            for (int frame=0;frame<10;frame++) look.invoke(null,local,.05);
+            double facing = field(type,"gazeYaw").getDouble(local);
+            if (!Double.isFinite(facing) || Math.cos(facing-angle)<.999)
+                throw new AssertionError("lost local cover bearing");
+            panic.crouching = false;
+            for (int frame=0;frame<10;frame++) look.invoke(null,local,.05);
+            if (!Double.isNaN(field(type,"gazeYaw").getDouble(local)))
+                throw new AssertionError("local escape still locked to threat");
+        }
+        System.out.println("PASS local and synced cover gaze, forward flight and recovery blends");
         System.out.println("PASS production snapshot heartbeat, delta merge, frame interpolation, prediction and stop");
     }
 }

@@ -25,6 +25,8 @@ final class CrowdPanic {
     boolean fleeing(long tick) { return tick < fleeUntil; }
 
     double facing(double x, double z, double fallback) {
+        // Running and waiting in the open both retain the navigation heading.
+        if (!active || !crouching) return fallback;
         double dx = threatX - x, dz = threatZ - z;
         return dx*dx + dz*dz < 1e-6 ? fallback : Math.atan2(dx,dz);
     }
