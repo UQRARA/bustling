@@ -1,63 +1,61 @@
-<p align="center">
-  <img src="resources/assets/bustling/icon.png" width="112" alt="Bustling">
-</p>
+# Bustling（熙熙攘攘）使用手册
 
-<h1 align="center">Bustling · 熙熙攘攘</h1>
+Bustling 是 Minecraft Java 版的人流编辑模组。你可以在世界中画出道路和活动范围，指定行人的外观、数量、行走路线和停留位置。默认由客户端模拟行人。联机时可选择由服务器统一计算位置。
 
-<p align="center">在 Minecraft 里画出行人走的路、停留的广场和经过的路口。</p>
-<p align="center">
-  <a href="https://github.com/UQRARA/bustling/releases">下载</a> ·
-  <a href="docs/guide.md">使用指南</a> ·
-  <a href="docs/modrinth-en.md">English</a> ·
-  <a href="docs/build.md">构建</a> ·
-  <a href="https://github.com/UQRARA/bustling/issues">反馈</a>
-</p>
+本手册对应 **Minecraft 1.21.1、NeoForge 21.1.x、Bustling 0.2.0 测试版**。下文的「布局」指一条路径、一个区域或一台扩散装置管理的人流。「组」指在对象编辑器中编在一起的成员。
 
-Bustling 为街道、车站和建筑群添加可编辑的人流。你可以让乘客沿站台行走，让游客在摊位前停留，也可以用红石控制一处入口的人数。默认的人流由客户端模拟和绘制，无需为每个行人生成一个原版实体。
+[下载 NeoForge 版 JAR](https://github.com/UQRARA/bustling/releases/download/v0.2.0-beta.3/bustling-0.2.0.jar) · [全部版本](https://github.com/UQRARA/bustling/releases) · [English](docs/modrinth-en.md) · [反馈问题](https://github.com/UQRARA/bustling/issues)
 
-## 0.2.0 联机测试版 · NeoForge 1.21.1
+## 安装与版本
 
-**[下载测试版 JAR](https://github.com/UQRARA/bustling/releases/download/v0.2.0-beta.3/bustling-0.2.0.jar)** · [测试版说明](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.3) · [联机设置与命令](docs/server.md)
-
-想让多名玩家在同一个路口看到同一支队伍，可以开启服务器同步。如果只需共享路线和外观，继续使用本地计算即可。
-
-| 功能 | 测试版支持的行为 |
-| --- | --- |
-| 服务端模拟 | 按距离分为 20、10、5 Hz 三档（20 TPS 时），客户端平滑播放位置更新。 |
-| 路线和编队 | 主支路换线、窄路会车、拥堵疏散、移动结构避让，以及单纵队、双纵队、楔形和菱形编队。 |
-| 日常行为 | 玩家吸引与避让、兴趣点停留、避开厌恶点、经过引导点、落座、夜间就寝和雨天撑伞。 |
-| 可选布娃娃 | 普通行人遇险逃跑、蹲下观望，编队可反击和追击，危险解除后归队。倒地时保留装备，击杀消息显示组名。 |
-| 性能和兼容 | 远景简化、装备显示开关、侧栏兼容设置和性能面板。 |
-
-**首次联机前请备份存档。** 在服务器和参与测试的客户端安装同一份 `bustling-0.2.0.jar`。管理员使用 `/bustling servercompute on` 开启同步，再用 `/bustling servercompute status` 查看负载。建议先用虚影模式，确认位置同步后再按需开启布娃娃。
-
-[运行双端回归](docs/build.md) · [开发分支 beta](https://github.com/UQRARA/bustling/tree/beta)
-
-## 按加载器下载 0.2.0
-
-| Minecraft Java 版 | 加载器 | 发行包 | 源码 |
+| 游戏版本 | 运行环境 | 下载 | 联机方式 |
 | --- | --- | --- | --- |
-| 1.21.1 | NeoForge 21.1.x | [下载 0.2.0 Beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.3) | [main](https://github.com/UQRARA/bustling/tree/main) |
-| 1.20.1 | Forge 47.3.0 至 47.x | [下载 Forge 版](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2) | [forge-1.20.1](https://github.com/UQRARA/bustling/tree/forge-1.20.1) |
-| 1.20.1 | Fabric Loader 0.15.11+ 和 Fabric API | [下载 Fabric 版](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-r2) | [fabric-1.20.1](https://github.com/UQRARA/bustling/tree/fabric-1.20.1) |
+| 1.21.1 | Java 21，NeoForge 21.1.x | [NeoForge 0.2.0 Beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.3) | 共享布局，可选服务端计算 |
+| 1.20.1 | Java 17，Forge 47.3.0 至 47.x | [Forge 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2) | 可选服务端计算 |
+| 1.20.1 | Java 17，Fabric Loader 0.15.11+，Fabric API 0.92.2+ | [Fabric 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-r2) | 共享布局，客户端独立计算 |
 
-各版本的联机功能有差异。Forge 1.20.1 支持可选服务端计算，Fabric 1.20.1 由客户端模拟人流。上面的联机测试说明适用于 NeoForge 1.21.1。
+1. 按游戏版本和加载器下载一个 JAR，放入对应游戏实例的 `mods/`。如果下载了发行附件里的 ZIP，先解压取出 JAR。
+2. 升级时先备份世界，再移除旧 JAR。同为 0.2.0 的文件也可能来自不同构建，联机请从同一发行页下载。
+3. 启动游戏，进入创造模式，在「熙熙攘攘」分页取出工具。将鼠标移到物品上，按住 `Shift` 可查看操作说明。
 
-## 试着布置一座车站
+1.20.1 的功能与界面有差异，详见 [Forge 分支](https://github.com/UQRARA/bustling/tree/forge-1.20.1) 和 [Fabric 分支](https://github.com/UQRARA/bustling/tree/fabric-1.20.1)。
 
-1. **画出站台上的动线。** 把对应加载器的 JAR 放进 `mods/`，进入创造模式，从「熙熙攘攘」分页取出区域编辑器。按住 `Alt` 滚动至路径模式，沿站台左键放置至少两个节点，右键完成。
-2. **给候车大厅添加人群。** 切换到区域模式，沿大厅边缘放点并闭合。右键打开设置，调整人数和行走速度。想让人群集中在入口附近，也可以直接放置扩散装置。
-3. **让行人停在售票处。** 用点工具在区域内放一个兴趣点，右键调整影响半径、权重和停留时间。只想让人经过检票口时，改用引导点。
-4. **更换乘客外观。** 用对象编辑器右键选中人流，切到实体模式，打开皮肤包。可以混合多种外观，为同行的队伍配置编队和装备。
+## 第一次使用
 
-## 继续编辑
+先在一块开阔的平地上画一条路。完成后，你应该能看到行人沿路移动。
 
-| 想做什么 | 从哪里开始 |
-| --- | --- |
-| 调整转角、连接支路、从俯视图修改节点 | [路径与地图规划](docs/guide.md) |
-| 自定义居民外观，给服务器分发皮肤 | [皮肤包说明](examples/README.md) · [运河市集示例](examples/canal_market) |
-| 让建筑在放置或自然生成时自带人流 | [结构方块与数据包](docs/structures.md) |
-| 调整计算距离、排查联机差异、备份布局 | [设置与存档](docs/guide.md#联机与备份) |
-| 修改源码、模型或运行回归测试 | [仓库目录与构建方法](docs/build.md) |
+1. 手持**区域编辑器**，按住 `Alt` 滚动鼠标滚轮，切到「路径」。
+2. 左键点击地面放置起点，沿路走约 16 格，再左键放置终点。右键结束绘制。
+3. 瞄准刚画好的路径，再次右键打开设置。试着把宽度调到 4 格、密度调到 16。对一条 16 格长的直路，未计环境和人数限制时，计划人数约为 16 人。
+4. 换成**点工具**，用 `Alt + 滚轮` 选「兴趣点」。在路径中段左键放置，瞄准点位右键，将停留时长设为 5 秒。观察经过的行人是否会停留。
+5. 换成**对象编辑器**，对路径右键。选择「实体模式」→「皮肤包」，添加一个内置示例，查看行人的外观变化。
 
-使用指南以 NeoForge 1.21.1 为准。其他加载器的安装要求请查看相应发行页。
+如果只想在广场内自由散步，使用「区域」模式沿外沿放至少三个不共线的点，再右键闭合。如果希望用红石控制一处人流，直接放置扩散装置，空手右键设置。
+
+## 工具与面板索引
+
+| 要做的事 | 从哪里打开 | 详细教程 |
+| --- | --- | --- |
+| 画路、圈区域、设置禁行范围 | 区域编辑器，`Alt + 滚轮` 切换模式 | [绘制与区域参数](docs/layouts.md) |
+| 移动节点、调整圆角、接续和分支 | 区域编辑器 → 节点类型 | [节点与支路](docs/layouts.md#节点与支路) |
+| 用红石启停圆形人流 | 放置扩散装置，空手右键 | [扩散装置](docs/layouts.md#扩散装置) |
+| 设置聚集、绕行、经过或定点生成 | 点工具，瞄准点位右键 | [五种点位与指定路线](docs/points.md) |
+| 更换模型、限定可走地面 | 对象编辑器，瞄准布局右键 | [实体列表与地表](docs/objects.md) |
+| 编组、调整队形、配置坐骑与装备 | 对象编辑器 → 实体列表 | [组与编队](docs/objects.md#组与编队) · [装备](docs/objects.md#装备) |
+| 导入本地与服务器皮肤 | 实体模式 → 皮肤包 | [皮肤包制作](examples/README.md) · [YSM 模型](docs/objects.md#皮肤包与外部模型) |
+| 把一处设置应用到另一处 | 复制工具，`Alt + 右键` 选择属性 | [复制与粘贴](docs/layouts.md#复制与粘贴) |
+| 俯视绘制、批量选择、透切楼层 | 客户端设置 → 地图规划 | [地图规划与图层](docs/planner.md) |
+| 控制人数、显示距离、流畅度 | 客户端设置 → 核心与距离 | [性能与预设](docs/settings.md) |
+| 设置靠拢、避让、天气、座椅和雨伞 | 客户端设置 → 表现与互动，或顶部「人流行为」 | [互动与环境](docs/settings.md#互动与环境) · [人流行为](docs/settings.md#人流行为) |
+| 检查兼容模组和当前状态 | 客户端设置左侧第三个齿轮 | [模组兼容](docs/settings.md#模组兼容) |
+| 同步位置、启用布娃娃、检查负载 | 表现与互动，或服务端命令 | [联机与权限](docs/server.md) |
+| 随建筑保存、放置或生成布局 | 结构方块或数据包 | [结构与自然生成](docs/structures.md) |
+
+## 常见问题
+
+- **为什么没有行人？** 先看客户端设置的总开关，再检查布局人数、边界是否闭合和地表筛选。[逐项排查](docs/guide.md#没有生成人流)
+- **两个玩家看到的位置不同？** 默认共享布局，各客户端分别模拟。需要位置一致时，管理员可开启[服务器同步](docs/server.md#首次联调)。
+- **只想隐藏编辑线？** 打开「布局筛选」，关闭对应图层。删除布局会影响人流本身。
+- **修改前如何备份？** 先阅读[世界存档与备份](docs/guide.md#联机与备份)，尤其是运行中的服务器。
+
+[快捷键、取用命令与故障排查](docs/guide.md) · [源码构建与回归测试](docs/build.md) · [开发分支 beta](https://github.com/UQRARA/bustling/tree/beta)
