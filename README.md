@@ -1,4 +1,4 @@
-<img width="891" height="302" alt="image" src="https://github.com/user-attachments/assets/4c83dea1-6c1e-4ac9-b67c-61585115bf3c" /># Bustling（熙熙攘攘）使用手册
+# Bustling（熙熙攘攘）使用手册
 
 Bustling 是 Minecraft Java 版的人流编辑模组。你可以在世界中画出道路和活动范围，指定行人的外观、数量、行走路线和停留位置。默认由客户端模拟行人。联机时可选择由服务器统一计算位置。
 
