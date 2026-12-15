@@ -67,6 +67,16 @@ public final class ClientInit implements ClientModInitializer {
       return true;
    }
 
+   public static boolean blocksAttack(Minecraft mc) {
+      if (mc.screen != null || mc.player == null || mc.level == null || mc.player.isSpectator()) return false;
+      if (NodeTool.active(mc)) return true;
+      ItemStack stack = mc.player.getMainHandItem();
+      if (ToolItems.isCopy(stack)) return true;
+      if (ToolItems.isObject(stack) && (EditTool.groundMode || EditTool.selectMode)) return true;
+      if (ToolItems.isRegion(stack)) return true;
+      return ToolItems.kind(stack) == ToolItems.Kind.POINT;
+   }
+
    public static boolean attack(Minecraft mc) {
       if (mc.screen != null || mc.player == null || mc.level == null || mc.player.isSpectator()) return false;
       if (NodeTool.attack(mc) || ClientToolInput.attack(mc)) return true;
