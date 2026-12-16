@@ -38,6 +38,7 @@ public final class SkinPackNetwork {
     }
 
     static void sendTo(ServerPlayer player) {
+        if (BustlingNet.isReplayServer(player.getServer())) return;
         if (!FabricPackets.canSend(player, Packet.TYPE)) return;
         for (SkinPackFiles.Pack pack : serverPacks) {
             FabricPackets.sendToPlayer(player, new Packet(pack));

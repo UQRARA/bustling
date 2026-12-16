@@ -9,7 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import dev.bustling.FabricPackets.Registrar;
 
-final class LayoutPayloads {
+public final class LayoutPayloads {
     private static final int MAX_ASSEMBLIES = 8;
     private static final WeakHashMap<ServerPlayer, LayoutTransfer.Assembly> EDITS = new WeakHashMap<>();
 
@@ -50,11 +50,12 @@ final class LayoutPayloads {
         return new LayoutTransfer.Part(buf.readVarInt(), buf.readVarInt(), buf.readByteArray(LayoutTransfer.PART_BYTES));
     }
 
-    record Sync(LayoutTransfer.Part part) implements Payload {
+    public record Sync(LayoutTransfer.Part part) implements Payload {
         static final Type<Sync> TYPE = new Type<>(Sync.class, new ResourceLocation("bustling", "layout_sync"));
         static final Codec<FriendlyByteBuf, Sync> CODEC = Codec.of(
                 (buf, value) -> encode(buf, value.part), buf -> new Sync(decode(buf)));
         @Override public Type<Sync> type() { return TYPE; }
+        public int remainingBatches() { return Math.max(0, part.total() - 1 - part.index()); }
     }
 
     record Edit(LayoutTransfer.Part part) implements Payload {

@@ -22,12 +22,18 @@ public final class BustlingNet {
         return FabricPackets.canSend(player, LayoutPayloads.Sync.TYPE);
     }
 
+    static boolean isReplayServer(MinecraftServer server) {
+        return server != null && "com.moulberry.flashback.playback.ReplayServer".equals(server.getClass().getName());
+    }
+
     public static void sendTo(ServerPlayer player) {
+        if (isReplayServer(player.getServer())) return;
         sendLayouts(player);
         SkinPackNetwork.sendTo(player);
     }
 
     static void sendLayouts(ServerPlayer player) {
+        if (isReplayServer(player.getServer())) return;
         if (!canSend(player)) return;
         if (fragmented(player)) sendDelta(player, ServerCrowdStore.fullSnapshot());
         else sendLegacy(player, ServerCrowdStore.networkJson(0));
