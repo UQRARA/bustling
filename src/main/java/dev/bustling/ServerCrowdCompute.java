@@ -183,8 +183,17 @@ public final class ServerCrowdCompute {
         event.addNodes(PERM_SERVER_COMPUTE);
     }
 
+    static boolean isReplayServer(MinecraftServer server) {
+        return server != null && "com.moulberry.flashback.playback.ReplayServer".equals(server.getClass().getName());
+    }
+
     static void onServerStarting(ServerStartingEvent event) {
         resetRuntime();
+        if (isReplayServer(event.getServer())) {
+            enabled = false;
+            localSingleplayerCombat = false;
+            return;
+        }
         enabled = loadFlag(event.getServer());
     }
 
@@ -266,6 +275,7 @@ public final class ServerCrowdCompute {
 
     static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (isReplayServer(player.getServer())) return;
         if (player.connection != null && ForgePackets.hasChannel(player, LayoutPayloads.ServerComputeState.TYPE)) {
             ForgePackets.sendToPlayer(player, new LayoutPayloads.ServerComputeState(enabled));
         }
@@ -356,7 +366,7 @@ public final class ServerCrowdCompute {
     static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         MinecraftServer server = event.getServer();
-        if (server == null || !enabled) return;
+        if (server == null || !enabled || isReplayServer(server)) return;
 
         serverTick++;
         double dt = 0.05; // Full 20 Hz simulation so client interpolation stays fluid

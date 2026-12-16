@@ -14,7 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
-final class LayoutPayloads {
+public final class LayoutPayloads {
     private static final int MAX_ASSEMBLIES = 8;
     private static final WeakHashMap<ServerPlayer, LayoutTransfer.Assembly> EDITS = new WeakHashMap<>();
 
@@ -129,7 +129,9 @@ final class LayoutPayloads {
                 CrowdNavigation.clearServerSnapshots();
             }
             WorldSystem.invalidate();
-            ToolHud.notify(Texts.tr(enabled ? "server_compute.enabled" : "server_compute.disabled"));
+            if (!ClientCrowdStore.isReplaySession(net.minecraft.client.Minecraft.getInstance())) {
+                ToolHud.notify(Texts.tr(enabled ? "server_compute.enabled" : "server_compute.disabled"));
+            }
         }
 
         static void onComputeSync(CrowdComputeSync payload) {
@@ -403,11 +405,12 @@ final class LayoutPayloads {
         @Override public Type<CrowdGunFxBroadcast> type() { return TYPE; }
     }
 
-    record Sync(LayoutTransfer.Part part) implements Payload {
+    public record Sync(LayoutTransfer.Part part) implements Payload {
         static final Type<Sync> TYPE = new Type<>(Sync.class, new ResourceLocation("bustling", "layout_sync"));
         static final Codec<FriendlyByteBuf, Sync> CODEC = Codec.of(
                 (buf, value) -> encode(buf, value.part), buf -> new Sync(decode(buf)));
         @Override public Type<Sync> type() { return TYPE; }
+        public int remainingBatches() { return Math.max(0, part.total() - 1 - part.index()); }
     }
 
     record Edit(LayoutTransfer.Part part) implements Payload {

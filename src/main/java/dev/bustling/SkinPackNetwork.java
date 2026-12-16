@@ -44,6 +44,7 @@ public final class SkinPackNetwork {
     }
 
     static void sendTo(ServerPlayer player) {
+        if (ServerCrowdCompute.isReplayServer(player.getServer())) return;
         if (player.connection == null || !ForgePackets.remote(player.connection.connection)) return;
         for (SkinPackFiles.Pack pack : serverPacks) {
             ForgePackets.sendToPlayer(player, new Packet(pack));

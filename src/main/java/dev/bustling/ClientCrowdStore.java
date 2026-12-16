@@ -83,6 +83,15 @@ public final class ClientCrowdStore {
         }
     }
 
+    static boolean isReplaySession(Minecraft mc) {
+        if (mc == null) return false;
+        if (ServerCrowdCompute.isReplayServer(mc.getSingleplayerServer())) return true;
+        var conn = mc.getConnection();
+        if (conn != null && conn.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("replay")) return true;
+        var cam = mc.getCameraEntity();
+        return cam != null && cam.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("cameraentity");
+    }
+
     static void applyPart(LayoutTransfer.Part part) {
         String json = SYNC.append(part, System.nanoTime(), LayoutTransfer.SYNC_BYTES);
         if (json == null) return;
@@ -96,8 +105,9 @@ public final class ClientCrowdStore {
             for (var key : delta.removals()) {
                 if (!CrowdEdits.validKey(key) || !removals.add(key) || upserts.containsKey(key)) return;
             }
+            boolean inReplay = isReplaySession(Minecraft.getInstance());
             if (delta.full()) {
-                if (!removals.isEmpty() || delta.revision() < serverRevision) return;
+                if (!removals.isEmpty() || !inReplay && delta.revision() < serverRevision) return;
                 SERVER_ROWS.clear();
             } else {
                 boolean changed = !upserts.isEmpty() || !removals.isEmpty();
@@ -213,6 +223,7 @@ public final class ClientCrowdStore {
     }
 
     private static void recover(String key) {
+        if (isReplaySession(Minecraft.getInstance())) return;
         PENDING_EDITS.clear();
         reconcile(0, true, null);
         syncNotice = key;

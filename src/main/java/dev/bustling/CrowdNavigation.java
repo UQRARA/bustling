@@ -1370,10 +1370,16 @@ public final class CrowdNavigation {
     static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
-        if (!WorldSystem.enabled || mc.level == null || mc.player == null
-                || mc.isPaused()) {
+        if (!WorldSystem.enabled || mc.level == null || mc.player == null) {
             cachedActiveCount = 0;
             cachedSpawnedCount = 0;
+            return;
+        }
+        if (mc.isPaused()) {
+            if (!ClientCrowdStore.isReplaySession(mc)) {
+                cachedActiveCount = 0;
+                cachedSpawnedCount = 0;
+            }
             return;
         }
         long perfStart = System.nanoTime();
