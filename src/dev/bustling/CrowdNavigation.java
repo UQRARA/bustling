@@ -1405,11 +1405,18 @@ public final class CrowdNavigation {
     /** Plans movement once per client game tick. The renderer only interpolates these trajectories. */
     static void tick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        LayoutPayloads.updateInfluence(mc, simulationTick);
-        if (!WorldSystem.enabled || mc.level == null || mc.player == null
-                || mc.isPaused() || !mc.level.tickRateManager().runsNormally()) {
+        boolean inReplay = ServerCrowdCompute.isReplayServer(mc.getSingleplayerServer());
+        if (!inReplay) LayoutPayloads.updateInfluence(mc, simulationTick);
+        if (!WorldSystem.enabled || mc.level == null || mc.player == null) {
             cachedActiveCount = 0;
             cachedSpawnedCount = 0;
+            return;
+        }
+        if (mc.isPaused() || !mc.level.tickRateManager().runsNormally()) {
+            if (!inReplay) {
+                cachedActiveCount = 0;
+                cachedSpawnedCount = 0;
+            }
             return;
         }
         long perfStart = System.nanoTime();

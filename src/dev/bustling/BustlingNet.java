@@ -24,11 +24,13 @@ public final class BustlingNet {
     }
 
     public static void sendTo(ServerPlayer player) {
+        if (ServerCrowdCompute.isReplayServer(player.getServer())) return;
         sendLayouts(player);
         SkinPackNetwork.sendTo(player);
     }
 
     static void sendLayouts(ServerPlayer player) {
+        if (ServerCrowdCompute.isReplayServer(player.getServer())) return;
         if (!canSend(player)) return;
         if (fragmented(player)) sendDelta(player, ServerCrowdStore.fullSnapshot());
         else sendLegacy(player, ServerCrowdStore.networkJson(0));
