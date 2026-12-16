@@ -15,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
-final class LayoutPayloads {
+public final class LayoutPayloads {
     private static final int MAX_ASSEMBLIES = 8;
     private static final WeakHashMap<ServerPlayer, LayoutTransfer.Assembly> EDITS = new WeakHashMap<>();
     private static final boolean DEBUG_SYNC = Boolean.getBoolean("bustling.debugSync");
@@ -160,8 +160,10 @@ final class LayoutPayloads {
         static void onComputeState(boolean enabled) {
             WorldClient.refreshWorldMode();
             if (WorldSystem.localWorld) return;
-            var conn = net.minecraft.client.Minecraft.getInstance().getConnection();
-            enabled = enabled && conn != null && conn.hasChannel(CrowdComputeSync.TYPE);
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            var conn = mc.getConnection();
+            boolean inReplay = ServerCrowdCompute.isReplayServer(mc.getSingleplayerServer());
+            enabled = enabled && (inReplay || conn != null && conn.hasChannel(CrowdComputeSync.TYPE));
             WorldSystem.serverComputeActive = enabled;
             ClientBehavior.remote = null;
             if (!enabled) {
@@ -169,7 +171,7 @@ final class LayoutPayloads {
                 CrowdNavigation.clearServerSnapshots();
             }
             WorldSystem.invalidate();
-            ToolHud.notify(Texts.tr(enabled ? "server_compute.enabled" : "server_compute.disabled"));
+            if (!inReplay) ToolHud.notify(Texts.tr(enabled ? "server_compute.enabled" : "server_compute.disabled"));
             if (DEBUG_SYNC) {
                 System.out.println("[Bustling-Debug] Client recv ServerComputeState enabled=" + enabled);
             }
@@ -480,11 +482,12 @@ final class LayoutPayloads {
         @Override public Type<CrowdGunFxBroadcast> type() { return TYPE; }
     }
 
-    record Sync(LayoutTransfer.Part part) implements CustomPacketPayload {
+    public record Sync(LayoutTransfer.Part part) implements CustomPacketPayload {
         static final Type<Sync> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("bustling", "layout_sync"));
         static final StreamCodec<FriendlyByteBuf, Sync> CODEC = StreamCodec.of(
                 (buf, value) -> encode(buf, value.part), buf -> new Sync(decode(buf)));
         @Override public Type<Sync> type() { return TYPE; }
+        public int remainingBatches() { return Math.max(0, part.total() - 1 - part.index()); }
     }
 
     record Edit(LayoutTransfer.Part part) implements CustomPacketPayload {

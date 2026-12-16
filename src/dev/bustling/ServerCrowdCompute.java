@@ -383,6 +383,11 @@ public final class ServerCrowdCompute {
 
     static void onServerStarting(ServerStartingEvent event) {
         resetRuntime();
+        if (isReplayServer(event.getServer())) {
+            enabled = false;
+            ragdollsEnabled = false;
+            return;
+        }
         enabled = loadFlag(event.getServer());
         Path profile = behaviorFile(event.getServer());
         if (Files.isRegularFile(profile)) {
@@ -485,8 +490,12 @@ public final class ServerCrowdCompute {
         return server.getWorldPath(LevelResource.ROOT).resolve("data/bustling-servercompute.txt");
     }
 
+    static boolean isReplayServer(MinecraftServer server) {
+        return server != null && "com.moulberry.flashback.playback.ReplayServer".equals(server.getClass().getName());
+    }
+
     static boolean localWorld(MinecraftServer server) {
-        return server != null && !server.isDedicatedServer() && !server.isPublished();
+        return server != null && !server.isDedicatedServer() && !server.isPublished() && !isReplayServer(server);
     }
 
     private static boolean loadFlag(MinecraftServer server) {
@@ -599,6 +608,7 @@ public final class ServerCrowdCompute {
 
     static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (isReplayServer(player.getServer())) return;
         if (connected(player) && player.connection.hasChannel(LayoutPayloads.ServerComputeState.TYPE)) {
             PacketDistributor.sendToPlayer(player, new LayoutPayloads.ServerComputeState(enabled && player.connection.hasChannel(LayoutPayloads.CrowdComputeSync.TYPE)));
             sendRagdollState(player);
@@ -679,7 +689,7 @@ public final class ServerCrowdCompute {
 
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
-        if (server == null) return;
+        if (server == null || isReplayServer(server)) return;
         if (!enabled) {
             if (CrowdDoors.hasPendingServerDoors()) closePendingDoors(server);
             return;

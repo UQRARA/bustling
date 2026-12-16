@@ -96,8 +96,9 @@ public final class ClientCrowdStore {
             for (var key : delta.removals()) {
                 if (!CrowdEdits.validKey(key) || !removals.add(key) || upserts.containsKey(key)) return;
             }
+            boolean inReplay = ServerCrowdCompute.isReplayServer(Minecraft.getInstance().getSingleplayerServer());
             if (delta.full()) {
-                if (!removals.isEmpty() || delta.revision() < serverRevision) return;
+                if (!removals.isEmpty() || !inReplay && delta.revision() < serverRevision) return;
                 SERVER_ROWS.clear();
             } else {
                 boolean changed = !upserts.isEmpty() || !removals.isEmpty();
@@ -213,6 +214,7 @@ public final class ClientCrowdStore {
     }
 
     private static void recover(String key) {
+        if (ServerCrowdCompute.isReplayServer(Minecraft.getInstance().getSingleplayerServer())) return;
         PENDING_EDITS.clear();
         reconcile(0, true, null);
         syncNotice = key;

@@ -43,6 +43,7 @@ public final class SkinPackNetwork {
     }
 
     static void sendTo(ServerPlayer player) {
+        if (ServerCrowdCompute.isReplayServer(player.getServer())) return;
         if (player.connection == null || !player.connection.hasChannel(Packet.TYPE)) return;
         for (SkinPackFiles.Pack pack : serverPacks) {
             PacketDistributor.sendToPlayer(player, new Packet(pack));
