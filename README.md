@@ -4,15 +4,15 @@ Bustling 是 Minecraft Java 版的人流编辑模组。你可以在世界中画�
 
 本手册对应 **Minecraft 1.21.1、NeoForge 21.1.x、Bustling 0.2.0 测试版**。下文的「布局」指一条路径、一个区域或一台扩散装置管理的人流。「组」指在对象编辑器中编在一起的成员。
 
-[下载 NeoForge 版 JAR](https://github.com/UQRARA/bustling/releases/download/v0.2.0-beta.3/bustling-0.2.0.jar) · [全部版本](https://github.com/UQRARA/bustling/releases) · [English](docs/modrinth-en.md) · [反馈问题](https://github.com/UQRARA/bustling/issues)
+[下载 NeoForge 版 JAR](https://github.com/UQRARA/bustling/releases/download/v0.2.0-beta.4/bustling-0.2.0.jar) · [全部版本](https://github.com/UQRARA/bustling/releases) · [English](docs/modrinth-en.md) · [反馈问题](https://github.com/UQRARA/bustling/issues)
 
 ## 安装与版本
 
 | 游戏版本 | 运行环境 | 下载 | 联机方式 |
 | --- | --- | --- | --- |
-| 1.21.1 | Java 21，NeoForge 21.1.x | [NeoForge 0.2.0 Beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.3) | 共享布局，可选服务端计算 |
-| 1.20.1 | Java 17，Forge 47.3.0 至 47.x | [Forge 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2) | 共享布局，可选服务端计算 |
-| 1.20.1 | Java 17，Fabric Loader 0.15.11+，Fabric API 0.92.2+ | [Fabric 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-Fixed) | 共享布局，客户端独立计算 |
+| 1.21.1 | Java 21，NeoForge 21.1.x | [NeoForge 0.2.0 Beta](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.4) | 共享布局，可选服务端计算 |
+| 1.20.1 | Java 17，Forge 47.3.0 至 47.x | [Forge 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r3) | 共享布局，可选服务端计算 |
+| 1.20.1 | Java 17，Fabric Loader 0.15.11+，Fabric API 0.92.2+ | [Fabric 0.2.0](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-r3) | 共享布局，客户端独立计算 |
 
 1. 按游戏版本和加载器下载一个 JAR，放入对应游戏实例的 `mods/`。如果下载了发行附件里的 ZIP，先解压取出 JAR。
 2. 升级时先备份世界，再移除旧 JAR。同为 0.2.0 的文件也可能来自不同构建，联机请从同一发行页下载。
