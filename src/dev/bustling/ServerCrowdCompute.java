@@ -1330,7 +1330,12 @@ public final class ServerCrowdCompute {
                 int rDir = (teamOrder & 1) == 0 ? 1 : -1;
                 double lOff = rDir * laneRoom * 0.42;
                 if (spawn != null) {
-                    lx = spawn.x(); ly = spawn.y(); lz = spawn.z(); yaw = spawn.yaw();
+                    double spreadAng = teamOrder * 2.399963229728653;
+                    double spreadDist = InfoPoints.isSpawn(row) && teamOrder > 0 ? Math.min(4.0, 1.2 + teamOrder * 0.65) : 0.0;
+                    lx = spawn.x() + Math.sin(spreadAng) * spreadDist;
+                    ly = spawn.y();
+                    lz = spawn.z() + Math.cos(spreadAng) * spreadDist;
+                    yaw = spawn.yaw() + (InfoPoints.isSpawn(row) && teamOrder > 0 ? spreadAng : 0.0);
                     team.idleSpawn = spawn.mode() == InfoPoints.SpawnMode.IDLE;
                     if (spawn.mode() == InfoPoints.SpawnMode.ROUTE && !spawn.waypoints().isEmpty()) {
                         team.route = spawn.waypoints();
@@ -1998,7 +2003,8 @@ public final class ServerCrowdCompute {
                         pickNewWanderGoal(g, zones, lead);
                     }
                     teamMoved = navigateActorToward(level, g, zones, lead, lead.goalX, lead.goalZ, baseSpeed, dt, spatial, true);
-                    if (!teamMoved && lead.stuckTicks >= 6) {
+                    int rerollStuck = InfoPoints.isSpawn(g.source) ? 4 : 6;
+                    if (!teamMoved && lead.stuckTicks >= rerollStuck) {
                         pickNewWanderGoal(g, zones, lead);
                     }
                 }

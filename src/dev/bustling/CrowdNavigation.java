@@ -3319,7 +3319,7 @@ public final class CrowdNavigation {
             }
             if (spawn != null) {
                 flow = PathBranches.create(row, team.first);
-                heading = spawn.yaw();
+                heading = spawn.yaw() + (InfoPoints.isSpawn(row) && team.spawnOrder > 0 ? team.spawnOrder * 2.399963229728653 : 0.0);
                 double spawnGap = attempt == 0 ? gap : Math.min(gap, CrowdTeams.gap(0.9, radius));
                 double cos = Math.cos(heading), sin = Math.sin(heading);
                 x = spawn.x() - (team.centerAcross * cos + team.centerAhead * sin) * spawnGap;
@@ -3359,14 +3359,16 @@ public final class CrowdNavigation {
         if (!checkFormationSpawn(row, group, team, count, x, y, z, heading, checkGap, active)) {
             team.attempts++;
             team.retryAt = simulationTick + (remainingQueries() == 0 ? 2 : active ? 4 : 20);
-            if (fresh && team.attempts >= 4 && remainingQueries() > 0) {
-                var spawn = SpawnPoints.assignment(row, team.first);
-                if (spawn != null) {
-                    x = spawn.x(); y = spawn.y(); z = spawn.z();
+            if (remainingQueries() > 0 && ((fresh && team.attempts >= 4) || (!fresh && team.attempts >= 2))) {
+                if (fresh) {
+                    var spawn = SpawnPoints.assignment(row, team.first);
+                    if (spawn != null) {
+                        x = spawn.x(); y = spawn.y(); z = spawn.z();
+                    }
+                    team.x = x; team.y = y; team.z = z; team.yaw = team.routeHeading = heading; team.gap = gap; team.flow = flow;
+                    team.trail.reset(x, z, heading);
+                    team.passage = new Passage(true);
                 }
-                team.x = x; team.y = y; team.z = z; team.yaw = team.routeHeading = heading; team.gap = gap; team.flow = flow;
-                team.trail.reset(x, z, heading);
-                team.passage = new Passage(true);
                 return spawnLooseFormation(row, group, team, count, active, time);
             }
             return false;
@@ -3448,7 +3450,16 @@ public final class CrowdNavigation {
             if (group.agents.containsKey(ghost.idx())) continue;
             var actor = agent(group, ghost, row.ground, active);
             if (actor == null && spawn != null) {
-                var fallback = new CrowdSampler.Ghost(spawn.x(), spawn.y(), spawn.z(), (float)spawn.yaw(),
+                double ang = (i + team.spawnOrder * 5 + 1) * 2.399963229728653;
+                double spread = i == 0 && team.spawnOrder == 0 ? 0.0 : Math.min(3.2, 0.72 + Math.sqrt(i + team.spawnOrder) * 0.55);
+                double fx = spawn.x() + Math.sin(ang) * spread;
+                double fz = spawn.z() + Math.cos(ang) * spread;
+                if (!PathBranches.inside(row, fx, fz, radius(ghost))) {
+                    double[] clamped = PathBranches.project(row, fx, fz, radius(ghost));
+                    if (clamped != null) { fx = clamped[0]; fz = clamped[1]; }
+                    else { fx = spawn.x(); fz = spawn.z(); }
+                }
+                var fallback = new CrowdSampler.Ghost(fx, spawn.y(), fz, (float)spawn.yaw(),
                         ghost.alpha(), ghost.size(), ghost.color(), ghost.idx(), 0, 0);
                 group.failedUntil.remove(ghost.idx());
                 actor = agent(group, fallback, row.ground, active);
@@ -3541,6 +3552,8 @@ public final class CrowdNavigation {
             double dx = target[0] - team.x, dz = target[2] - team.z, dist = Math.hypot(dx, dz);
             velocity = dist > 1e-6 ? new double[]{dx / dist * pace, dz / dist * pace} : new double[]{0, 0};
             team.routeHeading = Math.atan2(velocity[0], velocity[1]);
+        } else if (InfoPoints.isSpawn(row)) {
+            velocity = freeSpawnFormationVelocity(row, team, lead, pace, influence);
         } else {
             velocity = row.isLine() ? PathBranches.velocity(row, team.flow, team.x, team.z, lead.body.radius)
                     : areaFormationVelocity(row, team, lead, pace, influence);
@@ -3652,7 +3665,22 @@ public final class CrowdNavigation {
                 (from, x, z) -> trace(from.x(), from.y(), from.z(), x, z, r, lead.body.height, row.ground, null),
                 () -> remainingQueries() > 0);
         detour.at = 0;
+        if (InfoPoints.isSpawn(row) && !waypointRoute && team.flow != null && (detour.route.isEmpty() || detour.blocked >= 4)) {
+            team.flow.stuck = 11;
+            detour.reset();
+        }
         if (detour.route.isEmpty() && detour.blocked >= 4 && !waypointRoute) turnBlockedFormation(row, team, lead, routeHeading);
+    }
+
+    private static double[] freeSpawnFormationVelocity(CrowdData.Emitter row, Formation team, Agent lead,
+                                                       double pace, int influence) {
+        if (team.flow == null) team.flow = PathBranches.create(row, team.first);
+        double[] patrol = PathBranches.velocity(row, team.flow, team.x, team.z, lead.body.radius);
+        double pLen = Math.hypot(patrol[0], patrol[1]);
+        if (pLen > 1e-4) {
+            team.routeHeading = Math.atan2(patrol[0], patrol[1]);
+        }
+        return areaFormationVelocity(row, team, lead, pace, influence);
     }
 
     private static double[] areaFormationVelocity(CrowdData.Emitter row, Formation team, Agent lead,
@@ -3722,7 +3750,10 @@ public final class CrowdNavigation {
         team.turnReady = simulationTick + 24;
         team.yieldHeading = team.yaw + Math.PI;
         if (row.isLine() && team.flow != null) PathBranches.reverse(team.flow);
-        else team.routeHeading += Math.PI;
+        else {
+            if (InfoPoints.isSpawn(row) && team.flow != null) team.flow.stuck = 11;
+            team.routeHeading += Math.PI;
+        }
         planFormationArcTurn(row, team, lead, team.yieldHeading);
     }
 
@@ -5287,7 +5318,7 @@ public final class CrowdNavigation {
 
     private static double[] forwardAreaVelocity(CrowdData.Emitter e, Agent a, int index,
                                                 double y, double r, double h, long tick) {
-        if (DiffuserData.isDiffuser(e)) return PathBranches.velocity(e, a.flow, a.x, a.z, r);
+        if (DiffuserData.isDiffuser(e) || InfoPoints.isSpawn(e)) return PathBranches.velocity(e, a.flow, a.x, a.z, r);
         var flow = a.flow;
         double dx = flow.targetX - a.x, dz = flow.targetZ - a.z;
         double dist = Math.hypot(dx, dz);
@@ -5375,7 +5406,7 @@ public final class CrowdNavigation {
                                                double sin, double cos, double reach, double tx, double tz) {
         double interior = r + 0.35;
         double edgeMargin = PathBranches.inside(e, a.x, a.z, interior) ? interior : r;
-        if (!CrowdBounds.segment(e, a.x, a.z, tx, tz, edgeMargin)) return false;
+        if (!PathBranches.segment(e, a.x, a.z, tx, tz, edgeMargin)) return false;
         if (InvertedZones.inside(e, tx, y, tz, r) || InvertedZones.blocksSegment(e, a.x, y, a.z, tx, tz, r)) return false;
         if (PointInfluence.aversionAt(e, tx, y, tz) != null) return false;
         double probe = Math.min(reach, 2.5);

@@ -124,6 +124,10 @@ public final class ClientToolInput {
             ClientOnly.openEditPanel(mc.player);
             return true;
         }
+        if (kind == ToolItems.Kind.DISTRICT) {
+            DistrictTool.rightClick(mc);
+            return true;
+        }
         if (kind != ToolItems.Kind.REGION) return false;
         if (NodeTool.active(mc)) NodeTool.resetCorner(mc);
         else if (ToolConfig.mode != ToolConfig.Mode.PATH) ClientOnly.openToolPanel(mc.player);

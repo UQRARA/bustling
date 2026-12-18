@@ -725,7 +725,22 @@ final class JurisdictionZones {
             }
             updated++;
         }
+        for (CrowdData.Emitter pt : armedSpawnPoints(rows, district)) {
+            syncSpawnPointSettings(district, pt);
+        }
+        for (CrowdData.Emitter pt : freeSpawnPoints(rows, district)) {
+            syncSpawnPointSettings(district, pt);
+        }
         return updated;
+    }
+
+    static void syncSpawnPointSettings(CrowdData.Emitter district, CrowdData.Emitter point) {
+        if (district == null || point == null) return;
+        CrowdSpeed.setLower(point, CrowdSpeed.lower(district));
+        CrowdSpeed.setUpper(point, CrowdSpeed.upper(district));
+        point.spacing = Double.isFinite(district.spacing) ? Math.clamp(district.spacing, 0.2, 5.0) : 1.0;
+        point.stepHeight = Double.isFinite(district.stepHeight) ? Math.clamp(district.stepHeight, 0.0, 2.0) : 1.0;
+        point.ground = true;
     }
 
     /** Called right when a new district is created so it immediately takes over existing layouts inside it. */
@@ -795,15 +810,20 @@ final class JurisdictionZones {
         return team.byObject() ? CrowdTeams.numberOf(all, team) : (fallbackIndex + 1);
     }
 
-    /** Binds an existing spawn point to spawn a district armed squad directly (zero path/area mutation). */
+    /**
+     * Overwrites/binds an existing spawn point to spawn a district armed squad directly (zero path/area mutation).
+     * Always defaults to STANDARD patrol mode, clears any stale waypoint route, and syncs district movement settings.
+     */
     static boolean bindSpawnPointToSquad(CrowdData.Emitter district, CrowdTeams.Team team, int teamIndex, CrowdData.Emitter spawnPoint) {
         if (!isJurisdiction(district) || team == null || !InfoPoints.isSpawn(spawnPoint)) return false;
         int num = teamNumber(district, team, teamIndex);
         spawnPoint.spawnTarget = DISTRICT_TEAM_PREFIX + num;
         spawnPoint.appearance = "entity";
         spawnPoint.enabled = true;
-        if (spawnPoint.spawnMode == null) spawnPoint.spawnMode = InfoPoints.SpawnMode.STANDARD.key();
-        if (spawnPoint.spawnCount == null || spawnPoint.spawnCount < 1) spawnPoint.spawnCount = 1;
+        spawnPoint.spawnMode = InfoPoints.SpawnMode.STANDARD.key();
+        spawnPoint.waypointChain = null;
+        spawnPoint.spawnCount = 1;
+        syncSpawnPointSettings(district, spawnPoint);
         return true;
     }
 
@@ -1090,12 +1110,15 @@ final class JurisdictionZones {
         int wantSize = team.byObject() ? team.sizePerCopy() : Math.clamp(team.members(), 1, CrowdTeams.MAX_MEMBERS);
         int wantCopies = team.byObject() ? team.copiesCount() : 1;
         String wantId = team.byObject() ? team.id() : null;
+        List<String> wantMobIds = teamMobIds(source, team);
         for (int i = 0; i < existing.size(); i++) {
             CrowdTeams.Team cand = existing.get(i);
             if (cand == null || !cand.byObject()) continue;
-            if (wantId != null && wantId.equalsIgnoreCase(cand.id())
-                    && cand.mode() == wantMode && cand.sizePerCopy() == wantSize && cand.copiesCount() == wantCopies
-                    && java.util.Objects.equals(cand.equipment(), team.equipment())) {
+            boolean idMatches = wantId == null ? cand.id() == null : wantId.equalsIgnoreCase(cand.id());
+            if (idMatches && cand.mode() == wantMode && cand.sizePerCopy() == wantSize && cand.copiesCount() == wantCopies
+                    && java.util.Objects.equals(cand.equipment(), team.equipment())
+                    && java.util.Objects.equals(cand.mount(), team.mount())
+                    && wantMobIds.equals(teamMobIds(district, cand))) {
                 return i;
             }
         }
@@ -1156,6 +1179,15 @@ final class JurisdictionZones {
         return existing.size() - 1;
     }
 
+    private static List<String> teamMobIds(CrowdData.Emitter owner, CrowdTeams.Team team) {
+        if (owner == null || team == null || !team.byObject()) return List.of("bustling:steve");
+        var out = new ArrayList<String>(team.objects().size());
+        for (var key : team.objects()) {
+            out.add(key.id() + "|" + (key.variant() == null ? "" : key.variant()));
+        }
+        return out;
+    }
+
     // -------------------------------------------------------------------------
     // Free Spawn Point Geometry & Roaming Helpers (compact ±120m radius inside district)
     // -------------------------------------------------------------------------
@@ -1204,28 +1236,41 @@ final class JurisdictionZones {
         }
         double ox = spawnPoint.a[0], oz = spawnPoint.a[2];
         double speed = Math.clamp((CrowdSpeed.lower(district) + CrowdSpeed.upper(district)) * 0.5, 0.25, 4.0);
-        boolean needTarget = flow.stuck > 10
+        boolean needTarget = flow.stuck > 6
                 || !Double.isFinite(flow.targetX) || !Double.isFinite(flow.targetZ)
                 || (flow.targetX == 0 && flow.targetZ == 0)
-                || Math.hypot(flow.targetX - x, flow.targetZ - z) < 1.8
-                || !insideFreeSpawn(rows, spawnPoint, flow.targetX, flow.targetZ, radius + 0.5);
+                || Math.hypot(flow.targetX - x, flow.targetZ - z) < 2.0
+                || !insideFreeSpawn(rows, spawnPoint, flow.targetX, flow.targetZ, radius + 0.4);
         if (needTarget) {
             flow.stuck = 0;
             long seed = Double.doubleToLongBits(x * 17.3 + z * 31.7 + flow.progress * 101.0)
                     ^ (spawnPoint.id.hashCode() * 0x9E3779B97F4A7C15L);
             flow.progress += 1.0;
-            double chosenX = ox, chosenZ = oz;
-            for (int attempt = 0; attempt < 8; attempt++) {
+            double chosenX = Double.NaN, chosenZ = Double.NaN;
+            for (int attempt = 0; attempt < 16; attempt++) {
                 seed = (seed ^ (seed >>> 30)) * -4658895280553007687L;
                 double ang = (((seed >>> 11) & 0xFFFF) / 65536.0) * Math.PI * 2.0;
                 seed = (seed ^ (seed >>> 27)) * -7723592293110705685L;
-                double dist = 8.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 26.0;
-                double tx = x + Math.cos(ang) * dist;
-                double tz = z + Math.sin(ang) * dist;
-                if (insideFreeSpawn(rows, spawnPoint, tx, tz, radius + 1.0)) {
+                double dist = attempt < 10
+                        ? (10.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 24.0)
+                        : (4.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 8.0);
+                double tx = x + Math.sin(ang) * dist;
+                double tz = z + Math.cos(ang) * dist;
+                if (insideFreeSpawn(rows, spawnPoint, tx, tz, radius + (attempt < 10 ? 1.0 : 0.4))) {
                     chosenX = tx;
                     chosenZ = tz;
                     break;
+                }
+            }
+            if (!Double.isFinite(chosenX)) {
+                double[] centroid = layoutAnchorXZ(district);
+                double[] toward = projectFreeSpawn(rows, spawnPoint, centroid[0], centroid[1], radius + 0.4);
+                if (toward != null && Math.hypot(toward[0] - x, toward[1] - z) >= 2.2) {
+                    chosenX = toward[0];
+                    chosenZ = toward[1];
+                } else {
+                    chosenX = ox;
+                    chosenZ = oz;
                 }
             }
             flow.targetX = chosenX;

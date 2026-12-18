@@ -326,6 +326,15 @@ final class SpawnPoints {
             boolean routeLoop = mode == InfoPoints.SpawnMode.ROUTE && route.size() >= 3
                     && isDistrictRouteClosed(district, layout.dim, chain);
             long sig = mixSpawn(17L, layout);
+            if (armed) {
+                var boundTeam = JurisdictionZones.districtArmedTeam(PathBranches.activeEmitters(), layout);
+                if (boundTeam != null) {
+                    sig = sig * 31L + (boundTeam.mode() == null ? 0 : boundTeam.mode().ordinal() + 1);
+                    sig = sig * 31L + (boundTeam.byObject() ? boundTeam.sizePerCopy() : boundTeam.members());
+                    sig = sig * 31L + (boundTeam.byObject() ? boundTeam.copiesCount() : 1);
+                    sig = sig * 31L + Objects.hashCode(boundTeam.spacing());
+                }
+            }
             var plan = new Plan(revision, sig);
             int total = CrowdRoster.requested(layout);
             double yaw = InfoPoints.yawRadians(layout);

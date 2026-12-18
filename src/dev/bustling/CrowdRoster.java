@@ -49,7 +49,7 @@ final class CrowdRoster {
         CrowdData.Emitter district = JurisdictionZones.districtArmedDistrict(rows, spawnPoint);
         CrowdTeams.Team team = district == null ? null : JurisdictionZones.districtArmedTeam(rows, spawnPoint);
         if (district == null || team == null) return null;
-        int copies = Math.max(1, InfoPoints.spawnCount(spawnPoint));
+        int copies = Math.max(1, InfoPoints.spawnCount(spawnPoint)) * (team.byObject() ? team.copiesCount() : 1);
         var previous = map.get(spawnPoint);
         if (previous != null && previous.revision == revision && previous.sourceTeams == district.teams
                 && java.util.Objects.equals(previous.sourceTarget, spawnPoint.spawnTarget)

@@ -63,7 +63,7 @@ final class JurisdictionScreen extends UiScreen {
     private record ForceCard(JurisdictionZones.ArmedGroupEntry entry, int teamNum, int boundCount,
                              int x, int y, int w, int h,
                              int modeX, int modeY, int modeW, int modeH,
-                             int equipX, int minusX, int plusX, int delX, int ctrlY, int ctrlSize) {}
+                             int saveX, int equipX, int minusX, int plusX, int delX, int ctrlY, int ctrlSize) {}
 
     private final String districtId;
     private final Screen parent;
@@ -102,7 +102,7 @@ final class JurisdictionScreen extends UiScreen {
     private final List<FacilityRow> facilityRows = new ArrayList<>();
 
     // Tab 3: Forces widgets
-    private UiButton createSquadBtn;
+    private UiButton createSquadBtn, loadPresetBtn;
     private UiButton deploySpawnModeBtn, deployLayoutModeBtn;
     private boolean deployToLayout;
     private int unassignedSquadCount, recognizedLayoutSquadCount;
@@ -268,8 +268,13 @@ final class JurisdictionScreen extends UiScreen {
                 UiButton.Style.BUTTON, false, false, () -> setFreePopRatio(0.50)).accent(FREE_SPAWN_COLOR));
 
         // --- TAB 3: ARMED FORCES (Recognizes all district layout groups + unassigned reserve squads) ---
-        createSquadBtn = addRenderableWidget(new UiButton(innerX, 0, innerW, 18, tr("jurisdiction.create_squad"),
-                UiIcons.ACT_PLUS, UiButton.Style.BUTTON, false, false, this::createReserveSquad).accent(Tab.FORCES.color));
+        int topHalf = (innerW - 3) / 2;
+        createSquadBtn = addRenderableWidget(new UiButton(innerX, 0, topHalf, 18, tr("jurisdiction.create_squad_short"),
+                UiIcons.ACT_PLUS, UiButton.Style.BUTTON, false, false, this::createReserveSquad)
+                .accent(Tab.FORCES.color).tip(tr("jurisdiction.create_squad")));
+        loadPresetBtn = addRenderableWidget(new UiButton(innerX + topHalf + 3, 0, innerW - topHalf - 3, 18, tr("preset.open_btn"),
+                UiIcons.EQUIPMENT, UiButton.Style.BUTTON, false, false, this::openLoadPresets)
+                .accent(0x34D399).tip(tr("preset.open_district_tip")));
         int modeHalf = (innerW - 3) / 2;
         deploySpawnModeBtn = addRenderableWidget(new UiButton(innerX, 0, modeHalf, 15, tr("jurisdiction.deploy_mode_spawn"),
                 -1, UiButton.Style.TAB, false, false, () -> { deployToLayout = false; syncLayout(); })
@@ -458,6 +463,17 @@ final class JurisdictionScreen extends UiScreen {
         }
     }
 
+    private void openLoadPresets() {
+        var d = district();
+        if (d == null || !ClientCrowdStore.planningReady() || minecraft == null) return;
+        flushTextEdits();
+        ToolSounds.gear();
+        minecraft.setScreen(SquadPresetScreen.openLoad(this, d, () -> {
+            showNotice(tr("preset.applied_district"), 0xff6ee7b7);
+            syncLayout();
+        }));
+    }
+
     private void syncLayout() {
         var d = district();
         boolean ready = d != null && ClientCrowdStore.planningReady();
@@ -526,6 +542,7 @@ final class JurisdictionScreen extends UiScreen {
 
         // Position Tab 3 pinned toolbar (never scrolls away!)
         placePinnedWidget(createSquadBtn, listTop + 3, fc);
+        placePinnedWidget(loadPresetBtn, listTop + 3, fc);
         placePinnedWidget(deploySpawnModeBtn, listTop + 23, fc);
         placePinnedWidget(deployLayoutModeBtn, listTop + 23, fc);
         deploySpawnModeBtn.setSelected(!deployToLayout);
@@ -533,7 +550,7 @@ final class JurisdictionScreen extends UiScreen {
 
         // Lock / sync values
         String lock = tr("planner.syncing");
-        enabledBtn.active = infoHudBtn.active = blockSpawnBtn.active = syncBtn.active = deleteBtn.active = createSquadBtn.active = ready;
+        enabledBtn.active = infoHudBtn.active = blockSpawnBtn.active = syncBtn.active = deleteBtn.active = createSquadBtn.active = loadPresetBtn.active = ready;
         deploySpawnModeBtn.active = deployLayoutModeBtn.active = true;
         freeRatio0Btn.active = freeRatio20Btn.active = freeRatio50Btn.active = ready;
         promptBox.setEditable(ready);
@@ -613,7 +630,7 @@ final class JurisdictionScreen extends UiScreen {
         if (fc) {
             int cardsTop = listTop + 68;
             int fy = cardsTop - scrollOffset;
-            int ctrlSz = 14;
+            int ctrlSz = 13;
             for (var entry : forces) {
                 int teamNum = JurisdictionZones.teamNumber(entry.source(), entry.team(), entry.teamIndex());
                 int bound = entry.source() == d ? JurisdictionZones.countBoundSpawns(CrowdData.EMITTERS, d, teamNum) : -1;
@@ -622,11 +639,12 @@ final class JurisdictionScreen extends UiScreen {
                     int plusX = delX - ctrlSz - 2;
                     int minusX = plusX - ctrlSz - 2;
                     int equipX = minusX - ctrlSz - 2;
+                    int saveX = equipX - ctrlSz - 2;
                     int modeW = 34;
                     int modeX = innerX + innerW - modeW - 4;
                     forceCards.add(new ForceCard(entry, teamNum, bound, innerX, fy, innerW, FORCE_CARD_H,
                             modeX, fy + 4, modeW, 13,
-                            equipX, minusX, plusX, delX, fy + 24, ctrlSz));
+                            saveX, equipX, minusX, plusX, delX, fy + 25, ctrlSz));
                 }
                 fy += FORCE_CARD_H + FORCE_CARD_GAP;
             }
@@ -698,7 +716,7 @@ final class JurisdictionScreen extends UiScreen {
         if (!overMap(mx, my)) return null;
         var d = district();
         if (d == null) return null;
-        double bestDist = 11.0;
+        double bestDist = 13.5;
         CrowdData.Emitter best = null;
         for (CrowdData.Emitter pt : JurisdictionZones.allSpawnPointsInDistrict(CrowdData.EMITTERS, d)) {
             double dPx = Math.hypot(sx(pt.a[0]) - mx, sy(pt.a[2]) - my);
@@ -856,6 +874,15 @@ final class JurisdictionScreen extends UiScreen {
                                 WorldSystem.invalidate();
                                 ToolSounds.step(true);
                                 syncLayout();
+                            }
+                            return true;
+                        }
+                        if (inRect(x, y, card.saveX, card.ctrlY, card.ctrlSize, card.ctrlSize)) {
+                            flushTextEdits();
+                            ToolSounds.gear();
+                            if (minecraft != null) {
+                                minecraft.setScreen(SquadPresetScreen.openSave(this, card.entry.source(), card.entry.team(),
+                                        card.entry.label(), () -> showNotice(tr("preset.saved_short"), 0xff6ee7b7)));
                             }
                             return true;
                         }
@@ -1171,8 +1198,12 @@ final class JurisdictionScreen extends UiScreen {
                 g.fill(px + 7, py - 5, px + 11 + tw, py + 6, 0xd82b1f0b);
                 g.drawString(font, tag, px + 9, py - 3, 0xfffef08a, false);
             }
-            // Live drop reticle when dragging a squad onto open ground inside the district
-            if (dropInsideDistrict) {
+            // Live drop reticle / overwrite ring when dragging a squad onto map
+            if (dropSpawn != null && dropSpawn.a != null) {
+                int spx = sx(dropSpawn.a[0]), spy = sy(dropSpawn.a[2]);
+                g.renderOutline(spx - 8, spy - 8, 17, 17, DROP_HIGHLIGHT);
+                g.renderOutline(spx - 6, spy - 6, 13, 13, 0xfffef08a);
+            } else if (dropInsideDistrict) {
                 g.fill(mouseX - 6, mouseY, mouseX + 7, mouseY + 1, DROP_HIGHLIGHT);
                 g.fill(mouseX, mouseY - 6, mouseX + 1, mouseY + 7, DROP_HIGHLIGHT);
                 g.renderOutline(mouseX - 4, mouseY - 4, 9, 9, DROP_HIGHLIGHT);
@@ -1448,12 +1479,13 @@ final class JurisdictionScreen extends UiScreen {
                 locBg = card.entry.armed() ? 0xff2d2514 : 0xff1d2d3e;
                 locFg = card.entry.armed() ? 0xfffcd34d : 0xff93c5fd;
             }
-            int maxLocW = Math.max(32, card.equipX - (card.x + 14));
-            String elLoc = UiKit.ellipsis(font, loc, maxLocW - 8);
-            int locW = font.width(elLoc) + 8;
-            g.fill(card.x + 11, card.y + 24, card.x + 11 + locW, card.y + 37, locBg);
-            g.drawString(font, elLoc, card.x + 15, card.y + 27, locFg, false);
+            int maxLocW = Math.max(28, card.saveX - (card.x + 13));
+            String elLoc = UiKit.ellipsis(font, loc, maxLocW - 6);
+            int locW = font.width(elLoc) + 6;
+            g.fill(card.x + 11, card.y + 25, card.x + 11 + locW, card.y + 38, locBg);
+            g.drawString(font, elLoc, card.x + 14, card.y + 28, locFg, false);
 
+            drawMiniBtn(g, card.saveX, card.ctrlY, card.ctrlSize, "★", inRect(mouseX, mouseY, card.saveX, card.ctrlY, card.ctrlSize, card.ctrlSize), 0xff6ee7b7);
             boolean eqHov = inRect(mouseX, mouseY, card.equipX, card.ctrlY, card.ctrlSize, card.ctrlSize);
             g.fill(card.equipX, card.ctrlY, card.equipX + card.ctrlSize, card.ctrlY + card.ctrlSize, eqHov ? 0xff3b4f68 : 0xff263648);
             UiKit.icon(g, UiIcons.EQUIPMENT, card.equipX + (card.ctrlSize - 12) / 2, card.ctrlY + (card.ctrlSize - 12) / 2, eqHov ? 0xfde68a : 0x93c5fd);
@@ -1515,6 +1547,7 @@ final class JurisdictionScreen extends UiScreen {
             for (var card : forceCards) {
                 if (!inRect(mx, my, card.x, card.y, card.w, card.h)) continue;
                 if (inRect(mx, my, card.modeX, card.modeY, card.modeW, card.modeH)) return tr("jurisdiction.tip_cycle_mode");
+                if (inRect(mx, my, card.saveX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("preset.save_group_tip");
                 if (inRect(mx, my, card.equipX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_edit_equip");
                 if (inRect(mx, my, card.minusX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_squad_minus");
                 if (inRect(mx, my, card.plusX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_squad_plus");

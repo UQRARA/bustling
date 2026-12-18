@@ -17,8 +17,16 @@ import org.lwjgl.glfw.GLFW;
 
 /**
  * Dedicated world-space District Tool (辖区工具).
- * Follows the exact same polygon vertex-placement workflow as Area creation,
- * with distinct emerald-teal / rose-red visuals and direct District Panel access.
+ * Matches Region Editor's exact Area placement & Delete keybind logic:
+ *   - Alt + Scroll: toggle Create <-> Delete mode
+ *   - Create mode:
+ *       * Left-Click: place polygon vertex (or close when clicking first vertex with >= 3 points)
+ *       * Alt + Right-Click: undo last vertex while drawing
+ *       * Right-Click (drawing): 1 pt cancels, 2 pts warns minimum 3, >= 3 pts closes & creates district
+ *       * Right-Click (idle): open District Panel for aimed/current district
+ *   - Delete mode:
+ *       * Left-Click: delete targeted/current district
+ *       * Right-Click: open District Panel for targeted/current district
  */
 final class DistrictTool {
     enum Mode { CREATE, DELETE }
@@ -50,7 +58,8 @@ final class DistrictTool {
     static void toggleMode() {
         mode = mode == Mode.CREATE ? Mode.DELETE : Mode.CREATE;
         DRAFT_POINTS.clear();
-        ToolSounds.pointMode(mode == Mode.DELETE, 2);
+        ToolSounds.changeMode(mode == Mode.DELETE ? ToolConfig.Mode.DELETE : ToolConfig.Mode.AREA);
+        ToolHud.flash();
         ToolHud.notify(tr(mode == Mode.CREATE ? "district_tool.mode_create" : "district_tool.mode_delete"));
     }
 
@@ -77,19 +86,18 @@ final class DistrictTool {
         if (mc.screen != null || mc.player == null || !ToolItems.isDistrict(mc.player.getMainHandItem())) return;
         if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && !DRAFT_POINTS.isEmpty()) {
             DRAFT_POINTS.clear();
+            ToolSounds.remove();
+            ToolHud.flash();
             ToolHud.notify(tr("district_tool.draft_cleared"));
         } else if ((event.getKey() == GLFW.GLFW_KEY_BACKSPACE
                 || (event.getKey() == GLFW.GLFW_KEY_Z && Screen.hasControlDown())) && !DRAFT_POINTS.isEmpty()) {
             DRAFT_POINTS.removeLast();
             ToolSounds.remove();
+            ToolHud.flash();
             ToolHud.notify(tr("district_tool.point_undone", DRAFT_POINTS.size()));
         } else if ((event.getKey() == GLFW.GLFW_KEY_ENTER || event.getKey() == GLFW.GLFW_KEY_KP_ENTER)
                 && DRAFT_POINTS.size() >= 3) {
             commitDraft(mc);
-        } else if (event.getKey() == GLFW.GLFW_KEY_M && DRAFT_POINTS.isEmpty()) {
-            toggleMode();
-        } else if (event.getKey() == GLFW.GLFW_KEY_DELETE && DRAFT_POINTS.isEmpty()) {
-            deleteTargetedDistrict(mc);
         }
     }
 
@@ -118,6 +126,7 @@ final class DistrictTool {
         CrowdData.save();
         WorldSystem.invalidate();
         ToolSounds.deleted();
+        ToolHud.flash();
         String name = JurisdictionZones.prompt(target);
         ToolHud.notify(tr("district_tool.deleted", name.isEmpty() ? target.id : name));
         return true;
@@ -145,14 +154,13 @@ final class DistrictTool {
             ToolHud.notify(tr("planner.syncing"));
             return;
         }
-        String dim = mc.level.dimension().location().toString();
-        Vec3 hit = ToolAim.layoutRay(mc.player, ToolAim.REACH);
-
-        if (mode == Mode.DELETE || Screen.hasAltDown()) {
+        if (mode == Mode.DELETE) {
             deleteTargetedDistrict(mc);
             return;
         }
 
+        String dim = mc.level.dimension().location().toString();
+        Vec3 hit = ToolAim.placementRay(mc.player, ToolAim.REACH);
         if (hit == null) return;
         if (!dim.equals(draftDim)) {
             DRAFT_POINTS.clear();
@@ -160,11 +168,22 @@ final class DistrictTool {
         }
         double[] pt = new double[]{hit.x, hit.y, hit.z};
 
-        // Clicking back near the first vertex with >= 3 points closes & commits the district (same as Area creation)
+        // Clicking back near the first vertex with >= 3 points closes & commits (same as Region Editor Area)
         if (DRAFT_POINTS.size() >= 3) {
             double[] first = DRAFT_POINTS.getFirst();
-            if (Math.hypot(pt[0] - first[0], pt[2] - first[2]) <= 1.6) {
+            if (Math.hypot(pt[0] - first[0], pt[2] - first[2]) <= 1.2) {
                 commitDraft(mc);
+                return;
+            }
+        }
+        if (DRAFT_POINTS.size() >= 64) {
+            ToolHud.notify(tr("district_tool.max_points"));
+            return;
+        }
+        // Reject duplicate vertex against any existing draft point (matches PolygonTool.addPoint)
+        for (double[] existing : DRAFT_POINTS) {
+            if (Math.hypot(pt[0] - existing[0], pt[2] - existing[2]) < 0.1) {
+                ToolHud.notify(tr("notice.vertex_duplicate"));
                 return;
             }
         }
@@ -174,22 +193,18 @@ final class DistrictTool {
             ToolHud.notify(tr("district_tool.no_overlap"));
             return;
         }
-        // Reject duplicate consecutive vertex
         if (!DRAFT_POINTS.isEmpty()) {
             double[] last = DRAFT_POINTS.getLast();
-            if (Math.hypot(pt[0] - last[0], pt[2] - last[2]) < 0.75) return;
             if (JurisdictionZones.segmentCrossesAny(CrowdData.EMITTERS, dim, last, pt, null)) {
                 ToolSounds.remove();
                 ToolHud.notify(tr("district_tool.no_overlap"));
                 return;
             }
         }
-        if (DRAFT_POINTS.size() >= 64) {
-            ToolHud.notify(tr("district_tool.max_points"));
-            return;
-        }
         DRAFT_POINTS.add(pt);
+        WandLaser.placed(hit, ToolConfig.Mode.AREA);
         ToolSounds.place(DRAFT_POINTS.size());
+        ToolHud.flash();
         if (DRAFT_POINTS.size() < 3) {
             ToolHud.notify(tr("district_tool.point_added", DRAFT_POINTS.size()));
         } else {
@@ -201,24 +216,35 @@ final class DistrictTool {
         if (mc.level == null || mc.player == null) return;
         String dim = mc.level.dimension().location().toString();
 
-        // If actively drawing a district polygon: >= 3 commits, 1..2 clears draft
-        if (!DRAFT_POINTS.isEmpty()) {
-            if (DRAFT_POINTS.size() >= 3) {
-                commitDraft(mc);
-            } else {
+        // Exact Region Editor Area draft behavior (PolygonTool.closeOrOptions):
+        //   Alt + Right-Click: undo last vertex
+        //   Right-Click (1 pt): cancel draft
+        //   Right-Click (2 pts): warn minimum 3 vertices (keeps draft!)
+        //   Right-Click (>=3 pts): close & commit polygon
+        if (mode == Mode.CREATE && !DRAFT_POINTS.isEmpty()) {
+            if (Screen.hasAltDown()) {
+                DRAFT_POINTS.removeLast();
+                ToolSounds.remove();
+                ToolHud.flash();
+                ToolHud.notify(tr("district_tool.point_undone", DRAFT_POINTS.size()));
+                return;
+            }
+            if (DRAFT_POINTS.size() == 1) {
                 DRAFT_POINTS.clear();
                 ToolSounds.remove();
+                ToolHud.flash();
                 ToolHud.notify(tr("district_tool.draft_cleared"));
+                return;
             }
+            if (DRAFT_POINTS.size() < 3) {
+                ToolHud.notify(tr("notice.area_minimum"));
+                return;
+            }
+            commitDraft(mc);
             return;
         }
 
-        if (mode == Mode.DELETE) {
-            toggleMode();
-            return;
-        }
-
-        // Open District Panel for the district the player is standing in or aiming at (including border wall ray hit)
+        // Idle in CREATE or DELETE mode: open District Panel (matches Region Editor opening ToolPanel on right-click)
         Vec3 hit = ToolAim.layoutRay(mc.player, ToolAim.REACH);
         CrowdData.Emitter target = pickTargetDistrict(mc, dim, hit);
         if (target != null) {
@@ -248,6 +274,7 @@ final class DistrictTool {
         CrowdData.save();
         WorldSystem.invalidate();
         ToolSounds.commit();
+        ToolHud.flash();
         ToolHud.notify(tr("district_tool.created"));
         mc.setScreen(new JurisdictionScreen(created.id, null));
     }
@@ -259,11 +286,12 @@ final class DistrictTool {
             return tr("hud.separator", modeName, tr("district_tool.hud_points", DRAFT_POINTS.size()));
         }
         String dim = mc.level.dimension().location().toString();
-        var here = JurisdictionZones.findAtAnyEnabled(CrowdData.EMITTERS, dim, mc.player.getX(), mc.player.getZ());
-        if (here != null) {
-            String name = JurisdictionZones.prompt(here);
-            String label = name.isEmpty() ? here.id : name;
-            return tr("hud.separator", modeName, tr("district_tool.hud_inside", label));
+        Vec3 hit = ToolAim.layoutRay(mc.player, ToolAim.REACH);
+        var target = pickTargetDistrict(mc, dim, hit);
+        if (target != null) {
+            String name = JurisdictionZones.prompt(target);
+            String label = name.isEmpty() ? target.id : name;
+            return tr("hud.separator", modeName, tr(mode == Mode.DELETE ? "district_tool.hud_delete_target" : "district_tool.hud_inside", label));
         }
         return tr("hud.separator", modeName, tr("district_tool.hud_idle"));
     }
@@ -275,7 +303,7 @@ final class DistrictTool {
         if (mc.level == null || mc.player == null || !ToolItems.isDistrict(mc.player.getMainHandItem())) return;
         if (DRAFT_POINTS.isEmpty()) return;
 
-        Vec3 hit = ToolAim.layoutRay(mc.player, ToolAim.REACH);
+        Vec3 hit = ToolAim.placementRay(mc.player, ToolAim.REACH);
         var camera = event.getCamera().getPosition();
         var pose = event.getPoseStack();
         var buffers = mc.renderBuffers().bufferSource();
@@ -298,7 +326,6 @@ final class DistrictTool {
                 float pr = first ? 0.98f : r;
                 float pg = first ? 0.85f : g;
                 float pb = first ? 0.30f : b;
-                // Ground marker + vertical energy pillar
                 SelectionRenderer.marker(vc, mat, new double[]{p[0], p[1] + 0.08, p[2]}, pr, pg, pb, 0.95f);
                 SelectionRenderer.thickSeg(vc, mat, camera,
                         new double[]{p[0], minY, p[2]}, new double[]{p[0], maxY, p[2]},
@@ -315,7 +342,7 @@ final class DistrictTool {
                 double[] last = DRAFT_POINTS.getLast();
                 double[] first = DRAFT_POINTS.getFirst();
                 boolean snapClose = DRAFT_POINTS.size() >= 3
-                        && Math.hypot(hit.x - first[0], hit.z - first[2]) <= 1.6;
+                        && Math.hypot(hit.x - first[0], hit.z - first[2]) <= 1.2;
                 double tx = snapClose ? first[0] : hit.x;
                 double ty = snapClose ? first[1] : hit.y;
                 double tz = snapClose ? first[2] : hit.z;

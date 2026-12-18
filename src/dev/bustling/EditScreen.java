@@ -67,7 +67,7 @@ public final class EditScreen extends UiScreen {
     private UiButton includeBtn;
     private UiButton excludeBtn;
     private UiButton plusBtn, removeBtn, resetBtn, packBtn, equipmentBtn;
-    private UiButton saveGroupId, removeGroupMembers, dissolveGroup, mountBtn;
+    private UiButton saveGroupId, removeGroupMembers, dissolveGroup, mountBtn, savePresetBtn, loadPresetBtn;
     private EditBox groupIdField;
     private UiValue groupCopies, groupSize, groupSpacing;
     private final Set<UiValue> fixedWeights = new HashSet<>();
@@ -256,6 +256,8 @@ public final class EditScreen extends UiScreen {
         groupIdField = null;
         equipmentBtn = null;
         mountBtn = null;
+        savePresetBtn = null;
+        loadPresetBtn = null;
         pageObjectTab = new UiButton(px(PAD), py(tabY), tabW, TAB_H, tr("edit.object_tab"),
                 UiIcons.MODE_WALK, UiButton.Style.TAB, () -> switchPage(0));
         pageGroundTab = new UiButton(px(PAD + tabW + GAP), py(tabY), tabW, TAB_H, tr("edit.ground_tab"),
@@ -274,14 +276,20 @@ public final class EditScreen extends UiScreen {
 
         int optW = tabW;
         if (page == 0) {
-            whiteBtn = new UiButton(px(PAD), py(optionY), optW, TAB_H, tr("edit.white"),
+            int opt3W = (panelW - 2 * PAD - 2 * GAP) / 3;
+            int presetW = panelW - 2 * PAD - 2 * opt3W - 2 * GAP;
+            whiteBtn = new UiButton(px(PAD), py(optionY), opt3W, TAB_H, tr("edit.white"),
                     UiIcons.APPEARANCE_WHITE, UiButton.Style.BUTTON, () -> setAppearance("white"));
-            skinBtn = new UiButton(px(PAD + optW + GAP), py(optionY), optW, TAB_H, tr("edit.entities"),
+            skinBtn = new UiButton(px(PAD + opt3W + GAP), py(optionY), opt3W, TAB_H, tr("edit.entities"),
                     UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, () -> setAppearance("entity"));
+            loadPresetBtn = new UiButton(px(PAD + (opt3W + GAP) * 2), py(optionY), presetW, TAB_H,
+                    tr("preset.open_btn"), UiIcons.EQUIPMENT, UiButton.Style.BUTTON, this::openLoadPresets);
             whiteBtn.accent(this.accent).tip(tr("edit.white_tip"));
             skinBtn.accent(this.accent).tip(tr("edit.entities_tip"));
+            loadPresetBtn.accent(0xF59E0B).tip(tr("preset.open_layout_tip"));
             this.addRenderableWidget(whiteBtn);
             this.addRenderableWidget(skinBtn);
+            this.addRenderableWidget(loadPresetBtn);
         } else {
             includeBtn = new UiButton(px(PAD), py(optionY), optW, TAB_H, tr("edit.include"),
                     UiIcons.GROUND_INCLUDE, UiButton.Style.BUTTON, () -> setGroundMode(0));
@@ -353,6 +361,10 @@ public final class EditScreen extends UiScreen {
                 whiteBtn.lock(!has || inverted, reason);
                 skinBtn.lock(!has || inverted, reason);
                 packBtn.lock(locked, reason);
+                if (loadPresetBtn != null) {
+                    boolean canLoadPreset = has && !inverted && !DiffuserData.isDiffuser(e) && ClientCrowdStore.planningReady();
+                    loadPresetBtn.lock(!canLoadPreset, has && !ClientCrowdStore.planningReady() ? tr("planner.syncing") : reason);
+                }
             } else {
                 includeBtn.lock(!has || inverted, reason);
                 excludeBtn.lock(!has || inverted, reason);
@@ -365,6 +377,11 @@ public final class EditScreen extends UiScreen {
             mountBtn.lock(!has || group == null || !ClientCrowdStore.planningReady(),
                     has ? tr("planner.syncing") : reason);
             mountBtn.setSelected(group != null && group.mount() != null);
+        }
+        if (savePresetBtn != null) {
+            var group = currentGroup();
+            savePresetBtn.lock(!has || group == null || !ClientCrowdStore.planningReady(),
+                    has ? tr("planner.syncing") : reason);
         }
         for (UiValue field : rowFields) {
             field.lock(locked || fixedWeights.contains(field),
@@ -398,7 +415,8 @@ public final class EditScreen extends UiScreen {
         groupSpacing = addRenderableWidget(new UiValue(px(panelW - PAD - fieldW), py(countY), fieldW, 17,
                 CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING, 0.05, this::groupSpacingValue, this::setGroupSpacing, 2, true));
         groupSpacing.tip(tr("tool.spacing_tip"));
-        int actionWidth = (panelW - 2 * PAD - 3 * GAP) / 4;
+        int actionWidth = (panelW - 2 * PAD - 4 * GAP) / 5;
+        int lastActionW = panelW - 2 * PAD - 4 * (actionWidth + GAP);
         removeGroupMembers = addRenderableWidget(new UiButton(px(PAD), py(footerY), actionWidth, TAB_H, tr("team.detach"),
                 UiIcons.ACT_CLOSE, UiButton.Style.BUTTON, this::detachGroupMembers));
         dissolveGroup = addRenderableWidget(new UiButton(px(PAD + actionWidth + GAP), py(footerY), actionWidth, TAB_H,
@@ -408,6 +426,9 @@ public final class EditScreen extends UiScreen {
                 .accent(GROUP_LIST_ACCENT).tip(tr("mount.button_tip")));
         equipmentBtn = addRenderableWidget(new UiButton(px(PAD + 3 * (actionWidth + GAP)), py(footerY), actionWidth,
                 TAB_H, tr("equipment.button"), UiIcons.EQUIPMENT, UiButton.Style.BUTTON, this::openEquipment).accent(GROUP_LIST_ACCENT));
+        savePresetBtn = addRenderableWidget(new UiButton(px(PAD + 4 * (actionWidth + GAP)), py(footerY), lastActionW,
+                TAB_H, tr("preset.save_short"), UiIcons.ACT_PLUS, UiButton.Style.BUTTON, () -> openSavePreset(currentGroup()))
+                .accent(0x34D399).tip(tr("preset.save_group_tip")));
     }
 
     private void setPopulation(Integer copies, Integer size) {
@@ -813,23 +834,46 @@ public final class EditScreen extends UiScreen {
         return tr("team." + mode.name().toLowerCase(Locale.ROOT));
     }
 
+    private void openLoadPresets() {
+        var row = emitter();
+        if (row == null || NodeGeometry.inverted(row) || DiffuserData.isDiffuser(row)
+                || !ClientCrowdStore.planningReady() || minecraft == null) return;
+        ToolSounds.gear();
+        minecraft.setScreen(SquadPresetScreen.openLoad(this, row, () -> {
+            clearObjectSelection();
+            rebuildRowFields();
+            syncControls();
+        }));
+    }
+
+    private void openSavePreset(CrowdTeams.Team group) {
+        var row = emitter();
+        if (row == null || group == null || !ClientCrowdStore.planningReady() || minecraft == null) return;
+        String label = groupId(CrowdTeams.of(row), group);
+        ToolSounds.gear();
+        minecraft.setScreen(SquadPresetScreen.openSave(this, row, group, label, null));
+    }
+
     private void openGroupMenu(double x, double y) {
         var row = emitter();
-        if (row == null || selectedMobs.isEmpty() || !ClientCrowdStore.planningReady()) return;
+        if (row == null || !ClientCrowdStore.planningReady()) return;
         var groups = CrowdTeams.of(row);
         var selected = new LinkedHashSet<CrowdTeams.ObjectKey>();
         for (var key : boundKeys) if (selectedMobs.contains(key)) selected.add(key);
-        if (selected.isEmpty()) return;
         var actions = new ArrayList<GroupAction>();
-        var group = groups.stream().filter(team -> team.byObject() && team.objects().containsAll(selected)).findFirst().orElse(null);
+        var group = selected.isEmpty() ? null
+                : groups.stream().filter(team -> team.byObject() && team.objects().containsAll(selected)).findFirst().orElse(null);
         if (openTeam != null) {
-            actions.add(new GroupAction(tr("team.detach"), this::detachGroupMembers));
+            if (!selected.isEmpty()) actions.add(new GroupAction(tr("team.detach"), this::detachGroupMembers));
+            var cur = currentGroup();
+            if (cur != null) actions.add(new GroupAction(tr("preset.menu_save"), () -> openSavePreset(cur)));
         } else if (group != null) {
             actions.add(new GroupAction(tr("team.open"), () -> showGroup(group)));
             actions.add(new GroupAction(tr("mount.button"), () -> openMount(group)));
+            actions.add(new GroupAction(tr("preset.menu_save"), () -> openSavePreset(group)));
             actions.add(new GroupAction(tr("team.dissolve"),
                     () -> saveGroups(row, groups, CrowdTeams.detach(groups, Set.copyOf(group.objects())))));
-        } else {
+        } else if (!selected.isEmpty()) {
             var next = CrowdTeams.create(groups, selected);
             if (next.equals(groups)) {
                 actions.add(new GroupAction(tr("team.full"), () -> saveGroups(row, groups, next)));
@@ -845,6 +889,10 @@ public final class EditScreen extends UiScreen {
                 }));
             }
         }
+        if (openTeam == null && !NodeGeometry.inverted(row) && !DiffuserData.isDiffuser(row)) {
+            actions.add(new GroupAction(tr("preset.menu_load"), this::openLoadPresets));
+        }
+        if (actions.isEmpty()) return;
         showGroupMenu(actions, (int)x, (int)y);
     }
 

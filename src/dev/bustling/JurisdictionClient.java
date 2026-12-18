@@ -129,7 +129,53 @@ final class JurisdictionClient {
         return Texts.tr("jurisdiction.hud_zone_public");
     }
 
-    /** Renders the creator-togglable District Info Box at screen right-middle (aggro bar + current sub-area). */
+    private static int countAliveInRange(CrowdData.Emitter row, int start, int end) {
+        if (row == null || end <= start) return 0;
+        if (!WorldSystem.ragdollCombat) return end - start;
+        int alive = 0;
+        for (int i = start; i < end; i++) {
+            if (!CrowdRagdolls.isRagdolled(row, i)) alive++;
+        }
+        return alive;
+    }
+
+    /** Returns {aliveArmed, totalArmed} across all district armed spawn points and armed layout squads. */
+    static int[] armedForceCounts(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !JurisdictionZones.isJurisdiction(district)) return new int[]{0, 0};
+        int alive = 0, total = 0;
+        for (CrowdData.Emitter pt : JurisdictionZones.armedSpawnPoints(rows, district)) {
+            if (!pt.enabled) continue;
+            int req = CrowdRoster.requested(pt);
+            if (req <= 0) continue;
+            int alloc = WorldSystem.enabled ? Math.min(req, WorldSystem.count(pt)) : req;
+            total += req;
+            alive += countAliveInRange(pt, 0, alloc);
+        }
+        for (CrowdData.Emitter layout : JurisdictionZones.governedLayouts(rows, district)) {
+            if (!layout.enabled || DiffuserData.isDiffuser(layout)) continue;
+            int alloc = WorldSystem.enabled ? WorldSystem.count(layout) : CrowdRoster.requested(layout);
+            for (CrowdRoster.TeamRange range : CrowdRoster.teams(layout)) {
+                var team = range.team();
+                if (team == null) continue;
+                boolean isArmed = team.mode() != CrowdTeams.Mode.WANDER || JurisdictionZones.hasEquipment(team.equipment());
+                if (!isArmed) continue;
+                int cap = Math.max(0, range.end() - range.first());
+                total += cap;
+                int activeEnd = Math.min(alloc, range.end());
+                if (activeEnd > range.first()) {
+                    alive += countAliveInRange(layout, range.first(), activeEnd);
+                }
+            }
+        }
+        return new int[]{alive, total};
+    }
+
+    /**
+     * Renders the compact creator-togglable District Info Box at screen right-middle:
+     *   - District name
+     *   - Red bar: live wanted/aggro level
+     *   - Purple bar: current alive / total armed force headcount
+     */
     static void renderInfoBox(GuiGraphics g) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.options.hideGui) return;
@@ -139,32 +185,25 @@ final class JurisdictionClient {
 
         var font = mc.font;
         String title = JurisdictionZones.prompt(district);
-        if (title.isEmpty()) title = Texts.tr("jurisdiction.panel_title");
-        String zone = currentSubZoneName(CrowdData.EMITTERS, district,
-                mc.player.getX(), mc.player.getY(), mc.player.getZ());
+        if (title.isEmpty()) title = Texts.tr("jurisdiction.hud_default_name");
 
         String scope = "jurisdiction:" + dim + ":" + district.id;
         var status = WantedTracker.CLIENT.scopeStatus(scope, CrowdNavigation.currentSimulationTick());
-        double progress = Math.clamp(status.progress(), 0.0, 1.0);
-        String stateText;
-        int stateColor;
-        int barColor;
-        if (progress <= 0.001) {
-            stateText = Texts.tr("jurisdiction.hud_aggro_calm");
-            stateColor = 0xff6ee7b7;
-            barColor = 0xff34d399;
-        } else if (status.draining()) {
-            stateText = Texts.tr("jurisdiction.hud_aggro_decay");
-            stateColor = 0xfffcd34d;
-            barColor = 0xfff59e0b;
-        } else {
-            stateText = Texts.tr("jurisdiction.hud_aggro_alert");
-            stateColor = 0xfffda4af;
-            barColor = 0xffef4444;
-        }
+        double aggroProg = Math.clamp(status.progress(), 0.0, 1.0);
+        String aggroLbl = Texts.tr("jurisdiction.hud_aggro_short");
+        String aggroVal = (int) Math.round(aggroProg * 100.0) + "%";
 
-        int w = 138;
-        int h = 50;
+        int[] armed = armedForceCounts(CrowdData.EMITTERS, district);
+        int armedAlive = armed[0], armedTotal = armed[1];
+        double armedProg = armedTotal > 0 ? Math.clamp(armedAlive / (double) armedTotal, 0.0, 1.0) : 0.0;
+        String armedLbl = Texts.tr("jurisdiction.hud_armed_short");
+        String armedVal = armedTotal > 0 ? (armedAlive + "/" + armedTotal) : "0";
+
+        int lblW = Math.max(font.width(aggroLbl), font.width(armedLbl));
+        int valW = Math.max(font.width(aggroVal), font.width(armedVal));
+        int barW = 62;
+        int w = Math.max(122, Math.min(170, 7 + lblW + 5 + barW + 5 + valW + 6));
+        int h = 40;
         int x = g.guiWidth() - w - 8;
         int y = (g.guiHeight() - h) / 2;
         int accent = JurisdictionZones.color(district) & 0x00FFFFFF;
@@ -172,27 +211,37 @@ final class JurisdictionClient {
         g.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0x9926374a);
         g.fill(x, y, x + w, y + h, 0xc80f1823);
         g.fill(x, y, x + 2, y + h, 0xff000000 | accent);
-        g.fill(x + 2, y + 15, x + w - 4, y + 16, 0x44000000 | accent);
+        g.fill(x + 2, y + 14, x + w - 4, y + 15, 0x44000000 | accent);
 
         g.drawString(font, UiKit.ellipsis(font, title, w - 12), x + 7, y + 4, 0xfff8fafc, false);
 
-        String zoneLine = Texts.tr("jurisdiction.hud_current_zone", zone);
-        g.drawString(font, UiKit.ellipsis(font, zoneLine, w - 12), x + 7, y + 20, 0xffcbd5e1, false);
+        int barX = x + 7 + lblW + 5;
+        int actualBarW = Math.max(32, w - (barX - x) - valW - 10);
 
-        String aggroLbl = Texts.tr("jurisdiction.hud_aggro_label");
-        g.drawString(font, aggroLbl, x + 7, y + 32, 0xff94a3b8, false);
-        int sw = font.width(stateText);
-        g.drawString(font, stateText, x + w - 6 - sw, y + 32, stateColor, false);
-
-        int barX = x + 7;
-        int barY = y + 42;
-        int barW = w - 13;
-        int barH = 4;
-        g.fill(barX, barY, barX + barW, barY + barH, 0xff1e293b);
-        int fillW = (int) Math.round(barW * progress);
-        if (fillW > 0) {
-            g.fill(barX, barY, barX + fillW, barY + barH, barColor);
+        // Row 1: Red Aggro Bar (红条)
+        int r1Y = y + 18;
+        g.drawString(font, aggroLbl, x + 7, r1Y, 0xfffca5a5, false);
+        int redBarY = r1Y + 2;
+        g.fill(barX, redBarY, barX + actualBarW, redBarY + 5, 0xff2b1419);
+        int redFill = (int) Math.round(actualBarW * aggroProg);
+        if (redFill > 0) {
+            int redMain = status.draining() ? 0xfff43f5e : 0xffef4444;
+            g.fill(barX, redBarY, barX + redFill, redBarY + 5, redMain);
+            g.fill(barX, redBarY, barX + redFill, redBarY + 1, 0xfffca5a5);
         }
+        g.drawString(font, aggroVal, x + w - 6 - font.width(aggroVal), r1Y, aggroProg > 0.001 ? 0xfffda4af : 0xff94a3b8, false);
+
+        // Row 2: Purple Armed Headcount Bar (紫条)
+        int r2Y = y + 29;
+        g.drawString(font, armedLbl, x + 7, r2Y, 0xffd8b4fe, false);
+        int purBarY = r2Y + 2;
+        g.fill(barX, purBarY, barX + actualBarW, purBarY + 5, 0xff231530);
+        int purFill = (int) Math.round(actualBarW * armedProg);
+        if (purFill > 0) {
+            g.fill(barX, purBarY, barX + purFill, purBarY + 5, 0xffa855f7);
+            g.fill(barX, purBarY, barX + purFill, purBarY + 1, 0xffd8b4fe);
+        }
+        g.drawString(font, armedVal, x + w - 6 - font.width(armedVal), r2Y, armedTotal > 0 ? 0xffe9d5ff : 0xff94a3b8, false);
     }
 
     static void renderBanner(GuiGraphics g) {
@@ -274,7 +323,7 @@ final class JurisdictionClient {
             hovered = JurisdictionZones.rayHitDistrict(districts, dim, eye.x, eye.y, eye.z, look.x, look.y, look.z, ToolAim.REACH * 2.0);
         }
         if (hovered == null) hovered = JurisdictionZones.findAtAnyEnabled(districts, dim, mc.player.getX(), mc.player.getZ());
-        boolean deleteHighlight = holdingDistrict && (DistrictTool.isDeleting() || Screen.hasAltDown());
+        boolean deleteHighlight = holdingDistrict && DistrictTool.isDeleting();
 
         var camera = event.getCamera().getPosition();
         var pose = event.getPoseStack();

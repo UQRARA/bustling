@@ -142,7 +142,7 @@ public final class ToolHud {
             noticeUntilNanos = 0;
         }
         if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)
-                || heldKind == ToolItems.Kind.POINT))return;
+                || heldKind == ToolItems.Kind.POINT || heldKind == ToolItems.Kind.DISTRICT))return;
         String state=status(mc,held);
         GuiGraphics gg=event.getGuiGraphics();
         int available=gg.guiWidth()-MARGIN*2,availableHeight=gg.guiHeight()-MARGIN*2;
