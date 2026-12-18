@@ -25,6 +25,17 @@ final class CrowdTeams {
     static final ObjectKey ALEX = new ObjectKey("bustling:alex", "");
 
     enum Mode { WANDER, COLUMN, DOUBLE_COLUMN, WEDGE, DIAMOND }
+    enum CombatRole {
+        RANGED, MELEE, FLEE;
+
+        CombatRole next() {
+            return switch (this) {
+                case RANGED -> MELEE;
+                case MELEE -> FLEE;
+                case FLEE -> RANGED;
+            };
+        }
+    }
     record Mount(String id, String nbt, String name, Double offset,
                  Boolean saddle, String armor, Integer armorColor, Boolean chest) {
         Mount(String id) { this(id, null, null, null, null, null, null, null); }
@@ -80,48 +91,87 @@ final class CrowdTeams {
     }
     record Team(Mode mode, int members, List<ObjectKey> objects, int number, String id,
                 Integer copies, Integer size, List<Double> shares, CrowdLoadouts.Profile equipment,
-                Mount mount, Double spacing) {
+                Mount mount, Double spacing, List<CombatRole> roles) {
+        Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
+             List<Double> shares, CrowdLoadouts.Profile equipment, Mount mount, Double spacing) {
+            this(mode, members, objects, number, id, copies, size, shares, equipment, mount, spacing, null);
+        }
         Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
              List<Double> shares, CrowdLoadouts.Profile equipment, Mount mount) {
-            this(mode, members, objects, number, id, copies, size, shares, equipment, mount, null);
+            this(mode, members, objects, number, id, copies, size, shares, equipment, mount, null, null);
         }
         Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
              List<Double> shares, CrowdLoadouts.Profile equipment) {
-            this(mode, members, objects, number, id, copies, size, shares, equipment, null, null);
+            this(mode, members, objects, number, id, copies, size, shares, equipment, null, null, null);
         }
         Team(Mode mode, int members, List<ObjectKey> objects, int number, String id, Integer copies, Integer size,
-             List<Double> shares) { this(mode, members, objects, number, id, copies, size, shares, null, null, null); }
-        Team(Mode mode, int members) { this(mode, members, null, 0, null, null, null, null, null, null, null); }
-        Team(Mode mode, List<ObjectKey> objects) { this(mode, 0, List.copyOf(objects), 0, null, null, null, null, null, null, null); }
+             List<Double> shares) { this(mode, members, objects, number, id, copies, size, shares, null, null, null, null); }
+        Team(Mode mode, int members) { this(mode, members, null, 0, null, null, null, null, null, null, null, null); }
+        Team(Mode mode, List<ObjectKey> objects) { this(mode, 0, List.copyOf(objects), 0, null, null, null, null, null, null, null, null); }
         boolean byObject() { return objects != null; }
         int copiesCount() { return copies == null ? 1 : copies; }
         int sizePerCopy() { return size == null ? (mode == Mode.WEDGE ? WEDGE_SIZE : DEFAULT_TEAM_SIZE) : size; }
         double effectiveSpacing(double fallback) { return spacing == null ? fallback : Math.clamp(spacing, MIN_SPACING, MAX_SPACING); }
         double share(int index, double legacy) { return shares == null ? legacy : shares.get(index); }
-        Team withMode(Mode next) { return new Team(next, members, objects, number, id, copies, size, shares, equipment, mount, spacing); }
-        Team withId(String next) { return new Team(mode, members, objects, number, next, copies, size, shares, equipment, mount, spacing); }
+        CombatRole role(int index) {
+            return roles != null && index >= 0 && index < roles.size() ? roles.get(index) : null;
+        }
+        CombatRole effectiveRole(int index, boolean hasRangedWeapon) {
+            CombatRole explicit = role(index);
+            return explicit != null ? explicit : (hasRangedWeapon ? CombatRole.RANGED : CombatRole.MELEE);
+        }
+        Team withMode(Mode next) { return new Team(next, members, objects, number, id, copies, size, shares, equipment, mount, spacing, roles); }
+        Team withId(String next) { return new Team(mode, members, objects, number, next, copies, size, shares, equipment, mount, spacing, roles); }
         Team withObjects(List<ObjectKey> next) {
+            List<CombatRole> nextRoles = null;
+            if (roles != null) {
+                nextRoles = new ArrayList<>(next.size());
+                boolean any = false;
+                for (ObjectKey key : next) {
+                    int idx = objects.indexOf(key);
+                    CombatRole r = idx >= 0 && idx < roles.size() ? roles.get(idx) : null;
+                    if (r != null) any = true;
+                    nextRoles.add(r);
+                }
+                if (!any) nextRoles = null;
+                else nextRoles = java.util.Collections.unmodifiableList(nextRoles);
+            }
             return new Team(mode, members, List.copyOf(next), number, id, copies, size,
                     shares == null ? null : next.stream().map(key -> shares.get(objects.indexOf(key))).toList(),
-                    equipment, mount, spacing);
+                    equipment, mount, spacing, nextRoles);
         }
         Team withPopulation(int groups, Integer people) {
-            return new Team(mode, members, objects, number, id, groups, people, shares, equipment, mount, spacing);
+            return new Team(mode, members, objects, number, id, groups, people, shares, equipment, mount, spacing, roles);
         }
         Team withShares(List<Double> next) {
-            return new Team(mode, members, objects, number, id, copies, size, List.copyOf(next), equipment, mount, spacing);
+            return new Team(mode, members, objects, number, id, copies, size, List.copyOf(next), equipment, mount, spacing, roles);
         }
         Team withEquipment(CrowdLoadouts.Profile next) {
-            return new Team(mode, members, objects, number, id, copies, size, shares, next, mount, spacing);
+            return new Team(mode, members, objects, number, id, copies, size, shares, next, mount, spacing, roles);
         }
         Team withMount(Mount next) {
-            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, next, spacing);
+            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, next, spacing, roles);
         }
         Team withSpacing(Double next) {
             Double normalized = next == null ? null : Math.round(Math.clamp(next, MIN_SPACING, MAX_SPACING) * 100.0) / 100.0;
-            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, mount, normalized);
+            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, mount, normalized, roles);
         }
-        Team movement() { return byObject() ? new Team(mode, 0, objects, 0, null, copies, size, null, null, null, spacing) : this; }
+        Team withRoles(List<CombatRole> next) {
+            if (next == null || !byObject() || next.size() != objects.size()) {
+                return new Team(mode, members, objects, number, id, copies, size, shares, equipment, mount, spacing, null);
+            }
+            boolean any = false;
+            for (CombatRole r : next) if (r != null) { any = true; break; }
+            List<CombatRole> stored = any ? java.util.Collections.unmodifiableList(new ArrayList<>(next)) : null;
+            return new Team(mode, members, objects, number, id, copies, size, shares, equipment, mount, spacing, stored);
+        }
+        Team withRole(int index, CombatRole nextRole) {
+            if (!byObject() || index < 0 || index >= objects.size()) return this;
+            List<CombatRole> next = new ArrayList<>(objects.size());
+            for (int i = 0; i < objects.size(); i++) next.add(i == index ? nextRole : role(i));
+            return withRoles(next);
+        }
+        Team movement() { return byObject() ? new Team(mode, 0, objects, 0, null, copies, size, null, null, null, spacing, null) : this; }
     }
     record Slot(double across, double ahead) {}
     record Extent(double across, double ahead, double rotation) {}
@@ -145,7 +195,8 @@ final class CrowdTeams {
             if (!team.byObject()) {
                 if (team.members < 1 || team.members > MAX_MEMBERS || team.number != 0 || team.id != null
                         || team.copies != null || team.size != null || team.shares != null
-                        || team.equipment != null || team.mount != null || team.spacing != null) return false;
+                        || team.equipment != null || team.mount != null || team.spacing != null
+                        || team.roles != null) return false;
                 continue;
             }
             if (team.number < 0 || team.number > 9999 || team.number > 0 && !numbers.add(team.number)) return false;
@@ -155,7 +206,8 @@ final class CrowdTeams {
             if (team.copiesCount() < 1 || team.copiesCount() > MAX_COPIES || team.size != null && (team.size < 1 || team.size > MAX_MEMBERS)
                     || team.spacing != null && (!Double.isFinite(team.spacing) || team.spacing < MIN_SPACING || team.spacing > MAX_SPACING)
                     || team.shares != null && (team.shares.size() != team.objects.size() || team.shares.stream().anyMatch(
-                        weight -> weight == null || !Double.isFinite(weight) || weight < 0 || weight > 1))) return false;
+                        weight -> weight == null || !Double.isFinite(weight) || weight < 0 || weight > 1))
+                    || team.roles != null && team.roles.size() != team.objects.size()) return false;
             for (var object : team.objects) {
                 if (object == null || !object.valid() || !seen.add(object) || seen.size() > MAX_OBJECTS) return false;
             }
@@ -254,9 +306,15 @@ final class CrowdTeams {
             double fill = 1.0 / merged.size();
             for (int i = 0; i < added.size(); i++) nextShares.add(fill);
         }
+        List<CombatRole> nextRoles = null;
+        if (found.roles != null) {
+            nextRoles = new ArrayList<>(found.roles);
+            for (int i = 0; i < added.size(); i++) nextRoles.add(null);
+            nextRoles = java.util.Collections.unmodifiableList(nextRoles);
+        }
         var updated = new Team(found.mode, 0, List.copyOf(merged), found.number, found.id,
                 found.copies, found.size, nextShares == null ? null : List.copyOf(nextShares),
-                found.equipment, found.mount, found.spacing);
+                found.equipment, found.mount, found.spacing, nextRoles);
         var next = new ArrayList<>(base);
         next.set(targetIndex, updated);
         return valid(next) ? List.copyOf(next) : teams;

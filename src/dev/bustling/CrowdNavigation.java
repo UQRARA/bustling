@@ -347,6 +347,7 @@ public final class CrowdNavigation {
     static volatile TargetLookupHook targetLookupHook;
     static volatile HostileScanHook hostileScanHook;
     static volatile GunCheckHook gunCheckHook;
+    static volatile GunCheckHook rangedWeaponHook;
     static volatile GunFireHook gunFireHook;
     static volatile GunReloadHook gunReloadHook;
     static volatile LineOfSightHook lineOfSightHook;
@@ -551,7 +552,7 @@ public final class CrowdNavigation {
         a.bed = null;
         a.hurtUntil = simulationTick + 4;
         a.detour.reset();
-        a.retaliateAggro = aggroActive && team != null;
+        a.retaliateAggro = aggroActive && (team != null || unitCanRetaliate(emitter, index));
         if (aggroActive && WorldSystem.ragdollCombat) {
             a.aggroPlayer = aggroPlayerId;
             a.outsideSince = -1;
@@ -651,15 +652,20 @@ public final class CrowdNavigation {
         }
         boolean isDistrict = JurisdictionZones.isJurisdictionScope(scope);
         boolean formation = inFormation(emitter, index);
+        boolean combatUnit = formation || unitCanRetaliate(emitter, index);
         long until = simulationTick + 200;
         boolean matchedTeam = false;
-        if (formation) {
+        if (combatUnit) {
             for (var range : CrowdRoster.teams(emitter)) {
                 if (index >= range.first() && index < range.end()) {
                     matchedTeam = true;
                     for (int i = range.first(); i < range.end(); i++) {
                         Agent m = group.agents.get(i);
-                        markRetaliateAgent(m, pickScopeTarget(emitter, m, playerId), until);
+                        if (formation || unitCanRetaliate(emitter, i)) {
+                            markRetaliateAgent(m, pickScopeTarget(emitter, m, playerId), until);
+                        } else {
+                            markPanicAgent(m, i, playerId, until);
+                        }
                     }
                     break;
                 }
@@ -669,19 +675,25 @@ public final class CrowdNavigation {
                 matchedTeam = true;
             }
         } else if (hitAgent != null) {
-            // Civilians: short-duration local panic (10s), decoupled from long 60s district wanted lock.
+            // Civilians & flee units: short-duration local panic (10s), decoupled from long 60s district wanted lock.
             markPanicAgent(hitAgent, index, playerId, until);
             matchedTeam = true;
             for (var entry : group.agents.entrySet()) {
                 Agent other = entry.getValue();
-                if (other == null || inFormation(emitter, entry.getKey())) continue;
+                if (other == null) continue;
+                int otherIdx = entry.getKey();
+                if (inFormation(emitter, otherIdx)) continue;
                 double dx = other.x - hitAgent.x, dz = other.z - hitAgent.z;
                 if (Math.abs(other.y - hitAgent.y) <= 4.0 && dx * dx + dz * dz <= 16.0 * 16.0) {
-                    markPanicAgent(other, entry.getKey(), playerId, until);
+                    if (unitCanRetaliate(emitter, otherIdx)) {
+                        markRetaliateAgent(other, pickScopeTarget(emitter, other, playerId), until);
+                    } else {
+                        markPanicAgent(other, otherIdx, playerId, until);
+                    }
                 }
             }
         }
-        // District-wide armed rally (all armed formations in same district) OR nearby 30m rally.
+        // District-wide armed rally (all armed formations + explicit RANGED/MELEE units in same district) OR nearby 30m rally.
         if (playerId >= 0) {
             for (Group otherGroup : GROUPS.values()) {
                 if (otherGroup.source == null || !emitter.dim.equals(otherGroup.source.dim)) continue;
@@ -692,11 +704,23 @@ public final class CrowdNavigation {
                     if (!Double.isFinite(tx)) continue;
                     boolean sameDistrict = isDistrict && scope.equals(WantedTracker.CLIENT.scopeFor(otherGroup.source, tx, tz));
                     double dx = tx - refX, dz = tz - refZ;
-                    if (sameDistrict || (!formation && dx * dx + dz * dz <= 30.0 * 30.0)) {
+                    if (sameDistrict || (!combatUnit && dx * dx + dz * dz <= 30.0 * 30.0)) {
                         for (int member : team.members) {
                             Agent m = otherGroup.agents.get(member);
                             markRetaliateAgent(m, pickScopeTarget(otherGroup.source, m, playerId), until);
                         }
+                        matchedTeam = true;
+                    }
+                }
+                for (var entry : otherGroup.agents.entrySet()) {
+                    int idx = entry.getKey();
+                    if (inFormation(otherGroup.source, idx) || !unitCanRetaliate(otherGroup.source, idx)) continue;
+                    Agent m = entry.getValue();
+                    if (m == null) continue;
+                    boolean sameDistrict = isDistrict && scope.equals(WantedTracker.CLIENT.scopeFor(otherGroup.source, m.x, m.z));
+                    double dx = m.x - refX, dz = m.z - refZ;
+                    if (sameDistrict || (!combatUnit && dx * dx + dz * dz <= 30.0 * 30.0)) {
+                        markRetaliateAgent(m, pickScopeTarget(otherGroup.source, m, playerId), until);
                         matchedTeam = true;
                     }
                 }
@@ -773,9 +797,27 @@ public final class CrowdNavigation {
         return row != null && gunCheckHook != null && gunCheckHook.hasGun(row, index);
     }
 
+    static boolean hasAnyRangedWeapon(CrowdData.Emitter row, int index) {
+        if (row == null) return false;
+        return (rangedWeaponHook != null && rangedWeaponHook.hasGun(row, index))
+                || (gunCheckHook != null && gunCheckHook.hasGun(row, index));
+    }
+
+    static CrowdTeams.CombatRole unitCombatRole(CrowdData.Emitter row, int index) {
+        return CrowdRoster.effectiveCombatRole(row, index, hasAnyRangedWeapon(row, index));
+    }
+
+    static boolean unitCanRetaliate(CrowdData.Emitter row, int index) {
+        CrowdTeams.CombatRole explicit = CrowdRoster.combatRole(row, index);
+        if (explicit == CrowdTeams.CombatRole.FLEE) return false;
+        if (explicit == CrowdTeams.CombatRole.RANGED || explicit == CrowdTeams.CombatRole.MELEE) return true;
+        return inFormation(row, index);
+    }
+
     static boolean isAimingGun(CrowdData.Emitter row, int index) {
         if (row == null || !WorldSystem.ragdollCombat) return false;
         if (!isHoldingGun(row, index)) return false;
+        if (unitCombatRole(row, index) != CrowdTeams.CombatRole.RANGED) return false;
         var group = GROUPS.get(groupKey(row));
         Agent a = group == null ? null : group.agents.get(index);
         if (a == null || simulationTick < a.reloadUntil) return false;
@@ -1460,7 +1502,7 @@ public final class CrowdNavigation {
         if (WorldSystem.ragdollCombat && !WorldSystem.serverComputeActive) {
             if ((simulationTick & 7L) == 0L) {
                 WantedTracker.CLIENT.prune(simulationTick);
-                if (mc.player != null && (!mc.player.isAlive() || mc.player.isSpectator() || mc.player.isCreative())) {
+                if (mc.player != null && (!mc.player.isAlive() || mc.player.isSpectator())) {
                     WantedTracker.CLIENT.clearTarget(mc.player.getId());
                 }
             }
@@ -2983,17 +3025,22 @@ public final class CrowdNavigation {
             }
         }
 
-        boolean anyGun = false;
-        if (gunCheckHook != null) {
-            for (int s = 0; s < members; s++) {
-                if (!isRagdolled(row, team.members[s]) && gunCheckHook.hasGun(row, team.members[s])) {
-                    anyGun = true;
-                    break;
-                }
-            }
+        int rangedCount = 0, meleeCount = 0, fleeCount = 0;
+        CrowdTeams.CombatRole[] slotRoles = new CrowdTeams.CombatRole[members];
+        for (int s = 0; s < members; s++) {
+            if (isRagdolled(row, team.members[s])) continue;
+            CrowdTeams.CombatRole r = unitCombatRole(row, team.members[s]);
+            slotRoles[s] = r;
+            if (r == CrowdTeams.CombatRole.RANGED) rangedCount++;
+            else if (r == CrowdTeams.CombatRole.FLEE) fleeCount++;
+            else meleeCount++;
         }
+        boolean mixedRoles = (rangedCount > 0 && meleeCount > 0) || (rangedCount == 0 && meleeCount == 0);
+        boolean squadRanged = rangedCount > 0 && meleeCount == 0;
+
         Agent actingLead = null;
         boolean leaderSupported = false;
+        Agent anyAlive = null;
         for (int slot = 0; slot < members; slot++) {
             Agent actor = group.agents.get(team.members[slot]);
             if (actor == null) continue;
@@ -3006,7 +3053,8 @@ public final class CrowdNavigation {
                 supported = settle(actor, actor.body.radius, actor.body.height, row.ground, time, .1);
             }
             if (dead) continue;
-            if (actingLead == null) {
+            if (anyAlive == null) anyAlive = actor;
+            if (actingLead == null && slotRoles[slot] != CrowdTeams.CombatRole.FLEE) {
                 actingLead = actor;
                 leaderSupported = supported || actorMoving;
             }
@@ -3014,13 +3062,14 @@ public final class CrowdNavigation {
             actor.standing = false;
             actor.active = true;
             actor.hidden = false;
-            if (actor.away.start(actor.x,actor.z)) actor.detour.reset();
+            if (actor.away.start(actor.x, actor.z)) actor.detour.reset();
             actor.aggroPlayer = targetId;
-            actor.retaliateAggro = true;
+            actor.retaliateAggro = slotRoles[slot] != CrowdTeams.CombatRole.FLEE;
             actor.aggroUntil = deadline;
             if (!actor.hidden) registerBody(actor);
         }
-        if (actingLead == null) return false;
+        if (anyAlive == null) return false;
+        if (actingLead == null) actingLead = anyAlive;
         if (!team.trail.isInitialized()) {
             team.trail.reset(actingLead.x, actingLead.z, actingLead.renderYaw);
         }
@@ -3045,18 +3094,35 @@ public final class CrowdNavigation {
                 }
             }
         }
-        if (actingLead.away.lost(targetId,simulationTick,teamHasLos)) {
-            exitFormationCombat(row,group,team,members);
+        if (actingLead.away.lost(targetId, simulationTick, teamHasLos)) {
+            exitFormationCombat(row, group, team, members);
             return false;
         }
-        // When target hides behind cover, continuously close in right up to the cover instead of holding at standoff range
-        double standoff = !teamHasLos ? 1.2 : (anyGun ? 11.5 : 1.45);
+
+        // Mixed-role squads (or all-FLEE squads): steer EVERY member strictly by its configured unit role!
+        if (mixedRoles) {
+            for (int slot = 0; slot < members; slot++) {
+                int idx = team.members[slot];
+                Agent actor = group.agents.get(idx);
+                if (actor == null || actor.hidden || isRagdolled(row, idx)) continue;
+                CrowdTeams.CombatRole role = slotRoles[slot] == null ? unitCombatRole(row, idx) : slotRoles[slot];
+                stepMemberByCombatRole(mc, row, actor, idx, slot, role, targetId, tx, ty, tz, time, 0.10);
+                group.output[team.outputIndices[slot]] = team.seeds[slot];
+                if (actor.active) group.activeCount++;
+            }
+            return true;
+        }
+
+        // Uniform RANGED or MELEE squad (with any FLEE members peeling away independently):
+        // - RANGED: advance into firing range (~14m), NEVER rush melee, back away if target closes < 8.5m!
+        // - MELEE: rush directly into melee range (~1.45m) and brawl!
+        double standoff = squadRanged ? (!teamHasLos ? 2.5 : 13.5) : 1.45;
         var detour = team.detour;
         if (teamHasLos && distTeam <= standoff + 1.5 && !detour.route.isEmpty()) detour.reset();
         if (!finishing && leaderSupported && remainingQueries() > 1) {
             boolean leadAnimating = actingLead.trackCount > 0 && time + 1e-8 < actingLead.transitionStart + actingLead.transitionDuration;
             if (distTeam > standoff + 0.55) {
-                double marchSpeed = !teamHasLos ? 2.65 : (anyGun ? 2.25 : 2.75);
+                double marchSpeed = !teamHasLos ? 2.65 : (squadRanged ? 2.35 : 3.05);
                 boolean moved = false;
                 while (detour.at < detour.route.size()) {
                     var wp = detour.route.get(detour.at);
@@ -3111,8 +3177,8 @@ public final class CrowdNavigation {
                     if (!leadAnimating) holdPosition(actingLead);
                     team.yaw = wheelYaw;
                 }
-            } else if (teamHasLos && anyGun && distTeam < 6.0) {
-                if (stepFormationLeader(row, team, actingLead, time, wheelYaw, targetHeading + Math.PI, 1.85, true)
+            } else if (teamHasLos && squadRanged && distTeam < 8.5) {
+                if (stepFormationLeader(row, team, actingLead, time, wheelYaw, targetHeading + Math.PI, 2.05, true)
                         != FormationStep.MOVED) {
                     if (!leadAnimating) holdPosition(actingLead);
                     team.yaw = wheelYaw;
@@ -3122,32 +3188,126 @@ public final class CrowdNavigation {
                 team.yaw = wheelYaw;
             }
         }
+        // Mark any FLEE members as formationEvading so followFormation doesn't pull them back toward danger
+        for (int s = 0; s < members; s++) {
+            Agent a = group.agents.get(team.members[s]);
+            if (a != null) a.formationEvading = slotRoles[s] == CrowdTeams.CombatRole.FLEE;
+        }
         followFormation(row, group, team, members, time);
 
         for (int slot = 0; slot < members; slot++) {
-            Agent actor = group.agents.get(team.members[slot]);
-            if (actor == null || actor.hidden || isRagdolled(row, team.members[slot])) continue;
+            int idx = team.members[slot];
+            Agent actor = group.agents.get(idx);
+            if (actor == null || actor.hidden || isRagdolled(row, idx)) continue;
+            CrowdTeams.CombatRole role = slotRoles[slot] == null ? unitCombatRole(row, idx) : slotRoles[slot];
+            if (role == CrowdTeams.CombatRole.FLEE) {
+                stepMemberByCombatRole(mc, row, actor, idx, slot, role, targetId, tx, ty, tz, time, 0.10);
+                group.output[team.outputIndices[slot]] = team.seeds[slot];
+                if (actor.active) group.activeCount++;
+                continue;
+            }
             double mdx = tx - actor.x, mdy = ty - actor.y, mdz = tz - actor.z;
             double mDistXZ = Math.hypot(mdx, mdz);
             double aimYaw = mDistXZ > 1e-4 ? Math.atan2(mdx, mdz) : wheelYaw;
             faceFormationMember(actor, aimYaw);
 
-            boolean memberGun = gunCheckHook != null && gunCheckHook.hasGun(row, team.members[slot]);
-            if (memberGun) {
-                processGunnerAttack(row, actor, team.members[slot], slot, targetId, mDistXZ, mdy, simulationTick);
+            if (role == CrowdTeams.CombatRole.RANGED) {
+                if (hasAnyRangedWeapon(row, idx)) {
+                    processGunnerAttack(row, actor, idx, slot, targetId, mDistXZ, mdy, simulationTick);
+                }
             } else if (mDistXZ <= 3.35 && Math.abs(mdy) <= 2.8 && simulationTick >= actor.attackCooldown) {
                 actor.attackCooldown = simulationTick + 18;
                 actor.swingUntil = simulationTick + 12;
                 double ddx = mDistXZ > 1e-4 ? mdx / mDistXZ : 0.0;
                 double ddz = mDistXZ > 1e-4 ? mdz / mDistXZ : 1.0;
                 if (aggroStrikeHook != null) {
-                    aggroStrikeHook.onStrike(row, team.members[slot], targetId, ddx, ddz, 3.5f);
+                    aggroStrikeHook.onStrike(row, idx, targetId, ddx, ddz, 3.5f);
                 }
             }
             group.output[team.outputIndices[slot]] = team.seeds[slot];
             if (actor.active) group.activeCount++;
         }
         return true;
+    }
+
+    /** Steers & attacks for an individual combat unit according to its explicit [RANGED / MELEE / FLEE] role. */
+    private static void stepMemberByCombatRole(Minecraft mc, CrowdData.Emitter row, Agent actor, int index, int slot,
+                                               CrowdTeams.CombatRole role, int targetId,
+                                               double tx, double ty, double tz, double time, double dt) {
+        boolean moving = motionPending(actor, time);
+        double dx = tx - actor.x, dy = ty - actor.y, dz = tz - actor.z;
+        double distXZ = Math.hypot(dx, dz);
+        double dirX = distXZ > 1e-4 ? dx / distXZ : 0.0;
+        double dirZ = distXZ > 1e-4 ? dz / distXZ : 1.0;
+        double r = actor.body.radius, h = actor.body.height;
+
+        if (role == CrowdTeams.CombatRole.FLEE) {
+            actor.aimUntil = 0;
+            actor.retaliateAggro = false;
+            actor.runEffort = 0.95;
+            if (!moving && remainingQueries() > 1) {
+                if (simulationTick >= actor.panicBiasUntil) {
+                    long seed = (index * 1103515245L + simulationTick * 12345L) & 1023L;
+                    actor.panicBias = ((seed / 1023.0) - 0.5) * 1.1;
+                    actor.panicBiasUntil = simulationTick + 24 + (index & 15);
+                }
+                double fleeX = distXZ > 1e-4 ? -dirX : Math.sin(index * 2.399963);
+                double fleeZ = distXZ > 1e-4 ? -dirZ : Math.cos(index * 2.399963);
+                double fleeSpeed = Math.clamp(CrowdSpeed.pace(row, index) * 1.65, 3.2, 4.5);
+                escapeSteer(row, actor, index, r, h, fleeX, fleeZ, actor.panicBias, fleeSpeed, time, dt);
+            }
+            return;
+        }
+
+        double faceYaw = distXZ > 1e-4 ? Math.atan2(dirX, dirZ) : actor.renderYaw;
+        if (role == CrowdTeams.CombatRole.RANGED) {
+            boolean hasWeapon = hasAnyRangedWeapon(row, index);
+            boolean hasLos = lineOfSightHook == null || lineOfSightHook.hasLos(actor.x, actor.y + 1.48, actor.z, targetId);
+            if (hasWeapon) {
+                processGunnerAttack(row, actor, index, slot, targetId, distXZ, dy, simulationTick);
+            }
+            if (!moving && remainingQueries() > 1) {
+                if (!hasLos || distXZ > 18.0) {
+                    escapeSteer(row, actor, index, r, h, dirX, dirZ, 0.0, 2.35, time, dt);
+                } else if (distXZ < 8.5) {
+                    // Maintain firing standoff distance: back away without turning into melee
+                    escapeSteer(row, actor, index, r, h, -dirX, -dirZ, 0.0, 2.15, time, dt);
+                } else {
+                    holdPosition(actor);
+                }
+            }
+            faceFormationMember(actor, faceYaw);
+            return;
+        }
+
+        // MELEE: close aggressively and brawl
+        actor.aimUntil = 0;
+        if (distXZ <= 3.15 && Math.abs(dy) <= 2.8) {
+            if (!moving) holdPosition(actor);
+            faceFormationMember(actor, faceYaw);
+            if (simulationTick >= actor.attackCooldown) {
+                actor.attackCooldown = simulationTick + 16;
+                actor.swingUntil = simulationTick + 12;
+                if (aggroStrikeHook != null) {
+                    aggroStrikeHook.onStrike(row, index, targetId, dirX, dirZ, 3.5f);
+                }
+            }
+            return;
+        }
+        if (!moving && remainingQueries() > 1) {
+            double goalDx = dirX, goalDz = dirZ;
+            if (distXZ > 3.15 && distXZ < 6.0) {
+                double spread = ((slot % 3) - 1) * 0.42;
+                goalDx = dirX - dirZ * spread;
+                goalDz = dirZ + dirX * spread;
+                double glen = Math.hypot(goalDx, goalDz);
+                if (glen > 1e-5) { goalDx /= glen; goalDz /= glen; }
+            }
+            actor.runEffort = 0.90;
+            double speed = Math.clamp(CrowdSpeed.pace(row, index) * 1.55, 3.1, 4.4);
+            escapeSteer(row, actor, index, r, h, goalDx, goalDz, 0.0, speed, time, dt);
+        }
+        faceFormationMember(actor, faceYaw);
     }
 
     private static boolean teamAway(Group group, Formation team, int members) {
@@ -3227,7 +3387,7 @@ public final class CrowdNavigation {
     /** Handles TaCZ reaction delay, data-driven cadence and reloads for crowd gunners. */
     private static boolean processGunnerAttack(CrowdData.Emitter row, Agent actor, int index, int slot,
                                                int targetId, double mDistXZ, double mdy, long tick) {
-        if (!WorldSystem.ragdollCombat || !CrowdRoster.formationMember(row, index)) return false;
+        if (!WorldSystem.ragdollCombat || (!CrowdRoster.formationMember(row, index) && CrowdRoster.combatRole(row, index) != CrowdTeams.CombatRole.RANGED)) return false;
         if (tick < actor.reloadUntil) {
             actor.aimUntil = 0;
             return true;
@@ -4036,7 +4196,7 @@ public final class CrowdNavigation {
             }
         }
         if (leader == null) return;
-        boolean combatMelee = combatDeploy && (gunCheckHook == null || !gunCheckHook.hasGun(row, team.first));
+        boolean combatMelee = combatDeploy && unitCombatRole(row, team.first) != CrowdTeams.CombatRole.RANGED;
         boolean leaderHolding = combatDeploy && (!motionPending(leader, time) && leader.trackCount == 0
                 || time + 1e-8 >= team.movingUntil);
         double queueGap = Math.min(team.gap, 2 * leader.body.radius + .25);
@@ -5792,18 +5952,20 @@ public final class CrowdNavigation {
                 if (resolveTargetPosition(mc, sa.aggroTarget())) {
                     double dx = TARGET_XYZ[0] - sa.x(), dy = TARGET_XYZ[1] - sa.y(), dz = TARGET_XYZ[2] - sa.z();
                     double distXZ = Math.hypot(dx, dz);
-                    boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, idx);
-                    // Combat aiming is independent of the panic bearing in the snapshot.
                     boolean inForm = a.body != null && a.body.formation != null;
-                    boolean shouldFaceTarget = (inForm || armed) && distXZ <= (armed ? 28.0 : 4.2);
+                    CrowdTeams.CombatRole role = unitCombatRole(e, idx);
+                    boolean canRanged = role == CrowdTeams.CombatRole.RANGED && hasAnyRangedWeapon(e, idx);
+                    boolean canMelee = role == CrowdTeams.CombatRole.MELEE && (inForm || unitCanRetaliate(e, idx));
+                    // Combat aiming is independent of the panic bearing in the snapshot.
+                    boolean shouldFaceTarget = (canRanged && distXZ <= 28.0) || (canMelee && distXZ <= 4.2);
                     a.facingPlayer = shouldFaceTarget;
                     a.playerX = TARGET_XYZ[0];
                     a.playerZ = TARGET_XYZ[2];
-                    boolean allowClientGun = armed && (singleplayer || localPlayerId == sa.aggroTarget()
+                    boolean allowClientGun = canRanged && (singleplayer || localPlayerId == sa.aggroTarget()
                             || (isNonPlayerLivingTarget(mc, sa.aggroTarget()) && isNearestLivingPlayer(mc, sa.x(), sa.z())));
                     if (allowClientGun && distXZ <= 28.0) {
                         processGunnerAttack(e, a, idx, idx & 3, sa.aggroTarget(), distXZ, dy, tick);
-                    } else if (!armed && distXZ <= 2.65 && Math.abs(dy) <= 2.8 && tick >= a.attackCooldown) {
+                    } else if (canMelee && distXZ <= 2.65 && Math.abs(dy) <= 2.8 && tick >= a.attackCooldown) {
                         a.attackCooldown = tick + 18;
                         meleeSwing = true;
                     }
@@ -6065,28 +6227,26 @@ public final class CrowdNavigation {
         double dx = distXZ > 1e-5 ? tx / distXZ : 0.0;
         double dz = distXZ > 1e-5 ? tz / distXZ : 1.0;
         double faceYaw = distXZ > 1e-4 ? Math.atan2(dx, dz) : a.renderYaw;
-        boolean armed = gunCheckHook != null && gunCheckHook.hasGun(e, index);
-        if (armed && distXZ <= 28.0) {
-            boolean hasLos = processGunnerAttack(e, a, index, index & 3, a.aggroPlayer, distXZ, ty, tick);
+        CrowdTeams.CombatRole role = unitCombatRole(e, index);
+        if (role == CrowdTeams.CombatRole.FLEE) {
+            return panicFleeFromPlayer(mc, e, a, index, r, h, tick, time, dt);
+        }
+        if (role == CrowdTeams.CombatRole.RANGED) {
+            boolean hasWeapon = hasAnyRangedWeapon(e, index);
+            boolean hasLos = lineOfSightHook == null || lineOfSightHook.hasLos(a.x, a.y + 1.48, a.z, a.aggroPlayer);
+            if (hasWeapon && distXZ <= 28.0) {
+                processGunnerAttack(e, a, index, index & 3, a.aggroPlayer, distXZ, ty, tick);
+            }
             boolean moved;
-            if (!hasLos) {
-                if (distXZ <= 2.1) {
-                    a.trackCount = 0;
-                    a.stepMotion = false;
-                    a.fx = a.x; a.fy = a.y; a.fz = a.z;
-                    moved = true;
-                } else {
-                    moved = escapeSteer(e, a, index, r, h, dx, dz, 0.0, 2.25, time, dt);
-                }
-            } else if (distXZ < 5.5) {
-                moved = escapeSteer(e, a, index, r, h, -dx, -dz, 0.0, 1.35, time, dt);
-            } else if (distXZ <= 15.0) {
+            if (!hasLos || distXZ > 18.0) {
+                moved = escapeSteer(e, a, index, r, h, dx, dz, 0.0, 2.35, time, dt);
+            } else if (distXZ < 8.5) {
+                moved = escapeSteer(e, a, index, r, h, -dx, -dz, 0.0, 2.05, time, dt);
+            } else {
                 a.trackCount = 0;
                 a.stepMotion = false;
                 a.fx = a.x; a.fy = a.y; a.fz = a.z;
                 moved = true;
-            } else {
-                moved = escapeSteer(e, a, index, r, h, dx, dz, 0.0, 1.45, time, dt);
             }
             faceFormationMember(a, faceYaw);
             return moved;

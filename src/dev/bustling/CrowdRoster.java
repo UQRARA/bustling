@@ -18,18 +18,24 @@ final class CrowdRoster {
 
     static final class Choices {
         private final List<CrowdData.Emitter.MobWeight> models = new ArrayList<>();
+        private final List<CrowdTeams.CombatRole> roles = new ArrayList<>();
         private final List<Double> cumulative = new ArrayList<>();
         private double total;
 
         void add(CrowdData.Emitter.MobWeight model, double weight) {
+            add(model, weight, null);
+        }
+
+        void add(CrowdData.Emitter.MobWeight model, double weight, CrowdTeams.CombatRole role) {
             models.add(model);
+            roles.add(role);
             total += Math.max(0, weight);
             cumulative.add(total);
         }
 
-        CrowdData.Emitter.MobWeight pick(double roll) {
-            if (models.isEmpty()) return null;
-            if (total <= 0) return models.get(Math.min(models.size() - 1, (int)(roll * models.size())));
+        private int pickIndex(double roll) {
+            if (models.isEmpty()) return -1;
+            if (total <= 0) return Math.min(models.size() - 1, (int)(roll * models.size()));
             double value = roll * total;
             int left = 0, right = models.size() - 1;
             while (left < right) {
@@ -37,7 +43,17 @@ final class CrowdRoster {
                 if (value < cumulative.get(mid)) right = mid;
                 else left = mid + 1;
             }
-            return models.get(left);
+            return left;
+        }
+
+        CrowdData.Emitter.MobWeight pick(double roll) {
+            int idx = pickIndex(roll);
+            return idx < 0 ? null : models.get(idx);
+        }
+
+        CrowdTeams.CombatRole pickRole(double roll) {
+            int idx = pickIndex(roll);
+            return idx < 0 ? null : roles.get(idx);
         }
     }
 
@@ -67,7 +83,7 @@ final class CrowdRoster {
             }
             for (int i = 0; i < team.objects().size(); i++) {
                 var model = models.get(team.objects().get(i));
-                if (model != null) choices.add(model, team.share(i, model.weight));
+                if (model != null) choices.add(model, team.share(i, model.weight), team.role(i));
             }
         }
         if (choices.models.isEmpty()) {
@@ -119,7 +135,7 @@ final class CrowdRoster {
                     var model = models.get(team.objects().get(i));
                     if (model == null) continue;
                     grouped.add(model);
-                    choices.add(model, team.share(i, model.weight));
+                    choices.add(model, team.share(i, model.weight), team.role(i));
                 }
                 if (choices.models.isEmpty()) continue;
                 int size = team.copiesCount() * team.sizePerCopy();
@@ -208,6 +224,27 @@ final class CrowdRoster {
             if (index >= range.first && index < range.end) return range.team.mount();
         }
         return null;
+    }
+
+    /** Returns the explicit per-unit combat role configured for this actor index, or null for automatic. */
+    static CrowdTeams.CombatRole combatRole(CrowdData.Emitter row, int index) {
+        var plan = plan(row);
+        if (plan == null || plan.groupCount == 0 || row == null || row.id == null) return null;
+        long seed = row.id.hashCode() * 31L + index - 7046029254386353131L;
+        seed = (seed ^ seed >>> 30) * -4658895280553007687L;
+        seed = (seed ^ seed >>> 27) * -7723592293110705685L;
+        double roll = ((seed ^ seed >>> 31) >>> 11) * 0x1.0p-53;
+        for (var group : plan.teams) {
+            if (index >= group.first && index < group.end) {
+                return group.models == null ? null : group.models.pickRole(roll);
+            }
+        }
+        return null;
+    }
+
+    static CrowdTeams.CombatRole effectiveCombatRole(CrowdData.Emitter row, int index, boolean hasRangedWeapon) {
+        CrowdTeams.CombatRole explicit = combatRole(row, index);
+        return explicit != null ? explicit : (hasRangedWeapon ? CrowdTeams.CombatRole.RANGED : CrowdTeams.CombatRole.MELEE);
     }
 
     private static final List<CrowdData.Emitter.MobWeight> DEFAULT_MOBS = List.of(

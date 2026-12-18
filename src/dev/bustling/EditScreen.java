@@ -73,6 +73,7 @@ public final class EditScreen extends UiScreen {
     private final Set<UiValue> fixedWeights = new HashSet<>();
     private String knownGroupId;
     private final List<UiButton> rowModeFields = new ArrayList<>();
+    private final List<UiButton> rowRoleFields = new ArrayList<>();
     private final List<UiValue> rowFields = new ArrayList<>();
     private int listWidth,listHeight,listTop,previewX,previewWidth,footerY,ruleY,buttonWidth,summaryY,optionY;
     private boolean previewVisible;
@@ -387,9 +388,11 @@ public final class EditScreen extends UiScreen {
             field.lock(locked || fixedWeights.contains(field),
                     locked ? reason : openTeam == null && defaults ? tr(DEFAULT_LOCK) : tr("edit.single_weight"));
         }
-        if (!rowModeFields.isEmpty()) {
+        if (!rowModeFields.isEmpty() || !rowRoleFields.isEmpty()) {
             boolean ready = !locked && ClientCrowdStore.planningReady();
-            for (var mode : rowModeFields) mode.lock(!ready, locked ? reason : tr("planner.syncing"));
+            String msg = locked ? reason : tr("planner.syncing");
+            for (var mode : rowModeFields) mode.lock(!ready, msg);
+            for (var role : rowRoleFields) role.lock(!ready, msg);
         }
     }
 
@@ -576,6 +579,8 @@ public final class EditScreen extends UiScreen {
         fixedWeights.clear();
         for (var mode : rowModeFields) removeWidget(mode);
         rowModeFields.clear();
+        for (var role : rowRoleFields) removeWidget(role);
+        rowRoleFields.clear();
         rowEmitter = emitter();
         boundRows = page == 0 && !entityLocked() ? List.copyOf(entityRows(rowEmitter)) : List.of();
         boundKeys = boundRows.stream().map(CrowdTeams.ObjectKey::of).toList();
@@ -611,6 +616,56 @@ public final class EditScreen extends UiScreen {
             if (openTeam != null) field.colors(GROUP_LIST_FIELD);
             rowFields.add(field);
             addRenderableWidget(field);
+            if (team != null && team.byObject() && !entry.keys().isEmpty()) {
+                int unitIdx = team.objects().indexOf(entry.keys().getFirst());
+                if (unitIdx >= 0) {
+                    CrowdTeams.CombatRole eff = team.effectiveRole(unitIdx, hasRangedEquip(team.equipment()));
+                    int roleAccent = eff == CrowdTeams.CombatRole.RANGED ? 0x38BDF8
+                            : eff == CrowdTeams.CombatRole.FLEE ? 0xC084FC : 0xF59E0B;
+                    String roleTip = switch (eff) {
+                        case RANGED -> tr("combat_role.ranged_tip");
+                        case MELEE -> tr("combat_role.melee_tip");
+                        case FLEE -> tr("combat_role.flee_tip");
+                    };
+                    UiButton roleBtn = new UiButton(px(LIST_X + listWidth - 78), rowY + 1, 29, 12,
+                            JurisdictionScreen.combatRoleLabel(eff), -1, UiButton.Style.BUTTON,
+                            () -> cycleUnitCombatRole(unitIdx, eff.next()))
+                            .accent(roleAccent).tip(roleTip);
+                    rowRoleFields.add(addRenderableWidget(roleBtn));
+                }
+            }
+        }
+    }
+
+    private static boolean hasRangedEquip(CrowdLoadouts.Profile profile) {
+        if (profile == null || profile.rows() == null || profile.rows().isEmpty()) return false;
+        var mainHand = profile.rows().get(0);
+        if (mainHand == null) return false;
+        for (var choice : mainHand) {
+            if (choice == null || choice.empty() || choice.percent() <= 0) continue;
+            String id = choice.item();
+            if (choice.gun() != null || id.startsWith("tacz:")
+                    || "minecraft:bow".equals(id) || "minecraft:crossbow".equals(id) || "minecraft:trident".equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cycleUnitCombatRole(int unitIdx, CrowdTeams.CombatRole nextRole) {
+        var row = emitter();
+        var group = currentGroup();
+        if (row == null || group == null || entityLocked() || !ClientCrowdStore.planningReady()) return;
+        var old = CrowdTeams.of(row);
+        int gIdx = old.indexOf(group);
+        if (gIdx < 0) return;
+        var updatedTeam = group.withRole(unitIdx, nextRole);
+        var next = new ArrayList<>(old);
+        next.set(gIdx, updatedTeam);
+        if (saveGroups(row, old, List.copyOf(next))) {
+            openTeam = updatedTeam;
+            ToolSounds.step(true);
+            rebuildRowFields();
         }
     }
 
@@ -916,7 +971,7 @@ public final class EditScreen extends UiScreen {
         int lx = px(LIST_X);
         Integer number = duplicateNumbers.get(row.keys().getFirst());
         String suffix = number == null ? "" : " #" + number;
-        String label = UiKit.ellipsis(font, mobName(row.object()), listWidth - 74 - font.width(suffix)) + suffix;
+        String label = UiKit.ellipsis(font, mobName(row.object()), listWidth - (openTeam != null ? 106 : 74) - font.width(suffix)) + suffix;
         int labelEnd = lx + 24 + font.width(label) + 14;
         return Math.min(modeFieldX() - 6, Math.max(lx + 72, labelEnd));
     }
@@ -1258,7 +1313,7 @@ public final class EditScreen extends UiScreen {
                 UiKit.icon(gg, tier.icon, lx + 5, rowY + 1, tier.tint);
                 Integer number = duplicateNumbers.get(item.keys().getFirst());
                 String suffix = number == null ? "" : " #" + number;
-                String label = UiKit.ellipsis(font, mobName(item.object()), listWidth - 74 - font.width(suffix)) + suffix;
+                String label = UiKit.ellipsis(font, mobName(item.object()), listWidth - (openTeam != null ? 106 : 74) - font.width(suffix)) + suffix;
                 UiKit.text(gg, label, lx + 20, rowY + 3, openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
                 continue;
             }

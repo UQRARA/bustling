@@ -32,7 +32,11 @@ final class SquadPresets {
     /** Optional override used by offline unit tests so FMLPaths is not needed. */
     static volatile Path customFile;
 
-    record MobSpec(String id, double weight, String nbt, String name, Double share) {}
+    record MobSpec(String id, double weight, String nbt, String name, Double share, CrowdTeams.CombatRole role) {
+        MobSpec(String id, double weight, String nbt, String name, Double share) {
+            this(id, weight, nbt, name, share, null);
+        }
+    }
 
     record Preset(String id, String name, CrowdTeams.Mode mode, int copies, int size,
                   Double spacing, List<MobSpec> mobs, CrowdLoadouts.Profile equipment,
@@ -136,7 +140,7 @@ final class SquadPresets {
                 String nbt = m.nbt == null ? "" : m.nbt;
                 String mName = m.name == null ? "" : m.name;
                 Double sh = m.share != null && Double.isFinite(m.share) && m.share >= 0 && m.share <= 1 ? m.share : null;
-                cleanMobs.add(new MobSpec(m.id, w, nbt, mName, sh));
+                cleanMobs.add(new MobSpec(m.id, w, nbt, mName, sh, m.role));
             }
         }
         if (cleanMobs.isEmpty()) {
@@ -191,12 +195,13 @@ final class SquadPresets {
                 CrowdTeams.ObjectKey key = objs.get(i);
                 CrowdData.Emitter.MobWeight srcMob = lookup.get(key);
                 Double sh = team.shares() != null && i < team.shares().size() ? team.shares().get(i) : null;
+                CrowdTeams.CombatRole r = team.role(i);
                 if (srcMob != null) {
                     specs.add(new MobSpec(srcMob.id, srcMob.weight > 0 ? srcMob.weight : 1.0,
                             srcMob.nbt == null ? "" : srcMob.nbt,
-                            srcMob.name == null ? "" : srcMob.name, sh));
+                            srcMob.name == null ? "" : srcMob.name, sh, r));
                 } else {
-                    specs.add(new MobSpec(key.id(), 1.0, "", "", sh));
+                    specs.add(new MobSpec(key.id(), 1.0, "", "", sh, r));
                 }
             }
         }
@@ -265,7 +270,9 @@ final class SquadPresets {
                 ? new ArrayList<>() : new ArrayList<>(target.mobs);
         List<CrowdTeams.ObjectKey> assigned = new ArrayList<>(preset.mobs.size());
         List<Double> shares = new ArrayList<>(preset.mobs.size());
+        List<CrowdTeams.CombatRole> roles = new ArrayList<>(preset.mobs.size());
         boolean hasAllShares = true;
+        boolean anyRole = false;
 
         for (MobSpec spec : preset.mobs) {
             CrowdData.Emitter.MobWeight mob = new CrowdData.Emitter.MobWeight(
@@ -280,6 +287,8 @@ final class SquadPresets {
             } else {
                 hasAllShares = false;
             }
+            if (spec.role != null) anyRole = true;
+            roles.add(spec.role);
         }
         if (assigned.isEmpty()) return false;
 
@@ -323,9 +332,10 @@ final class SquadPresets {
         int size = Math.clamp(preset.size <= 0 ? CrowdTeams.DEFAULT_TEAM_SIZE : preset.size, 1, CrowdTeams.MAX_MEMBERS);
         List<Double> finalShares = hasAllShares && shares.size() == assigned.size() ? List.copyOf(shares) : null;
 
+        List<CrowdTeams.CombatRole> finalRoles = anyRole ? java.util.Collections.unmodifiableList(roles) : null;
         CrowdTeams.Team team = new CrowdTeams.Team(
                 mode, 0, List.copyOf(assigned), nextNum, nextId,
-                copies, size, finalShares, preset.equipment, preset.mount, preset.spacing);
+                copies, size, finalShares, preset.equipment, preset.mount, preset.spacing, finalRoles);
         existing.add(team);
         if (!CrowdTeams.valid(existing)) return false;
 

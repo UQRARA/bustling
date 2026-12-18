@@ -2086,7 +2086,9 @@ public final class ServerCrowdCompute {
                         && (!(le instanceof ServerPlayer sp) || !sp.isSpectator()) ? le : null;
 
                 if (attacker != null && attacker.isAlive()) {
-                    if (a.team != null) {
+                    boolean canFight = a.team != null || serverCanRetaliate(g.source, a);
+                    CrowdTeams.CombatRole serverRole = canFight ? serverUnitCombatRole(g.source, a.index) : CrowdTeams.CombatRole.FLEE;
+                    if (canFight && serverRole != CrowdTeams.CombatRole.FLEE) {
                         int squadSlot = a.index & 7;
                         double latOff = ((squadSlot & 1) == 0 ? 1.0 : -1.0) * (((squadSlot + 1) / 2)) * 0.90;
                         double rawDx = attacker.getX() - a.x, rawDz = attacker.getZ() - a.z;
@@ -2096,6 +2098,24 @@ public final class ServerCrowdCompute {
                         double dy = attacker.getY() - a.y;
                         double dist = Math.hypot(tx - a.x, tz - a.z);
                         if (rawDist <= 38.0 || attacker instanceof ServerPlayer && a.outsideSince < 0) {
+                            if (serverRole == CrowdTeams.CombatRole.RANGED) {
+                                boolean hasLos = canReachTarget(level, g, a, attacker);
+                                double aimYaw = Math.atan2(rawDx, rawDz);
+                                if (!hasLos || rawDist > 18.0) {
+                                    beginExcursion(a);
+                                    navigateActorToward(level, g, zones, a, tx, tz, 2.35, dt, spatial, false);
+                                } else if (rawDist < 8.5) {
+                                    beginExcursion(a);
+                                    double backX = a.x - (rawDx / rawDist) * 4.0;
+                                    double backZ = a.z - (rawDz / rawDist) * 4.0;
+                                    navigateActorToward(level, g, zones, a, backX, backZ, 2.1, dt, spatial, false);
+                                } else {
+                                    a.speed = 0f;
+                                }
+                                a.yaw = (float) turnTowards(a.yaw, aimYaw, 0.45);
+                                a.heading = a.yaw;
+                                continue;
+                            }
                             if (rawDist <= 2.35 && Math.abs(dy) <= 2.4 && serverTick >= a.collisionCooldown
                                     && canReachTarget(level, g, a, attacker)) {
                                 a.collisionCooldown = serverTick + 20;
@@ -2903,11 +2923,31 @@ public final class ServerCrowdCompute {
         return null;
     }
 
+    private static boolean serverHasRangedWeapon(CrowdData.Emitter row, int index) {
+        var choice = TaczProfile.choice(row, index);
+        if (choice == null || choice.empty()) return false;
+        String id = choice.item();
+        return choice.gun() != null || id.startsWith("tacz:")
+                || "minecraft:bow".equals(id) || "minecraft:crossbow".equals(id) || "minecraft:trident".equals(id);
+    }
+
+    private static CrowdTeams.CombatRole serverUnitCombatRole(CrowdData.Emitter row, int index) {
+        return CrowdRoster.effectiveCombatRole(row, index, serverHasRangedWeapon(row, index));
+    }
+
+    private static boolean serverCanRetaliate(CrowdData.Emitter row, ServerActor a) {
+        if (row == null || a == null) return false;
+        CrowdTeams.CombatRole explicit = CrowdRoster.combatRole(row, a.index);
+        if (explicit == CrowdTeams.CombatRole.FLEE) return false;
+        if (explicit == CrowdTeams.CombatRole.RANGED || explicit == CrowdTeams.CombatRole.MELEE) return true;
+        return a.team != null;
+    }
+
     private static boolean canReachTarget(ServerLevel level, ServerGroup g, ServerActor a, LivingEntity target) {
         if (target instanceof ServerPlayer p) {
             if (!combatPeer(p)) return false;
             var viewer = g.viewers.get(p.getUUID());
-            if (viewer == null || !viewer.hasActor(a.index) || p.isCreative() || p.isSpectator()) return false;
+            if (viewer == null || !viewer.hasActor(a.index) || p.isSpectator()) return false;
         }
         return level.clip(new ClipContext(new Vec3(a.x, a.y + 1.4, a.z), target.getEyePosition(),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, target)).getType() == HitResult.Type.MISS;
@@ -2960,7 +3000,7 @@ public final class ServerCrowdCompute {
             return;
         }
         // Civilians use short panic timer only; once expired they return to layout cleanly.
-        if (a.team == null) {
+        if (a.team == null && !serverCanRetaliate(group.source, a)) {
             Entity target = level.getEntity(a.aggroPlayerId);
             if (a.aggroUntil < serverTick || !(target instanceof LivingEntity living)
                     || !living.isAlive() || living.isSpectator()
@@ -3184,10 +3224,15 @@ public final class ServerCrowdCompute {
             PathBranches.exitServerScope();
         }
         if (req.isGun()) {
-            if (profile == null) return;
-            kbX = Math.clamp(kbX, -.018f, .018f);
-            kbZ = Math.clamp(kbZ, -.018f, .018f);
-            kbY = 0f;
+            if (profile == null) {
+                var row = GROUPS.get(dim + ":" + req.emitterId()).source;
+                if (!serverHasRangedWeapon(row, req.actorIndex())) return;
+                dmg = Math.clamp(dmg, 0f, 6.0f);
+            } else {
+                kbX = Math.clamp(kbX, -.018f, .018f);
+                kbZ = Math.clamp(kbZ, -.018f, .018f);
+                kbY = 0f;
+            }
         }
         if (dmg <= .01f || !le.hurt(CrowdAttribution.named(attackDamageSource(level, req.isGun(), muzzle.x, muzzle.y, muzzle.z), groupName), dmg)) return;
         if (profile != null) profile.apply(le);
@@ -3201,7 +3246,9 @@ public final class ServerCrowdCompute {
         ServerGroup group = GROUPS.get(dim + ":" + layout);
         ServerActor actor = group == null ? null : group.actors.get(index);
         return presentActor(group, actor, Math.floorDiv(level.getDayTime(), 24000L))
-                && actor.team != null && serverTick >= actor.recoverAt && actor.aggroUntil >= serverTick ? actor : null;
+                && (actor.team != null || serverCanRetaliate(group.source, actor))
+                && serverUnitCombatRole(group.source, actor.index) != CrowdTeams.CombatRole.FLEE
+                && serverTick >= actor.recoverAt && actor.aggroUntil >= serverTick ? actor : null;
     }
 
     /** Relays crowd gunfire muzzle/tracer/bullet-hole FX to other nearby players in multiplayer. */
@@ -3495,7 +3542,7 @@ public final class ServerCrowdCompute {
                 }
                 for (ServerActor nearby : candidateGroup.actors.values()) {
                     if (!presentActor(candidateGroup, nearby, worldDay)) continue;
-                    if (nearby.team != null) {
+                    if (nearby.team != null || serverCanRetaliate(candidateGroup.source, nearby)) {
                         // Armed formations rally district-wide (if inside district) or within 16m of same group.
                         double dx = nearby.x - a.x, dz = nearby.z - a.z;
                         if (!isDistrict && (Math.abs(nearby.y - a.y) > 4.0 || dx * dx + dz * dz > 256.0)) continue;

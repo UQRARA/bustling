@@ -60,6 +60,15 @@ final class CrowdEquipmentRender {
         return TaczEquipment.isGunItem(item(choice));
     }
 
+    /** Returns true when this walker carries any ranged weapon (TaCZ gun or vanilla bow/crossbow/trident). */
+    static boolean hasRangedWeapon(CrowdData.Emitter row, int member) {
+        if (hasTaczGun(row, member)) return true;
+        var choice = TaczProfile.choice(row, member);
+        if (choice == null || choice.empty()) return false;
+        String id = choice.item();
+        return "minecraft:bow".equals(id) || "minecraft:crossbow".equals(id) || "minecraft:trident".equals(id);
+    }
+
     /** Simulation and audio must not depend on a viewer's cosmetic equipment toggle. */
     static ItemStack mainHandStack(CrowdData.Emitter row, int member) {
         if (row == null) return ItemStack.EMPTY;

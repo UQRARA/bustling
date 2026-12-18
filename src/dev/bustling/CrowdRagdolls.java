@@ -333,6 +333,7 @@ public final class CrowdRagdolls {
         CrowdNavigation.targetLookupHook = CrowdRagdolls::locateCombatTarget;
         CrowdNavigation.hostileScanHook = CrowdRagdolls::nearestHostileMob;
         CrowdNavigation.gunCheckHook = CrowdEquipmentRender::hasTaczGun;
+        CrowdNavigation.rangedWeaponHook = CrowdEquipmentRender::hasRangedWeapon;
         CrowdNavigation.gunFireHook = CrowdRagdolls::onWalkerGunFire;
         CrowdNavigation.gunReloadHook = CrowdRagdolls::onWalkerGunReload;
         CrowdNavigation.lineOfSightHook = CrowdRagdolls::hasTargetLineOfSight;
@@ -1046,7 +1047,9 @@ public final class CrowdRagdolls {
         ItemStack gunStack = CrowdEquipmentRender.mainHandStack(row, actorIndex);
         TaczEquipment.GunSpec spec = TaczEquipment.queryCombatSpec(gunStack);
         TaczProfile profile = TaczProfile.lookup(row, actorIndex);
-        if (profile == null) return -1;
+        if (profile == null) {
+            return fireVanillaRanged(mc, row, actorIndex, gunStack, muzzle, targetCenter, target, living, groupName, outMagMeta);
+        }
         int rpmTicks = Math.max(1, Math.round(1200f / profile.rpm()));
         float baseDamage = isPlayerTarget ? Math.clamp(profile.damage() * .55f, 1.5f, 3.8f)
                 : Math.clamp(profile.damage() * .85f, 3f, 8f);
@@ -1165,6 +1168,62 @@ public final class CrowdRagdolls {
             }
         }
         return rpmTicks;
+    }
+
+    private static int fireVanillaRanged(Minecraft mc, CrowdData.Emitter row, int actorIndex, ItemStack stack,
+                                         Vec3 muzzle, Vec3 targetCenter, Entity target, LivingEntity living,
+                                         Component groupName, int[] outMagMeta) {
+        if (stack == null || stack.isEmpty()) return -1;
+        boolean bow = stack.is(net.minecraft.world.item.Items.BOW);
+        boolean xbow = stack.is(net.minecraft.world.item.Items.CROSSBOW);
+        boolean trident = stack.is(net.minecraft.world.item.Items.TRIDENT);
+        if (!bow && !xbow && !trident) return -1;
+        int cd = xbow ? 26 : 22;
+        if (outMagMeta != null && outMagMeta.length >= 3) {
+            outMagMeta[0] = 64;
+            outMagMeta[1] = 1;
+            outMagMeta[2] = Math.round(1200f / cd);
+        }
+        var snd = xbow ? SoundEvents.CROSSBOW_SHOOT : (trident ? SoundEvents.TRIDENT_THROW.value() : SoundEvents.ARROW_SHOOT);
+        mc.level.playLocalSound(muzzle.x, muzzle.y, muzzle.z, snd, SoundSource.NEUTRAL, 0.85f, 0.92f + RNG.nextFloat() * 0.16f, false);
+        Vec3 diff = targetCenter.subtract(muzzle);
+        double dist = Math.max(0.5, diff.length());
+        Vec3 aimDir = diff.scale(1.0 / dist);
+        // Singleplayer: launch a genuine physics Arrow with gentle arc so it flies and hits naturally
+        if (mc.getSingleplayerServer() != null) {
+            var server = mc.getSingleplayerServer();
+            var dimKey = mc.level.dimension();
+            UUID targetUid = living.getUUID();
+            double sx = muzzle.x, sy = muzzle.y, sz = muzzle.z;
+            double vx = diff.x, vy = diff.y + dist * 0.11, vz = diff.z;
+            server.execute(() -> {
+                var sl = server.getLevel(dimKey);
+                if (sl == null) return;
+                var arrow = new net.minecraft.world.entity.projectile.Arrow(net.minecraft.world.entity.EntityType.ARROW, sl);
+                arrow.setPos(sx, sy, sz);
+                arrow.shoot(vx, vy, vz, xbow ? 2.6f : 2.1f, 3.5f);
+                arrow.setBaseDamage(xbow ? 3.5 : 3.0);
+                arrow.pickup = net.minecraft.world.entity.projectile.AbstractArrow.Pickup.CREATIVE_ONLY;
+                sl.addFreshEntity(arrow);
+            });
+            return cd;
+        }
+        // Multiplayer: client visual trail + server-validated ranged strike
+        int steps = Math.clamp((int) Math.ceil(dist / 2.2), 3, 14);
+        for (int i = 1; i <= steps; i++) {
+            double t = i / (double) steps;
+            mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.CRIT,
+                    muzzle.x + diff.x * t, muzzle.y + diff.y * t, muzzle.z + diff.z * t, 0, 0, 0);
+        }
+        double hitChance = (target instanceof Player ? 0.42 : 0.65) * Math.clamp(1.15 - dist * 0.025, 0.35, 1.0);
+        if (RNG.nextDouble() < hitChance && LayoutPayloads.canSendStrike(mc) && row != null) {
+            if (!(target instanceof Player p) || (!p.isCreative() && !p.isSpectator())) {
+                LayoutPayloads.sendWalkerStrike(row.dim, row.id, actorIndex, target.getId(),
+                        xbow ? 4.0f : 3.5f, (float) (aimDir.x * 0.12), 0.02f, (float) (aimDir.z * 0.12),
+                        true, muzzle.x, muzzle.y, muzzle.z);
+            }
+        }
+        return cd;
     }
 
     static void applySyncedGunFx(LayoutPayloads.CrowdGunFxBroadcast msg) {

@@ -55,6 +55,9 @@ final class JurisdictionScreen extends UiScreen {
     private static final int FACILITY_ROW_GAP = 3;
     private static final int FORCE_CARD_H = 44;
     private static final int FORCE_CARD_GAP = 4;
+    private static final int UNIT_ROW_H = 17;
+    private static final int UNIT_ROW_GAP = 2;
+    private static final int MAX_SIZE_POOL = 12;
 
     private record Fill(List<double[]> contour, List<int[]> triangles) {}
     private record FacilityRow(CrowdData.Emitter row, boolean freeSpawn, int allocated, int weight,
@@ -63,7 +66,15 @@ final class JurisdictionScreen extends UiScreen {
     private record ForceCard(JurisdictionZones.ArmedGroupEntry entry, int teamNum, int boundCount,
                              int x, int y, int w, int h,
                              int modeX, int modeY, int modeW, int modeH,
-                             int saveX, int equipX, int minusX, int plusX, int delX, int ctrlY, int ctrlSize) {}
+                             int equipX, int sizeX, int sizeW, int ctrlY, int ctrlSize) {}
+    private record UnitRow(int unitIndex, CrowdTeams.ObjectKey key, String displayName,
+                           CrowdTeams.CombatRole effectiveRole, boolean canRemove,
+                           int x, int y, int w, int h,
+                           int roleX, int roleY, int roleW, int roleH,
+                           int delX, int delY, int delW, int delH) {}
+    private record CardContextMenu(JurisdictionZones.ArmedGroupEntry entry, int x, int y, int w, int rowH) {
+        int height() { return rowH * 4 + 4; }
+    }
 
     private final String districtId;
     private final Screen parent;
@@ -107,6 +118,17 @@ final class JurisdictionScreen extends UiScreen {
     private boolean deployToLayout;
     private int unassignedSquadCount, recognizedLayoutSquadCount;
     private final List<ForceCard> forceCards = new ArrayList<>();
+    private final List<UiValue> squadSizePool = new ArrayList<>();
+    private final List<JurisdictionZones.ArmedGroupEntry> squadSizeEntries = new ArrayList<>();
+    private CardContextMenu cardMenu;
+
+    // Tab 3: Selected Squad Model/Skin & Per-Unit Combat Role Inspector
+    private CrowdData.Emitter selectedSquadOwner;
+    private int selectedSquadTeamIndex = -1;
+    private int cardsBottom, inspectorTop, inspectorListTop, inspectorListBottom;
+    private int unitScrollOffset, unitContentHeight;
+    private int quickModelBtnY, quickSteveX, quickAlexX, quickLibX, quickBtnW, quickLibW, inspectorAddX, inspectorAddY, inspectorAddW;
+    private final List<UnitRow> unitRows = new ArrayList<>();
 
     // Interactive map & drag-drop state
     private JurisdictionZones.ArmedGroupEntry draggingGroup;
@@ -283,6 +305,23 @@ final class JurisdictionScreen extends UiScreen {
                 -1, UiButton.Style.TAB, false, false, () -> { deployToLayout = true; syncLayout(); })
                 .accent(0x38BDF8).tip(tr("jurisdiction.deploy_mode_layout_tip")));
 
+        squadSizePool.clear();
+        squadSizeEntries.clear();
+        for (int i = 0; i < MAX_SIZE_POOL; i++) {
+            final int slot = i;
+            squadSizeEntries.add(null);
+            UiValue sizeInput = new UiValue(innerX, 0, 40, 14, 1, CrowdTeams.MAX_MEMBERS, 1,
+                    () -> {
+                        var e = slot < squadSizeEntries.size() ? squadSizeEntries.get(slot) : null;
+                        if (e == null) return 1;
+                        return e.team().byObject() ? e.team().sizePerCopy() : e.team().members();
+                    },
+                    v -> onSquadSizeEdited(slot, (int) Math.round(v)),
+                    0, true).tip(tr("jurisdiction.tip_squad_size_input"));
+            sizeInput.visible = false;
+            squadSizePool.add(addRenderableWidget(sizeInput));
+        }
+
         if (!initializedView) {
             initializedView = true;
             fitDistrictView();
@@ -297,6 +336,7 @@ final class JurisdictionScreen extends UiScreen {
         scrollOffset = 0;
         draggingGroup = null;
         draggingActive = false;
+        cardMenu = null;
         deleteConfirmUntilMs = 0L;
         syncLayout();
     }
@@ -467,11 +507,104 @@ final class JurisdictionScreen extends UiScreen {
         var d = district();
         if (d == null || !ClientCrowdStore.planningReady() || minecraft == null) return;
         flushTextEdits();
+        cardMenu = null;
         ToolSounds.gear();
         minecraft.setScreen(SquadPresetScreen.openLoad(this, d, () -> {
             showNotice(tr("preset.applied_district"), 0xff6ee7b7);
             syncLayout();
         }));
+    }
+
+    private void onSquadSizeEdited(int slot, int targetSize) {
+        if (!ClientCrowdStore.planningReady() || slot < 0 || slot >= squadSizeEntries.size()) return;
+        var entry = squadSizeEntries.get(slot);
+        if (entry == null) return;
+        if (JurisdictionZones.setSquadSize(entry.source(), entry.teamIndex(), targetSize)) {
+            CrowdData.save();
+            WorldSystem.invalidate();
+            ToolSounds.step(true);
+            syncLayout();
+        }
+    }
+
+    private void selectSquad(JurisdictionZones.ArmedGroupEntry entry) {
+        if (entry == null) {
+            selectedSquadOwner = null;
+            selectedSquadTeamIndex = -1;
+        } else {
+            selectedSquadOwner = entry.source();
+            selectedSquadTeamIndex = entry.teamIndex();
+        }
+        unitScrollOffset = 0;
+    }
+
+    private JurisdictionZones.ArmedGroupEntry resolveSelectedSquad(List<JurisdictionZones.ArmedGroupEntry> forces) {
+        if (forces.isEmpty()) {
+            selectedSquadOwner = null;
+            selectedSquadTeamIndex = -1;
+            return null;
+        }
+        for (var e : forces) {
+            if (e.source() == selectedSquadOwner && e.teamIndex() == selectedSquadTeamIndex) return e;
+        }
+        var first = forces.get(0);
+        selectedSquadOwner = first.source();
+        selectedSquadTeamIndex = first.teamIndex();
+        unitScrollOffset = 0;
+        return first;
+    }
+
+    private void deleteSquadEntry(JurisdictionZones.ArmedGroupEntry entry) {
+        if (entry == null || !ClientCrowdStore.planningReady()) return;
+        var dCur = district();
+        if (entry.source() == dCur) {
+            int removedSpawns = JurisdictionZones.removeSquadAndCleanupSpawns(CrowdData.EMITTERS, dCur, entry.teamIndex());
+            if (removedSpawns >= 0) {
+                CrowdData.save();
+                WorldSystem.invalidate();
+                ToolSounds.deleted();
+                showNotice(removedSpawns > 0
+                        ? tr("jurisdiction.squad_removed_spawns", entry.label(), removedSpawns)
+                        : tr("jurisdiction.squad_removed", entry.label()), 0xfffda4af);
+                if (selectedSquadOwner == entry.source() && selectedSquadTeamIndex == entry.teamIndex()) {
+                    selectedSquadOwner = null;
+                    selectedSquadTeamIndex = -1;
+                }
+                syncLayout();
+            }
+        } else if (JurisdictionZones.removeSquad(entry.source(), entry.teamIndex())) {
+            CrowdData.save();
+            WorldSystem.invalidate();
+            ToolSounds.deleted();
+            showNotice(tr("jurisdiction.squad_removed", entry.label()), 0xfffda4af);
+            if (selectedSquadOwner == entry.source() && selectedSquadTeamIndex == entry.teamIndex()) {
+                selectedSquadOwner = null;
+                selectedSquadTeamIndex = -1;
+            }
+            syncLayout();
+        }
+    }
+
+    private void openModelPicker(JurisdictionZones.ArmedGroupEntry entry) {
+        if (entry == null || !ClientCrowdStore.planningReady() || minecraft == null) return;
+        flushTextEdits();
+        cardMenu = null;
+        ToolSounds.gear();
+        minecraft.setScreen(new SquadModelPickerScreen(this, entry.source(), entry.teamIndex(), entry.label(), () -> {
+            showNotice(tr("model_picker.updated_notice"), 0xff6ee7b7);
+            syncLayout();
+        }));
+    }
+
+    private void quickApplyDefaultModel(JurisdictionZones.ArmedGroupEntry entry, String mobId, String displayName, boolean replaceAll) {
+        if (entry == null || !ClientCrowdStore.planningReady()) return;
+        if (JurisdictionZones.applyModelToSquad(entry.source(), entry.teamIndex(), mobId, "", displayName, replaceAll)) {
+            CrowdData.save();
+            WorldSystem.invalidate();
+            ToolSounds.commit();
+            showNotice(tr(replaceAll ? "model_picker.replaced_ok" : "model_picker.added_ok", displayName), 0xff6ee7b7);
+            syncLayout();
+        }
     }
 
     private void syncLayout() {
@@ -508,7 +641,11 @@ final class JurisdictionScreen extends UiScreen {
         }
 
         int scrollTop = fc ? (listTop + 68) : listTop;
-        int viewportH = Math.max(1, listBottom - scrollTop);
+        int forcesAvail = Math.max(60, listBottom - (listTop + 68));
+        int inspectorH = Math.clamp((forcesAvail * 46) / 100, 74, 128);
+        cardsBottom = fc ? Math.max(scrollTop + 46, listBottom - inspectorH - 4) : listBottom;
+        inspectorTop = cardsBottom + 4;
+        int viewportH = Math.max(1, (fc ? cardsBottom : listBottom) - scrollTop);
         int maxScroll = Math.max(0, contentHeight - viewportH);
         scrollOffset = Math.clamp(scrollOffset, 0, maxScroll);
 
@@ -625,28 +762,91 @@ final class JurisdictionScreen extends UiScreen {
             }
         }
 
-        // Build Tab 3 armed force cards inside scrollable region below pinned toolbar
+        // Build Tab 3 armed force cards inside upper scrollable viewport + bind pooled UiValue size inputs
         forceCards.clear();
+        unitRows.clear();
+        int poolUsed = 0;
         if (fc) {
             int cardsTop = listTop + 68;
             int fy = cardsTop - scrollOffset;
-            int ctrlSz = 13;
+            int ctrlSz = 14;
+            int sizeW = 40;
             for (var entry : forces) {
                 int teamNum = JurisdictionZones.teamNumber(entry.source(), entry.team(), entry.teamIndex());
                 int bound = entry.source() == d ? JurisdictionZones.countBoundSpawns(CrowdData.EMITTERS, d, teamNum) : -1;
-                if (fy + FORCE_CARD_H >= cardsTop && fy <= listBottom) {
-                    int delX = innerX + innerW - ctrlSz - 4;
-                    int plusX = delX - ctrlSz - 2;
-                    int minusX = plusX - ctrlSz - 2;
-                    int equipX = minusX - ctrlSz - 2;
-                    int saveX = equipX - ctrlSz - 2;
+                if (fy + FORCE_CARD_H >= cardsTop && fy <= cardsBottom) {
+                    int sizeX = innerX + innerW - sizeW - 4;
+                    int equipX = sizeX - ctrlSz - 3;
                     int modeW = 34;
                     int modeX = innerX + innerW - modeW - 4;
-                    forceCards.add(new ForceCard(entry, teamNum, bound, innerX, fy, innerW, FORCE_CARD_H,
+                    int ctrlY = fy + 24;
+                    ForceCard card = new ForceCard(entry, teamNum, bound, innerX, fy, innerW, FORCE_CARD_H,
                             modeX, fy + 4, modeW, 13,
-                            saveX, equipX, minusX, plusX, delX, fy + 25, ctrlSz));
+                            equipX, sizeX, sizeW, ctrlY, ctrlSz);
+                    forceCards.add(card);
+                    if (poolUsed < squadSizePool.size() && ctrlY >= cardsTop && ctrlY + ctrlSz <= cardsBottom) {
+                        UiValue val = squadSizePool.get(poolUsed);
+                        squadSizeEntries.set(poolUsed, entry);
+                        val.setX(sizeX);
+                        val.setY(ctrlY);
+                        val.visible = true;
+                        val.lock(!ready, lock);
+                        poolUsed++;
+                    }
                 }
                 fy += FORCE_CARD_H + FORCE_CARD_GAP;
+            }
+
+            // Build bottom Model/Skin & Unit Combat Role inspector for selected squad
+            var sel = resolveSelectedSquad(forces);
+            inspectorAddW = 54;
+            inspectorAddX = innerX + innerW - inspectorAddW;
+            inspectorAddY = inspectorTop + 1;
+            inspectorListTop = inspectorTop + 17;
+            quickModelBtnY = listBottom - 16;
+            inspectorListBottom = Math.max(inspectorListTop + 16, quickModelBtnY - 3);
+            quickBtnW = Math.clamp((innerW - 6) * 26 / 100, 34, 48);
+            quickSteveX = innerX;
+            quickAlexX = quickSteveX + quickBtnW + 3;
+            quickLibX = quickAlexX + quickBtnW + 3;
+            quickLibW = Math.max(44, innerX + innerW - quickLibX);
+
+            if (sel != null && sel.team().byObject()) {
+                var objs = sel.team().objects();
+                unitContentHeight = objs.size() * (UNIT_ROW_H + UNIT_ROW_GAP) + 2;
+                int unitViewH = Math.max(1, inspectorListBottom - inspectorListTop);
+                unitScrollOffset = Math.clamp(unitScrollOffset, 0, Math.max(0, unitContentHeight - unitViewH));
+                boolean teamHasRanged = hasRangedEquip(sel.team().equipment());
+                boolean canRemove = objs.size() > 1;
+                int uy = inspectorListTop + 1 - unitScrollOffset;
+                int roleW = 30, delW = 13;
+                for (int u = 0; u < objs.size(); u++) {
+                    if (uy + UNIT_ROW_H >= inspectorListTop && uy <= inspectorListBottom) {
+                        CrowdTeams.ObjectKey key = objs.get(u);
+                        CrowdData.Emitter.MobWeight mw = JurisdictionZones.resolveSquadUnit(sel.source(), key);
+                        String unitName = mw != null ? EditScreen.mobName(mw) : MobLibrary.displayNameOf(key.id());
+                        CrowdTeams.CombatRole effRole = sel.team().effectiveRole(u, teamHasRanged);
+                        int delX = innerX + innerW - delW - 2;
+                        int roleX = canRemove ? (delX - roleW - 2) : (innerX + innerW - roleW - 2);
+                        unitRows.add(new UnitRow(u, key, unitName, effRole, canRemove,
+                                innerX, uy, innerW, UNIT_ROW_H,
+                                roleX, uy + 1, roleW, UNIT_ROW_H - 2,
+                                delX, uy + 1, delW, UNIT_ROW_H - 2));
+                    }
+                    uy += UNIT_ROW_H + UNIT_ROW_GAP;
+                }
+            } else {
+                unitContentHeight = 0;
+                unitScrollOffset = 0;
+            }
+        }
+        for (int i = poolUsed; i < squadSizePool.size(); i++) {
+            UiValue val = squadSizePool.get(i);
+            val.visible = false;
+            squadSizeEntries.set(i, null);
+            if (getFocused() == val) {
+                cancelFocusedValue();
+                setFocused(null);
             }
         }
     }
@@ -673,6 +873,10 @@ final class JurisdictionScreen extends UiScreen {
     }
 
     @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && cardMenu != null) {
+            cardMenu = null;
+            return true;
+        }
         if (getFocused() instanceof EditBox box && box.isFocused()) {
             if (keyCode == GLFW.GLFW_KEY_ESCAPE || keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 flushTextEdits();
@@ -812,8 +1016,18 @@ final class JurisdictionScreen extends UiScreen {
             }
         }
         if (overSidebar(x, y)) {
+            cardMenu = null;
+            if (activeTab == Tab.FORCES && y >= inspectorTop) {
+                int maxUnitScroll = Math.max(0, unitContentHeight - Math.max(1, inspectorListBottom - inspectorListTop));
+                if (maxUnitScroll > 0) {
+                    unitScrollOffset = Math.clamp(unitScrollOffset - (int) Math.round(vertical * 18), 0, maxUnitScroll);
+                    syncLayout();
+                }
+                return true;
+            }
             int scrollTop = activeTab == Tab.FORCES ? (listTop + 68) : listTop;
-            int maxScroll = Math.max(0, contentHeight - Math.max(1, listBottom - scrollTop));
+            int scrollBottom = activeTab == Tab.FORCES ? cardsBottom : listBottom;
+            int maxScroll = Math.max(0, contentHeight - Math.max(1, scrollBottom - scrollTop));
             if (maxScroll > 0) {
                 scrollOffset = Math.clamp(scrollOffset - (int) Math.round(vertical * 22), 0, maxScroll);
                 commitOrBlurInputs();
@@ -832,10 +1046,44 @@ final class JurisdictionScreen extends UiScreen {
     }
 
     @Override public boolean mouseClicked(double x, double y, int button) {
+        // Context menu intercepts clicks BEFORE anything underneath it
+        if (cardMenu != null) {
+            CardContextMenu m = cardMenu;
+            cardMenu = null;
+            if (inRect(x, y, m.x, m.y, m.w, m.height())) {
+                if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                    int idx = (int) ((y - (m.y + 2)) / m.rowH);
+                    handleCardMenuAction(m.entry, idx);
+                }
+                return true;
+            }
+            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+                // Allow right-clicking another card directly to move the menu
+            } else {
+                return true;
+            }
+        }
+
         // Dispatch to standard widgets (UiValue, EditBox, UiButton) FIRST so direct typing & clicks always work!
         if (super.mouseClicked(x, y, button)) return true;
 
         commitOrBlurInputs();
+
+        // Right-click on any ForceCard opens the context menu (Edit / Equip / Save Preset / Delete)
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && activeTab == Tab.FORCES
+                && overSidebar(x, y) && y >= listTop + 68 && y <= cardsBottom) {
+            for (var card : forceCards) {
+                if (!inRect(x, y, card.x, card.y, card.w, card.h)) continue;
+                selectSquad(card.entry);
+                int mw = 114, rowH = 16, mh = rowH * 4 + 4;
+                int mx = Math.clamp((int) Math.round(x), 4, Math.max(4, width - mw - 4));
+                int my = Math.clamp((int) Math.round(y), 4, Math.max(4, height - mh - 4));
+                cardMenu = new CardContextMenu(card.entry, mx, my, mw, rowH);
+                ToolSounds.step(true);
+                syncLayout();
+                return true;
+            }
+        }
 
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && overSidebar(x, y)) {
             if (activeTab == Tab.POPULATION && ClientCrowdStore.planningReady()) {
@@ -864,9 +1112,10 @@ final class JurisdictionScreen extends UiScreen {
                     return true;
                 }
             }
-            if (activeTab == Tab.FORCES && y >= listTop + 68) {
+            if (activeTab == Tab.FORCES && y >= listTop + 68 && y <= cardsBottom) {
                 for (var card : forceCards) {
                     if (!inRect(x, y, card.x, card.y, card.w, card.h)) continue;
+                    selectSquad(card.entry);
                     if (ClientCrowdStore.planningReady()) {
                         if (inRect(x, y, card.modeX, card.modeY, card.modeW, card.modeH)) {
                             if (JurisdictionZones.cycleSquadMode(card.entry.source(), card.entry.teamIndex())) {
@@ -874,15 +1123,6 @@ final class JurisdictionScreen extends UiScreen {
                                 WorldSystem.invalidate();
                                 ToolSounds.step(true);
                                 syncLayout();
-                            }
-                            return true;
-                        }
-                        if (inRect(x, y, card.saveX, card.ctrlY, card.ctrlSize, card.ctrlSize)) {
-                            flushTextEdits();
-                            ToolSounds.gear();
-                            if (minecraft != null) {
-                                minecraft.setScreen(SquadPresetScreen.openSave(this, card.entry.source(), card.entry.team(),
-                                        card.entry.label(), () -> showNotice(tr("preset.saved_short"), 0xff6ee7b7)));
                             }
                             return true;
                         }
@@ -894,52 +1134,56 @@ final class JurisdictionScreen extends UiScreen {
                             }
                             return true;
                         }
-                        if (inRect(x, y, card.minusX, card.ctrlY, card.ctrlSize, card.ctrlSize)) {
-                            if (JurisdictionZones.adjustSquadSize(card.entry.source(), card.entry.teamIndex(), -1)) {
-                                CrowdData.save();
-                                WorldSystem.invalidate();
-                                ToolSounds.step(true);
-                                syncLayout();
-                            }
-                            return true;
-                        }
-                        if (inRect(x, y, card.plusX, card.ctrlY, card.ctrlSize, card.ctrlSize)) {
-                            if (JurisdictionZones.adjustSquadSize(card.entry.source(), card.entry.teamIndex(), +1)) {
-                                CrowdData.save();
-                                WorldSystem.invalidate();
-                                ToolSounds.step(true);
-                                syncLayout();
-                            }
-                            return true;
-                        }
-                        if (inRect(x, y, card.delX, card.ctrlY, card.ctrlSize, card.ctrlSize)) {
-                            var dCur = district();
-                            if (card.entry.source() == dCur) {
-                                int removedSpawns = JurisdictionZones.removeSquadAndCleanupSpawns(CrowdData.EMITTERS, dCur, card.entry.teamIndex());
-                                if (removedSpawns >= 0) {
-                                    CrowdData.save();
-                                    WorldSystem.invalidate();
-                                    ToolSounds.deleted();
-                                    showNotice(removedSpawns > 0
-                                            ? tr("jurisdiction.squad_removed_spawns", card.entry.label(), removedSpawns)
-                                            : tr("jurisdiction.squad_removed", card.entry.label()), 0xfffda4af);
-                                    syncLayout();
-                                }
-                            } else if (JurisdictionZones.removeSquad(card.entry.source(), card.entry.teamIndex())) {
-                                CrowdData.save();
-                                WorldSystem.invalidate();
-                                ToolSounds.deleted();
-                                showNotice(tr("jurisdiction.squad_removed", card.entry.label()), 0xfffda4af);
-                                syncLayout();
-                            }
-                            return true;
-                        }
                     }
                     draggingGroup = card.entry;
                     dragStartX = x;
                     dragStartY = y;
                     draggingActive = false;
+                    syncLayout();
                     return true;
+                }
+            }
+            if (activeTab == Tab.FORCES && y >= inspectorTop && ClientCrowdStore.planningReady()) {
+                var dCur = district();
+                var forces = dCur == null ? List.<JurisdictionZones.ArmedGroupEntry>of() : JurisdictionZones.collectArmedGroups(CrowdData.EMITTERS, dCur);
+                var sel = resolveSelectedSquad(forces);
+                if (sel != null) {
+                    if (inRect(x, y, inspectorAddX, inspectorAddY, inspectorAddW, 14)
+                            || inRect(x, y, quickLibX, quickModelBtnY, quickLibW, 15)) {
+                        openModelPicker(sel);
+                        return true;
+                    }
+                    if (inRect(x, y, quickSteveX, quickModelBtnY, quickBtnW, 15)) {
+                        quickApplyDefaultModel(sel, "bustling:steve", "Steve", !Screen.hasShiftDown());
+                        return true;
+                    }
+                    if (inRect(x, y, quickAlexX, quickModelBtnY, quickBtnW, 15)) {
+                        quickApplyDefaultModel(sel, "bustling:alex", "Alex", !Screen.hasShiftDown());
+                        return true;
+                    }
+                    if (y >= inspectorListTop && y <= inspectorListBottom) {
+                        for (var u : unitRows) {
+                            if (inRect(x, y, u.roleX, u.roleY, u.roleW, u.roleH)) {
+                                CrowdTeams.CombatRole next = u.effectiveRole.next();
+                                if (JurisdictionZones.setSquadUnitRole(sel.source(), sel.teamIndex(), u.unitIndex, next)) {
+                                    CrowdData.save();
+                                    WorldSystem.invalidate();
+                                    ToolSounds.step(true);
+                                    syncLayout();
+                                }
+                                return true;
+                            }
+                            if (u.canRemove && inRect(x, y, u.delX, u.delY, u.delW, u.delH)) {
+                                if (JurisdictionZones.removeUnitFromSquad(sel.source(), sel.teamIndex(), u.unitIndex)) {
+                                    CrowdData.save();
+                                    WorldSystem.invalidate();
+                                    ToolSounds.deleted();
+                                    syncLayout();
+                                }
+                                return true;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -968,6 +1212,67 @@ final class JurisdictionScreen extends UiScreen {
             }
         }
         return false;
+    }
+
+    private void handleCardMenuAction(JurisdictionZones.ArmedGroupEntry entry, int actionIndex) {
+        if (entry == null) return;
+        switch (actionIndex) {
+            case 0 -> {
+                selectSquad(entry);
+                openModelPicker(entry);
+            }
+            case 1 -> {
+                if (!ClientCrowdStore.planningReady() || minecraft == null) return;
+                flushTextEdits();
+                ToolSounds.gear();
+                minecraft.setScreen(new CrowdEquipmentScreen(this, entry.source(), entry.team(), entry.label()));
+            }
+            case 2 -> {
+                if (!ClientCrowdStore.planningReady() || minecraft == null) return;
+                flushTextEdits();
+                ToolSounds.gear();
+                minecraft.setScreen(SquadPresetScreen.openSave(this, entry.source(), entry.team(),
+                        entry.label(), () -> showNotice(tr("preset.saved_short"), 0xff6ee7b7)));
+            }
+            case 3 -> deleteSquadEntry(entry);
+            default -> {}
+        }
+    }
+
+    private static boolean hasRangedEquip(CrowdLoadouts.Profile profile) {
+        if (profile == null || profile.rows() == null || profile.rows().isEmpty()) return false;
+        var mainHand = profile.rows().get(0);
+        if (mainHand == null) return false;
+        for (var choice : mainHand) {
+            if (choice == null || choice.empty() || choice.percent() <= 0) continue;
+            String id = choice.item();
+            if (choice.gun() != null || id.startsWith("tacz:")
+                    || "minecraft:bow".equals(id) || "minecraft:crossbow".equals(id) || "minecraft:trident".equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String combatRoleLabel(CrowdTeams.CombatRole role) {
+        if (role == null) return tr("combat_role.melee");
+        return switch (role) {
+            case RANGED -> tr("combat_role.ranged");
+            case MELEE -> tr("combat_role.melee");
+            case FLEE -> tr("combat_role.flee");
+        };
+    }
+
+    static int combatRoleBg(CrowdTeams.CombatRole role, boolean hovered) {
+        if (role == CrowdTeams.CombatRole.RANGED) return hovered ? 0xff1c4a63 : 0xff123245;
+        if (role == CrowdTeams.CombatRole.FLEE) return hovered ? 0xff4c2970 : 0xff311a4a;
+        return hovered ? 0xff593d18 : 0xff3d2a10;
+    }
+
+    static int combatRoleFg(CrowdTeams.CombatRole role) {
+        if (role == CrowdTeams.CombatRole.RANGED) return 0xff7dd3fc;
+        if (role == CrowdTeams.CombatRole.FLEE) return 0xffd8b4fe;
+        return 0xfffcd34d;
     }
 
     private void adjustFacilityWeight(FacilityRow r, int delta) {
@@ -1310,7 +1615,8 @@ final class JurisdictionScreen extends UiScreen {
             drawForcesHeader(g, armedSpawns, innerX, innerW);
         }
         int scissorTop = activeTab == Tab.FORCES ? (listTop + 68) : listTop;
-        g.enableScissor(sideX + 1, scissorTop, sideX + sideW - 1, listBottom);
+        int scissorBottom = activeTab == Tab.FORCES ? cardsBottom : listBottom;
+        g.enableScissor(sideX + 1, scissorTop, sideX + sideW - 1, scissorBottom);
         try {
             if (activeTab == Tab.OVERVIEW) {
                 drawOverviewTab(g, d, layouts, freeSpawns, armedSpawns, innerX, innerW, labelW);
@@ -1323,14 +1629,18 @@ final class JurisdictionScreen extends UiScreen {
             g.disableScissor();
         }
 
-        // Scrollbar thumb
-        int viewportH = Math.max(1, listBottom - scissorTop);
+        // Scrollbar thumb for main sidebar list
+        int viewportH = Math.max(1, scissorBottom - scissorTop);
         int maxScroll = Math.max(0, contentHeight - viewportH);
         if (maxScroll > 0) {
             int trackH = Math.max(10, viewportH - 4);
             int thumbH = Math.max(20, (int) ((long) trackH * viewportH / Math.max(1, contentHeight)));
             int thumbY = scissorTop + 2 + (int) ((long) (trackH - thumbH) * scrollOffset / maxScroll);
             g.fill(sideX + sideW - 3, thumbY, sideX + sideW - 1, thumbY + thumbH, 0x99000000 | activeTab.color);
+        }
+
+        if (activeTab == Tab.FORCES) {
+            drawSquadInspector(g, d, innerX, innerW, mouseX, mouseY);
         }
     }
 
@@ -1443,22 +1753,24 @@ final class JurisdictionScreen extends UiScreen {
         }
         for (var card : forceCards) {
             boolean isReserve = card.entry.source() == d;
-            boolean hovered = inRect(mouseX, mouseY, card.x, card.y, card.w, card.h);
+            boolean isSelected = card.entry.source() == selectedSquadOwner && card.entry.teamIndex() == selectedSquadTeamIndex;
+            boolean hovered = cardMenu == null && inRect(mouseX, mouseY, card.x, card.y, card.w, card.h);
             boolean draggingThis = draggingActive && draggingGroup == card.entry;
-            int bg = draggingThis ? 0xff362e1e : hovered ? 0xff1f2f41 : 0xff192634;
-            int bar = isReserve ? (card.boundCount > 0 ? 0xfff59e0b : 0xffc084fc)
+            int bg = draggingThis ? 0xff362e1e : isSelected ? 0xff223449 : hovered ? 0xff1f2f41 : 0xff192634;
+            int bar = isSelected ? 0xfffbbf24
+                    : isReserve ? (card.boundCount > 0 ? 0xfff59e0b : 0xffc084fc)
                     : (card.entry.armed() ? 0xfff59e0b : 0xff38bdf8);
             g.fill(card.x, card.y, card.x + card.w, card.y + card.h, bg);
             g.fill(card.x, card.y, card.x + 3, card.y + card.h, bar);
-            g.fill(card.x, card.y + card.h - 1, card.x + card.w, card.y + card.h, 0xff26374a);
+            g.fill(card.x, card.y + card.h - 1, card.x + card.w, card.y + card.h, isSelected ? 0x88fbbf24 : 0xff26374a);
 
             g.drawString(font, "⋮", card.x + 5, card.y + 6, 0xff64748b, false);
 
             int titleW = Math.max(40, card.modeX - (card.x + 14));
-            String title = card.entry.label() + " · " + card.entry.members() + "人";
+            String title = card.entry.label();
             g.drawString(font, UiKit.ellipsis(font, title, titleW), card.x + 12, card.y + 6, 0xfff8fafc, false);
 
-            boolean modeHov = inRect(mouseX, mouseY, card.modeX, card.modeY, card.modeW, card.modeH);
+            boolean modeHov = cardMenu == null && inRect(mouseX, mouseY, card.modeX, card.modeY, card.modeW, card.modeH);
             g.fill(card.modeX, card.modeY, card.modeX + card.modeW, card.modeY + card.modeH, modeHov ? 0xff334963 : 0xff243548);
             String mTxt = modeLabel(card.entry.team().mode());
             g.drawString(font, mTxt, card.modeX + (card.modeW - font.width(mTxt)) / 2, card.modeY + 3, 0xfffef08a, false);
@@ -1479,20 +1791,87 @@ final class JurisdictionScreen extends UiScreen {
                 locBg = card.entry.armed() ? 0xff2d2514 : 0xff1d2d3e;
                 locFg = card.entry.armed() ? 0xfffcd34d : 0xff93c5fd;
             }
-            int maxLocW = Math.max(28, card.saveX - (card.x + 13));
+            int maxLocW = Math.max(28, card.equipX - (card.x + 13));
             String elLoc = UiKit.ellipsis(font, loc, maxLocW - 6);
             int locW = font.width(elLoc) + 6;
             g.fill(card.x + 11, card.y + 25, card.x + 11 + locW, card.y + 38, locBg);
             g.drawString(font, elLoc, card.x + 14, card.y + 28, locFg, false);
 
-            drawMiniBtn(g, card.saveX, card.ctrlY, card.ctrlSize, "★", inRect(mouseX, mouseY, card.saveX, card.ctrlY, card.ctrlSize, card.ctrlSize), 0xff6ee7b7);
-            boolean eqHov = inRect(mouseX, mouseY, card.equipX, card.ctrlY, card.ctrlSize, card.ctrlSize);
+            boolean eqHov = cardMenu == null && inRect(mouseX, mouseY, card.equipX, card.ctrlY, card.ctrlSize, card.ctrlSize);
             g.fill(card.equipX, card.ctrlY, card.equipX + card.ctrlSize, card.ctrlY + card.ctrlSize, eqHov ? 0xff3b4f68 : 0xff263648);
             UiKit.icon(g, UiIcons.EQUIPMENT, card.equipX + (card.ctrlSize - 12) / 2, card.ctrlY + (card.ctrlSize - 12) / 2, eqHov ? 0xfde68a : 0x93c5fd);
-            drawMiniBtn(g, card.minusX, card.ctrlY, card.ctrlSize, "-", inRect(mouseX, mouseY, card.minusX, card.ctrlY, card.ctrlSize, card.ctrlSize), 0xffcbd5e1);
-            drawMiniBtn(g, card.plusX, card.ctrlY, card.ctrlSize, "+", inRect(mouseX, mouseY, card.plusX, card.ctrlY, card.ctrlSize, card.ctrlSize), 0xff6ee7b7);
-            drawMiniBtn(g, card.delX, card.ctrlY, card.ctrlSize, "×", inRect(mouseX, mouseY, card.delX, card.ctrlY, card.ctrlSize, card.ctrlSize), 0xfffca5a5);
         }
+    }
+
+    private void drawSquadInspector(GuiGraphics g, CrowdData.Emitter d, int innerX, int innerW, int mouseX, int mouseY) {
+        g.fill(innerX, inspectorTop - 2, innerX + innerW, inspectorTop - 1, 0x77f59e0b);
+        var forces = JurisdictionZones.collectArmedGroups(CrowdData.EMITTERS, d);
+        var sel = resolveSelectedSquad(forces);
+        String header = sel == null
+                ? tr("jurisdiction.inspector_empty")
+                : tr("jurisdiction.inspector_header", sel.label());
+        g.drawString(font, UiKit.ellipsis(font, header, Math.max(36, inspectorAddX - innerX - 4)),
+                innerX, inspectorTop + 4, 0xfffde68a, false);
+
+        if (sel == null) return;
+
+        boolean addHov = cardMenu == null && inRect(mouseX, mouseY, inspectorAddX, inspectorAddY, inspectorAddW, 14);
+        g.fill(inspectorAddX, inspectorAddY, inspectorAddX + inspectorAddW, inspectorAddY + 14, addHov ? 0xff255269 : 0xff193a4d);
+        String addTxt = tr("jurisdiction.inspector_pick_model");
+        g.drawString(font, UiKit.ellipsis(font, addTxt, inspectorAddW - 4),
+                inspectorAddX + (inspectorAddW - Math.min(inspectorAddW - 4, font.width(addTxt))) / 2,
+                inspectorAddY + 3, 0xffbae6fd, false);
+
+        g.fill(innerX, inspectorListTop, innerX + innerW, inspectorListBottom, 0xff111a24);
+        g.enableScissor(innerX, inspectorListTop, innerX + innerW, inspectorListBottom);
+        try {
+            if (unitRows.isEmpty()) {
+                g.drawString(font, UiKit.ellipsis(font, tr("jurisdiction.inspector_legacy_squad"), innerW - 8),
+                        innerX + 4, inspectorListTop + 4, UiTheme.muted, false);
+            } else {
+                for (var u : unitRows) {
+                    boolean rowHov = cardMenu == null && inRect(mouseX, mouseY, u.x, u.y, u.w, u.h);
+                    g.fill(u.x + 1, u.y, u.x + u.w - 1, u.y + u.h, rowHov ? 0xff1e2f42 : 0xff172331);
+                    int nameMax = Math.max(24, u.roleX - (u.x + 6));
+                    g.drawString(font, UiKit.ellipsis(font, u.displayName, nameMax), u.x + 4, u.y + 4, 0xffe2e8f0, false);
+
+                    boolean roleHov = cardMenu == null && inRect(mouseX, mouseY, u.roleX, u.roleY, u.roleW, u.roleH);
+                    g.fill(u.roleX, u.roleY, u.roleX + u.roleW, u.roleY + u.roleH, combatRoleBg(u.effectiveRole, roleHov));
+                    String rTxt = combatRoleLabel(u.effectiveRole);
+                    g.drawString(font, rTxt, u.roleX + (u.roleW - font.width(rTxt)) / 2, u.roleY + 3, combatRoleFg(u.effectiveRole), false);
+
+                    if (u.canRemove) {
+                        boolean delHov = cardMenu == null && inRect(mouseX, mouseY, u.delX, u.delY, u.delW, u.delH);
+                        drawMiniBtn(g, u.delX, u.delY, u.delW, "×", delHov, 0xfffca5a5);
+                    }
+                }
+            }
+        } finally {
+            g.disableScissor();
+        }
+
+        int maxUnitScroll = Math.max(0, unitContentHeight - Math.max(1, inspectorListBottom - inspectorListTop));
+        if (maxUnitScroll > 0) {
+            int trackH = Math.max(8, inspectorListBottom - inspectorListTop - 2);
+            int thumbH = Math.max(12, (int) ((long) trackH * (inspectorListBottom - inspectorListTop) / Math.max(1, unitContentHeight)));
+            int thumbY = inspectorListTop + 1 + (int) ((long) (trackH - thumbH) * unitScrollOffset / maxUnitScroll);
+            g.fill(innerX + innerW - 2, thumbY, innerX + innerW, thumbY + thumbH, 0x9938bdf8);
+        }
+
+        // Quick Model / Skin 1-click bar
+        drawQuickPill(g, quickSteveX, quickModelBtnY, quickBtnW, 15, "Steve",
+                cardMenu == null && inRect(mouseX, mouseY, quickSteveX, quickModelBtnY, quickBtnW, 15), 0xff1e354a, 0xff284863, 0xffbae6fd);
+        drawQuickPill(g, quickAlexX, quickModelBtnY, quickBtnW, 15, "Alex",
+                cardMenu == null && inRect(mouseX, mouseY, quickAlexX, quickModelBtnY, quickBtnW, 15), 0xff1e354a, 0xff284863, 0xffbae6fd);
+        drawQuickPill(g, quickLibX, quickModelBtnY, quickLibW, 15, tr("jurisdiction.inspector_skin_lib"),
+                cardMenu == null && inRect(mouseX, mouseY, quickLibX, quickModelBtnY, quickLibW, 15), 0xff1b3f33, 0xff245947, 0xffa7f3d0);
+    }
+
+    private void drawQuickPill(GuiGraphics g, int x, int y, int w, int h, String label, boolean hovered,
+                               int bg, int hovBg, int fg) {
+        g.fill(x, y, x + w, y + h, hovered ? hovBg : bg);
+        String el = UiKit.ellipsis(font, label, Math.max(10, w - 6));
+        g.drawString(font, el, x + (w - font.width(el)) / 2, y + (h - 7) / 2, fg, false);
     }
 
     private void drawMiniBtn(GuiGraphics g, int x, int y, int sz, String label, boolean hovered, int fg) {
@@ -1533,6 +1912,32 @@ final class JurisdictionScreen extends UiScreen {
                 g.pose().popPose();
             }
         }
+        if (cardMenu != null) {
+            g.flush();
+            g.pose().pushPose();
+            try {
+                g.pose().translate(0, 0, 380);
+                int mx = cardMenu.x, my = cardMenu.y, mw = cardMenu.w, rh = cardMenu.rowH, mh = cardMenu.height();
+                g.fill(mx - 1, my - 1, mx + mw + 1, my + mh + 1, 0xff3b526b);
+                g.fill(mx, my, mx + mw, my + mh, 0xf4101924);
+                String[] labels = {
+                        tr("jurisdiction.ctx_edit_model"),
+                        tr("jurisdiction.ctx_edit_equip"),
+                        tr("jurisdiction.ctx_save_preset"),
+                        tr("jurisdiction.ctx_delete_squad")
+                };
+                int[] colors = { 0xffbae6fd, 0xfffde68a, 0xff6ee7b7, 0xfffca5a5 };
+                for (int i = 0; i < labels.length; i++) {
+                    int ry = my + 2 + i * rh;
+                    boolean hov = inRect(mouseX, mouseY, mx + 1, ry, mw - 2, rh);
+                    if (hov) g.fill(mx + 1, ry, mx + mw - 1, ry + rh, i == 3 ? 0xff4c1d24 : 0xff22364d);
+                    if (i == 3) g.fill(mx + 4, ry, mx + mw - 4, ry + 1, 0x44f43f5e);
+                    g.drawString(font, UiKit.ellipsis(font, labels[i], mw - 10), mx + 6, ry + 4, colors[i], false);
+                }
+            } finally {
+                g.pose().popPose();
+            }
+        }
     }
 
     private String hoverSidebarTip(int mx, int my) {
@@ -1543,15 +1948,37 @@ final class JurisdictionScreen extends UiScreen {
                 if (inRect(mx, my, r.minusX, r.btnY, r.btnSize, r.btnSize)) return tr("jurisdiction.tip_weight_minus");
                 if (inRect(mx, my, r.plusX, r.btnY, r.btnSize, r.btnSize)) return tr("jurisdiction.tip_weight_plus");
             }
-        } else if (activeTab == Tab.FORCES && my >= listTop + 68) {
-            for (var card : forceCards) {
-                if (!inRect(mx, my, card.x, card.y, card.w, card.h)) continue;
-                if (inRect(mx, my, card.modeX, card.modeY, card.modeW, card.modeH)) return tr("jurisdiction.tip_cycle_mode");
-                if (inRect(mx, my, card.saveX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("preset.save_group_tip");
-                if (inRect(mx, my, card.equipX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_edit_equip");
-                if (inRect(mx, my, card.minusX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_squad_minus");
-                if (inRect(mx, my, card.plusX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_squad_plus");
-                if (inRect(mx, my, card.delX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_squad_delete");
+        } else if (activeTab == Tab.FORCES && cardMenu == null) {
+            if (my >= listTop + 68 && my <= cardsBottom) {
+                for (var card : forceCards) {
+                    if (!inRect(mx, my, card.x, card.y, card.w, card.h)) continue;
+                    if (inRect(mx, my, card.modeX, card.modeY, card.modeW, card.modeH)) return tr("jurisdiction.tip_cycle_mode");
+                    if (inRect(mx, my, card.equipX, card.ctrlY, card.ctrlSize, card.ctrlSize)) return tr("jurisdiction.tip_edit_equip");
+                    if (!inRect(mx, my, card.sizeX, card.ctrlY, card.sizeW, card.ctrlSize)) return tr("jurisdiction.tip_card_right_click");
+                }
+            } else if (my >= inspectorTop) {
+                if (inRect(mx, my, quickSteveX, quickModelBtnY, quickBtnW, 15)
+                        || inRect(mx, my, quickAlexX, quickModelBtnY, quickBtnW, 15)) {
+                    return tr("jurisdiction.tip_quick_default_model");
+                }
+                if (inRect(mx, my, inspectorAddX, inspectorAddY, inspectorAddW, 14)
+                        || inRect(mx, my, quickLibX, quickModelBtnY, quickLibW, 15)) {
+                    return tr("jurisdiction.tip_open_model_picker");
+                }
+                if (my >= inspectorListTop && my <= inspectorListBottom) {
+                    for (var u : unitRows) {
+                        if (inRect(mx, my, u.roleX, u.roleY, u.roleW, u.roleH)) {
+                            return switch (u.effectiveRole) {
+                                case RANGED -> tr("combat_role.ranged_tip");
+                                case MELEE -> tr("combat_role.melee_tip");
+                                case FLEE -> tr("combat_role.flee_tip");
+                            };
+                        }
+                        if (u.canRemove && inRect(mx, my, u.delX, u.delY, u.delW, u.delH)) {
+                            return tr("jurisdiction.tip_remove_unit");
+                        }
+                    }
+                }
             }
         }
         return null;
