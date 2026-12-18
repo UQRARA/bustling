@@ -95,7 +95,7 @@ public final class ToolModels {
             };
             case OBJECT -> OBJECT;
             case COPY -> CopyTool.hasClipboard() ? COPIED : COPY;
-            case SETTINGS -> SETTINGS;
+            case SETTINGS, DISTRICT -> SETTINGS;
             case DEVICE -> DEVICE;
             case POINT -> POINT;
         };

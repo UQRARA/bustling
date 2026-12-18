@@ -11,7 +11,8 @@ import java.util.WeakHashMap;
 final class CrowdRoster {
     static volatile java.util.function.Predicate<String> clientCompatDisabled = id -> false;
     record TeamRange(CrowdTeams.Team team, int first, int end, Choices models) {}
-    private record Plan(long revision, List<CrowdTeams.Team> sourceTeams, List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
+    private record Plan(long revision, List<CrowdTeams.Team> sourceTeams, String sourceTarget, int sourceCount,
+                        List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
     private static final Map<CrowdData.Emitter, Plan> cache = new WeakHashMap<>();
     private static final Map<CrowdData.Emitter, Plan> serverCache = new WeakHashMap<>();
 
@@ -42,10 +43,54 @@ final class CrowdRoster {
 
     private CrowdRoster() {}
 
+    private static Plan planDistrictArmedSpawn(CrowdData.Emitter spawnPoint, long revision,
+                                               Map<CrowdData.Emitter, Plan> map) {
+        var rows = PathBranches.activeEmitters();
+        CrowdData.Emitter district = JurisdictionZones.districtArmedDistrict(rows, spawnPoint);
+        CrowdTeams.Team team = district == null ? null : JurisdictionZones.districtArmedTeam(rows, spawnPoint);
+        if (district == null || team == null) return null;
+        int copies = Math.max(1, InfoPoints.spawnCount(spawnPoint));
+        var previous = map.get(spawnPoint);
+        if (previous != null && previous.revision == revision && previous.sourceTeams == district.teams
+                && java.util.Objects.equals(previous.sourceTarget, spawnPoint.spawnTarget)
+                && previous.sourceCount == copies) {
+            return previous;
+        }
+        var choices = new Choices();
+        if (team.byObject()) {
+            var models = new HashMap<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight>();
+            for (var model : mobRows(district)) models.put(CrowdTeams.ObjectKey.of(model), model);
+            for (int i = 0; i < team.objects().size(); i++) {
+                var model = models.get(team.objects().get(i));
+                if (model != null) choices.add(model, team.share(i, model.weight));
+            }
+        }
+        if (choices.models.isEmpty()) {
+            for (var m : DEFAULT_MOBS) choices.add(m, m.weight);
+        }
+        int perCopy = team.byObject() ? Math.max(1, team.sizePerCopy()) : Math.max(1, team.members());
+        int cappedCopies = Math.max(1, Math.min(copies, Math.max(1, 200 / perCopy)));
+        CrowdTeams.Team scaled = team.byObject()
+                ? team.withPopulation(cappedCopies, perCopy)
+                : new CrowdTeams.Team(team.mode(), Math.min(CrowdTeams.MAX_MEMBERS, cappedCopies * perCopy));
+        int total = scaled.byObject() ? scaled.copiesCount() * scaled.sizePerCopy() : scaled.members();
+        int formationCount = scaled.mode() == CrowdTeams.Mode.WANDER ? 0 : total;
+        var range = new TeamRange(scaled, 0, total, choices);
+        var result = new Plan(revision, district.teams, spawnPoint.spawnTarget, copies,
+                List.of(range), total, formationCount, choices);
+        map.put(spawnPoint, result);
+        return result;
+    }
+
     private static Plan plan(CrowdData.Emitter row) {
-        if (PathBranches.owner(row) != row || row.teams == null || row.teams.isEmpty() || InfoPoints.isPoint(row)) return null;
+        if (row == null) return null;
         long revision = PathBranches.activeRevision();
         var map = PathBranches.inServerScope() ? serverCache : cache;
+        if (InfoPoints.isPoint(row)) {
+            if (!JurisdictionZones.isDistrictArmedSpawn(row)) return null;
+            return planDistrictArmedSpawn(row, revision, map);
+        }
+        if (PathBranches.owner(row) != row || row.teams == null || row.teams.isEmpty()) return null;
         var previous = map.get(row);
         if (previous != null && previous.revision == revision && previous.sourceTeams == row.teams) return previous;
         var teams = new ArrayList<TeamRange>();
@@ -93,7 +138,7 @@ final class CrowdRoster {
             teams.add(new TeamRange(range.team, end, end + range.end, range.models));
             end += range.end;
         }
-        var result = new Plan(revision, row.teams, List.copyOf(teams), groupCount, formationCount, regular);
+        var result = new Plan(revision, row.teams, null, 0, List.copyOf(teams), groupCount, formationCount, regular);
         map.put(row, result);
         return result;
     }
@@ -103,16 +148,33 @@ final class CrowdRoster {
         return plan == null ? List.of() : plan.teams;
     }
 
-    static int requested(CrowdData.Emitter row) {
-        if (NodeGeometry.inverted(row)) return 0;
+    static int rawRequested(CrowdData.Emitter row) {
+        if (row == null || NodeGeometry.inverted(row) || JurisdictionZones.isJurisdiction(row)) return 0;
         var plan = plan(row);
         if (plan == null || plan.groupCount == 0) return PathBranches.population(row);
         return Math.min(20_000, plan.groupCount + (plan.regular.models.isEmpty() ? 0 : PathBranches.population(row)));
     }
 
-    static int formationCount(CrowdData.Emitter row) {
+    static int rawFormationCount(CrowdData.Emitter row) {
         var plan = plan(row);
-        return plan == null ? 0 : Math.min(requested(row), plan.formationCount);
+        return plan == null ? 0 : Math.min(rawRequested(row), plan.formationCount);
+    }
+
+    static int requested(CrowdData.Emitter row) {
+        if (row == null || NodeGeometry.inverted(row) || JurisdictionZones.isJurisdiction(row)) return 0;
+        if (InfoPoints.isPoint(row)) {
+            if (JurisdictionZones.isDistrictArmedSpawn(row)) {
+                var plan = plan(row);
+                return plan == null ? 0 : plan.groupCount;
+            }
+            return JurisdictionZones.freeSpawnQuota(PathBranches.activeEmitters(), row);
+        }
+        int raw = rawRequested(row);
+        return JurisdictionZones.governedCount(PathBranches.activeEmitters(), row, raw);
+    }
+
+    static int formationCount(CrowdData.Emitter row) {
+        return Math.min(requested(row), rawFormationCount(row));
     }
 
     static boolean formationMember(CrowdData.Emitter row, int index) {

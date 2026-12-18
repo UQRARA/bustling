@@ -432,7 +432,7 @@ final class MapPlannerScreen extends UiScreen {
         var row = selectedGroup();
         if (row == null || !ClientCrowdStore.planningReady() || minecraft.level != world) return;
         operation.accept(row);
-        if (!NodeGeometry.inverted(row)) row.applyDensity();
+        if (!NodeGeometry.inverted(row) && !JurisdictionZones.isJurisdiction(row)) row.applyDensity();
         CrowdData.save();
         refreshPreview();
     }
@@ -452,7 +452,7 @@ final class MapPlannerScreen extends UiScreen {
             } else CrowdSettings.paste(out, CrowdSettings.snapshot(defaults));
         }
         layout.assign(out);
-        if (layout.geometryChanged() || topologyChanged) out.applyDensity();
+        if (!JurisdictionZones.isJurisdiction(out) && (layout.geometryChanged() || topologyChanged)) out.applyDensity();
         return PlannerLayout.validGeometry(out) ? out : null;
     }
 
@@ -689,13 +689,15 @@ final class MapPlannerScreen extends UiScreen {
     private void fillArea(GuiGraphics g, CrowdData.Emitter row, boolean selected) {
         if (row.isLine() || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row) || NodeGeometry.openBoundary(row)) return;
         var contour = LayoutSegments.contour(row);
-        if (contour.size() < 3 || !fullyExposed(contour)) return;
+        boolean isJurisdiction = JurisdictionZones.isJurisdiction(row);
+        if (contour.size() < 3 || (!isJurisdiction && !fullyExposed(contour))) return;
         var fill = fills.get(row);
         if (fill == null || row.polygon != null && fill.contour != contour) {
             fill = new Fill(contour, PolygonTool.triangulate(contour));
             fills.put(row, fill);
         }
-        int color = NodeGeometry.inverted(row) ? (selected ? 0x32446b80 : 0x26385c70)
+        int color = isJurisdiction ? (0x24000000 | JurisdictionZones.color(row))
+                : NodeGeometry.inverted(row) ? (selected ? 0x32446b80 : 0x26385c70)
                 : (selected ? 0x80446b80 : 0x6a385c70);
         var matrix = g.pose().last().pose();
         var vertices = g.bufferSource().getBuffer(RenderType.gui());
@@ -740,14 +742,20 @@ final class MapPlannerScreen extends UiScreen {
             return;
         }
         int n = points.size();
+        boolean isJurisdiction = JurisdictionZones.isJurisdiction(row);
         boolean closeArea = !row.isLine() && !NodeGeometry.openBoundary(row) && n >= 3;
         float thickness = row.isLine() ? (float)Math.max(1, (row.width * zoom)) : 1;
         for (int i = 1; i < n + (closeArea ? 1 : 0); i++) {
             double[] a = points.get(i - 1), b = points.get(i % n);
-            var range = LayoutSegments.below(a, b, layoutCeiling());
+            var range = isJurisdiction ? LayoutSegments.below(a, b, Double.POSITIVE_INFINITY)
+                    : LayoutSegments.below(a, b, layoutCeiling());
             if (range == null) continue;
             int x1 = sx(lerp(a[0], b[0], range.start())), z1 = sy(lerp(a[2], b[2], range.start()));
             int x2 = sx(lerp(a[0], b[0], range.end())), z2 = sy(lerp(a[2], b[2], range.end()));
+            if (isJurisdiction) {
+                line(g, x1, z1, x2, z2, 1f, 0xd0000000 | JurisdictionZones.color(row));
+                continue;
+            }
             if (row.isLine() && thickness > 2) line(g, x1, z1, x2, z2, thickness, color & 0x00ffffff | 0x42000000);
             line(g, x1, z1, x2, z2, selected ? 4 : 3, 0xb02a3542);
             line(g, x1, z1, x2, z2, selected ? 2 : 1, color);
@@ -796,8 +804,12 @@ final class MapPlannerScreen extends UiScreen {
         }
         if (hovered == null) return;
         boolean reachable = PointCoverage.reachable(hovered);
+        boolean armedSpawn = PointCoverage.armedSpawnDistrict(hovered) != null;
+        boolean freeSpawn = !armedSpawn && PointCoverage.freeSpawnDistrict(hovered) != null;
         String type = tr("point." + InfoPoints.type(hovered).key());
-        String text = fit(reachable ? type : tr("point.unreachable_label", type), mapW - 10);
+        String text = fit(armedSpawn ? tr("point.district_armed_badge")
+                : freeSpawn ? tr("point.free_spawn_label", type)
+                : reachable ? type : tr("point.unreachable_label", type), mapW - 10);
         int w = font.width(text);
         int x = Math.clamp(sx(hovered.a[0]) + 9, mapX + 3, Math.max(mapX + 3, mapX + mapW - w - 7));
         int y = Math.clamp(sy(hovered.a[2]) - 6, mapY + 3, Math.max(mapY + 3, mapY + mapH - 16));
@@ -1087,7 +1099,7 @@ final class MapPlannerScreen extends UiScreen {
         boolean endpoint = selectedNode >= 0 && draft.endpoint(selectedNode);
         boolean parent = PathBranches.junction(draft, selectedNode);
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row) || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row)) continue;
+            if (!visible(row) || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row) || JurisdictionZones.isJurisdiction(row)) continue;
             boolean selectedLayout = draft.id.equals(row.id);
             if (!selectedLayout && !connecting && (!(endpoint || parent) || draft.path != row.isLine())) continue;
             var controls = selectedLayout ? draft.nodes : NodeGeometry.controls(row);
@@ -1185,7 +1197,7 @@ final class MapPlannerScreen extends UiScreen {
         double x2 = worldX(Math.max(pressX, x)), z2 = worldZ(Math.max(pressY, y));
         double padding = 3 / zoom;
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row) || DiffuserData.isDiffuser(row)) continue;
+            if (!visible(row) || DiffuserData.isDiffuser(row) || JurisdictionZones.isJurisdiction(row)) continue;
             if (InfoPoints.isPoint(row)) {
                 var point = row.a;
                 if (hasExposedPoint(row) && point[0] >= x1 - padding && point[0] <= x2 + padding
@@ -1268,7 +1280,7 @@ final class MapPlannerScreen extends UiScreen {
         double containerArea = Double.POSITIVE_INFINITY;
         double margin = Math.min(24, 8 / zoom);
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row) || InfoPoints.isPoint(row)) continue;
+            if (!visible(row) || InfoPoints.isPoint(row) || JurisdictionZones.isJurisdiction(row)) continue;
             double distance, height, limit = margin;
             if (DiffuserData.isDiffuser(row)) {
                 if (!hasExposedPoint(row)) continue;

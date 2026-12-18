@@ -381,16 +381,69 @@ public final class LevelNavigation {
         return spawnFloor(level, row, zones, groundIds, x, y, z, r, h, y-1, y+1);
     }
 
+    /** Requires at least one solid AABB under the actor's inner core footprint (blocks wall-edge air spawns). */
+    private static boolean hasCenterSupport(double x, double candY, double z, double r, Iterable<VoxelShape> blocks) {
+        double core = Math.min(0.10, Math.max(0.05, r * 0.35));
+        for (var block : blocks) {
+            for (var box : block.toAabbs()) {
+                if (Math.abs(box.maxY - candY) <= 0.03
+                        && box.maxX > x - core && box.minX < x + core
+                        && box.maxZ > z - core && box.minZ < z + core) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Scans downward from refY for the nearest solid, clear, center-supported floor (or water). */
+    static double findGroundDown(Level level, CrowdData.Emitter row, Set<String> groundIds,
+                                 double x, double refY, double z, double r, double h, int maxDown) {
+        if (level == null || !loaded(level, x, z, r) || !Double.isFinite(refY)) return Double.NaN;
+        double top = Math.min(level.getMaxBuildHeight() - h, refY + 2.0);
+        double bottom = Math.max(level.getMinBuildHeight(), refY - Math.max(2, maxDown));
+        if (top < bottom) return Double.NaN;
+        Iterable<VoxelShape> blocks = query(level, new AABB(x - r, bottom - .05, z - r, x + r, top + .05, z + r));
+        if (blocks == null) return Double.NaN;
+        var heights = new TreeSet<Double>(Comparator.<Double>comparingDouble(v -> Math.abs(v - refY))
+                .thenComparing(Comparator.reverseOrder()));
+        for (var block : blocks) {
+            for (var box : block.toAabbs()) {
+                if (box.maxY >= bottom && box.maxY <= top
+                        && box.maxX > x - r && box.minX < x + r && box.maxZ > z - r && box.minZ < z + r) {
+                    heights.add(box.maxY);
+                }
+            }
+        }
+        for (double cand : heights) {
+            if (!hasCenterSupport(x, cand, z, r, blocks)) continue;
+            if (isLeavesSupport(level, x, cand, z, r) || barrierSupport(level, x, cand, z, r)) continue;
+            if (groundAllowed(level, row, groundIds, x, cand, z, r, false)
+                    && clear(level, x, cand, z, r, h)) {
+                return cand;
+            }
+        }
+        double water = CrowdWater.surface(level, x, refY, z);
+        if (Double.isFinite(water) && water >= bottom && water <= top) {
+            double feet = CrowdWater.floatingFeet(level, x, z, water, h);
+            if (groundAllowed(level, row, groundIds, x, feet, z, r, true) && clear(level, x, feet, z, r, h)) {
+                return feet;
+            }
+        }
+        return Double.NaN;
+    }
+
     static double spawnFloor(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones, Set<String> groundIds,
                              double x, double y, double z, double r, double h, double minY, double maxY) {
         if (level == null || !loaded(level, x, z, r)) return Double.NaN;
         double refY = PathBranches.spawnReference(row, x, y, z);
         if (!Double.isFinite(refY)) return Double.NaN;
-        // Explicit off-layout terrain queries keep their own range.
-        double bottom = Math.max(level.getMinBuildHeight(), row == null ? minY : refY - 1.0);
-        double top = Math.min(level.getMaxBuildHeight() - h, row == null ? maxY : refY + 1.0);
+        // Explicit off-layout terrain queries keep their own range; free/armed spawn points span uneven terrain.
+        boolean wideSpawn = row != null && InfoPoints.isSpawn(row);
+        double bottom = Math.max(level.getMinBuildHeight(), row == null ? minY : refY - (wideSpawn ? 6.0 : 1.0));
+        double top = Math.min(level.getMaxBuildHeight() - h, row == null ? maxY : refY + (wideSpawn ? 4.0 : 1.0));
         if (top < bottom) return Double.NaN;
-        boolean ground = row == null || row.ground || hasGroundFilter(row);
+        boolean ground = row == null || row.ground || hasGroundFilter(row) || wideSpawn;
 
         double surface = CrowdWater.surface(level, x, refY, z);
         if (surface >= bottom && surface <= top) {
@@ -422,6 +475,7 @@ public final class LevelNavigation {
             }
         }
         for (double cand : heights) {
+            if (!hasCenterSupport(x, cand, z, r, blocks)) continue;
             if (isLeavesSupport(level, x, cand, z, r) || barrierSupport(level, x, cand, z, r)) continue;
             if (groundAllowed(level, row, groundIds, x, cand, z, r, false)
                     && clear(level, x, cand, z, r, h)

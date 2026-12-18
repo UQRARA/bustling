@@ -559,6 +559,7 @@ final class PathBranches {
         Hub recent;
         boolean turning;
         int visits;
+        int pendingTicks;
         boolean attached;
 
         Route(Network network, Road road, int seed) {
@@ -584,14 +585,13 @@ final class PathBranches {
             Road current = net.roads.get(index);
             if (route == null || route.network != net || route.road != current)
                 route = new Route(net, current, seed);
-            // A wide lane may be several metres from the hub while crossing it.
-            // Use longitudinal progress to avoid re-rolling the exit on each tick.
             if (route.recent != null && (current.until(recentProgress, progress, direction)
                     > Math.min(LEAVE_RADIUS, current.length * .45) || approachDirection != direction))
                 route.recent = null;
             if (approachDirection != direction) {
                 route.pending = null;
                 route.chosen = null;
+                route.pendingTicks = 0;
             }
             approachDirection = direction;
             if (route.pending == null) {
@@ -604,6 +604,7 @@ final class PathBranches {
                     }
                 }
                 if (route.pending == null) return null;
+                route.pendingTicks = 0;
                 route.chosen = choose(route, direction, route.pending.hub);
                 if (route.chosen == null || route.chosen.road == current) {
                     route.recent = route.pending.hub;
@@ -613,21 +614,34 @@ final class PathBranches {
                 }
             }
             Link link = route.pending;
-            if (current.until(progress, link.progress, direction) > .45
-                    || distance(link.hub, x, z) > Math.max(.55, current.row.width * .5)) return null;
+            route.pendingTicks++;
+            double gap = current.until(progress, link.progress, direction);
+            double dist = distance(link.hub, x, z);
+            boolean timedOut = route.pendingTicks >= 20 || gap < -.65;
+            if (!timedOut && (gap > .45 || dist > Math.max(.55, current.row.width * .5))) return null;
             Exit exit = route.chosen;
+            if (timedOut && (exit == null || dist > Math.max(2.2, current.row.width + 0.7))) {
+                route.recent = link.hub;
+                recentProgress = progress;
+                route.pending = null;
+                route.chosen = null;
+                route.pendingTicks = 0;
+                return null;
+            }
             route.road = exit.road;
             route.recent = link.hub;
             recentProgress = exit.progress;
             approachDirection = exit.direction;
             route.pending = null;
             route.chosen = null;
+            route.pendingTicks = 0;
             return new Turn(net.roads.indexOf(exit.road), exit.progress, exit.direction);
         }
 
         double approach(double progress, int direction, double look) {
             if (route == null || route.pending == null) return look;
-            return Math.clamp(route.road.until(progress, route.pending.progress, direction), 0, look);
+            double gap = route.road.until(progress, route.pending.progress, direction);
+            return gap <= 0.15 ? Math.min(0.45, look) : Math.clamp(gap, 0.2, look);
         }
         boolean turning() { return route != null && route.pending != null; }
     }
@@ -638,7 +652,21 @@ final class PathBranches {
         return seed ^ seed >>> 31;
     }
 
+    private static boolean isFreeSpawn(CrowdData.Emitter row) {
+        return InfoPoints.isSpawn(row) && JurisdictionZones.isIndependentSpawnPoint(activeEmitters(), row);
+    }
+
     static long signature(CrowdData.Emitter row) {
+        if (isFreeSpawn(row)) {
+            var d = JurisdictionZones.independentSpawnDistrict(activeEmitters(), row);
+            long h = 31L * (row.id == null ? 0 : row.id.hashCode()) + (row.a != null ? Arrays.hashCode(row.a) : 0);
+            if (d != null) {
+                h = 31L * h + (d.id == null ? 0 : d.id.hashCode());
+                h = 31L * h + Double.doubleToLongBits(d.spacing) + Double.doubleToLongBits(d.stepHeight);
+                if (d.polygon != null) for (double[] p : d.polygon) h = 31L * h + Arrays.hashCode(p);
+            }
+            return h;
+        }
         var network = network(row);
         return network == null ? (inServerScope() ? serverRoadSignature(row) : clientSignature.applyAsLong(row)) : network.signature;
     }
@@ -682,11 +710,20 @@ final class PathBranches {
     }
 
     static double[] spawn(CrowdData.Emitter row, int index, double radius) {
+        if (isFreeSpawn(row)) return JurisdictionZones.freeSpawnSeed(activeEmitters(), row, index, radius);
         var network = network(row);
         return CrowdFlow.spawn(network == null ? row : network.spawnRoad(index).row, index, radius);
     }
 
     static CrowdFlow.State create(CrowdData.Emitter row, int index) {
+        if (isFreeSpawn(row)) {
+            var flow = new CrowdFlow.State();
+            long h = hash((row.id == null ? 0L : row.id.hashCode()) * 31L + index);
+            flow.heading = (((h >>> 11) & 0xFFFF) / 65536.0) * Math.PI * 2.0;
+            flow.direction = 1;
+            flow.progress = index;
+            return flow;
+        }
         var flow = CrowdFlow.create(row, index);
         var network = network(row);
         if (network != null) flow.branchRoute = new Route(network, network.main, row.id.hashCode() ^ index * 104729);
@@ -699,7 +736,7 @@ final class PathBranches {
     }
 
     static void attach(CrowdData.Emitter row, CrowdFlow.State flow, double x, double y, double z) {
-        if (row == null || flow == null) return;
+        if (row == null || flow == null || isFreeSpawn(row)) return;
         var route = flow.branchRoute;
         if (route != null) {
             Near near = route.network.nearest(x, y, z);
@@ -717,6 +754,11 @@ final class PathBranches {
 
     static void moved(CrowdData.Emitter row, CrowdFlow.State flow, double x, double z, double distance) {
         if (row == null || flow == null) return;
+        if (isFreeSpawn(row)) {
+            if (distance < 0.015) flow.stuck++;
+            else flow.stuck = 0;
+            return;
+        }
         CrowdFlow.moved(flow.branchRoute == null ? row : flow.branchRoute.road.row, flow, x, z, distance);
     }
 
@@ -734,6 +776,7 @@ final class PathBranches {
     }
 
     static double[] velocity(CrowdData.Emitter row, CrowdFlow.State flow, double x, double z, double radius) {
+        if (isFreeSpawn(row)) return JurisdictionZones.freeSpawnVelocity(activeEmitters(), row, flow, x, z, radius);
         Route route = flow.branchRoute;
         if (route == null) return CrowdFlow.velocity(row, flow, x, z, radius);
 
@@ -766,9 +809,11 @@ final class PathBranches {
             }
         }
         if (route.pending != null) {
+            route.pendingTicks++;
             Hub hub = route.pending.hub;
             double separation = distance(hub, x, z);
-            if (separation <= CROSSING_RADIUS) {
+            boolean timedOut = route.pendingTicks >= 22;
+            if (separation <= CROSSING_RADIUS || (timedOut && separation <= Math.max(2.0, row.width + 0.6))) {
                 Exit exit = route.chosen;
                 if (exit != null) {
                     route.road = exit.road;
@@ -777,8 +822,15 @@ final class PathBranches {
                 }
                 route.pending = null;
                 route.chosen = null;
+                route.pendingTicks = 0;
                 route.recent = hub;
                 route.turning = true;
+            } else if (timedOut) {
+                route.pending = null;
+                route.chosen = null;
+                route.pendingTicks = 0;
+                route.recent = hub;
+                route.turning = false;
             } else if (route.chosen != null) {
                 double speed = Math.clamp(row.speed, 0, 5);
                 return new double[]{(hub.point[0] - x) * speed / separation, (hub.point[2] - z) * speed / separation};
@@ -831,12 +883,17 @@ final class PathBranches {
 
     static boolean inside(CrowdData.Emitter row, double x, double z, double radius) {
         if (row == null) return false;
+        if (isFreeSpawn(row)) return JurisdictionZones.insideFreeSpawn(activeEmitters(), row, x, z, radius);
         var network = network(row);
         return network == null ? CrowdBounds.inside(row, x, z, radius) : network.inside(x, z, radius);
     }
 
     static boolean segment(CrowdData.Emitter row, double x, double z, double nextX, double nextZ, double radius) {
         if (row == null) return false;
+        if (isFreeSpawn(row)) {
+            return JurisdictionZones.insideFreeSpawn(activeEmitters(), row, nextX, nextZ, radius)
+                    && JurisdictionZones.insideFreeSpawn(activeEmitters(), row, (x + nextX) * 0.5, (z + nextZ) * 0.5, radius);
+        }
         var network = network(row);
         if (network == null) return CrowdBounds.segment(row, x, z, nextX, nextZ, radius);
         int steps = Math.max(1, (int)Math.ceil(Math.hypot(nextX - x, nextZ - z) / .24));
@@ -896,6 +953,7 @@ final class PathBranches {
 
     static double[] project(CrowdData.Emitter row, double x, double z, double radius) {
         if (row == null) return null;
+        if (isFreeSpawn(row)) return JurisdictionZones.projectFreeSpawn(activeEmitters(), row, x, z, radius);
         var network = network(row);
         if (network == null) return CrowdBounds.project(row, x, z, radius);
         if (network.inside(x, z, radius)) return new double[]{x, z};
@@ -905,7 +963,7 @@ final class PathBranches {
 
     // Keep the intended deck at stacked intersections, including offset formation slots.
     static double spawnReference(CrowdData.Emitter row, double x, double y, double z) {
-        if (row == null || DiffuserData.isDiffuser(row)) return y;
+        if (row == null || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row)) return y;
         var network = network(row);
         Near near = network == null ? null : network.nearest(x, y, z);
         if (near != null) return near.y;

@@ -167,6 +167,23 @@ final class SpawnPoints {
         return plan == null ? 0L : plan.signature;
     }
 
+    static List<TargetOption> districtTargetOptions(CrowdData.Emitter district) {
+        if (!JurisdictionZones.isJurisdiction(district)) return List.of();
+        var options = new ArrayList<TargetOption>();
+        var teams = CrowdTeams.of(district);
+        for (int i = 0; i < teams.size(); i++) {
+            var team = teams.get(i);
+            if (team == null) continue;
+            int num = JurisdictionZones.teamNumber(district, team, i);
+            int units = team.byObject() ? team.sizePerCopy() : team.members();
+            String name = team.byObject() && team.id() != null && !team.id().isBlank()
+                    ? team.id() : trResolver.apply("edit.group_default", new Object[]{num});
+            String label = trResolver.apply("point.district_armed_option", new Object[]{name, units});
+            options.add(new TargetOption(JurisdictionZones.DISTRICT_TEAM_PREFIX + num, label, units, true));
+        }
+        return List.copyOf(options);
+    }
+
     static List<TargetOption> targetOptions(CrowdData.Emitter layout) {
         if (layout == null) return List.of();
         var options = new ArrayList<TargetOption>();
@@ -247,18 +264,87 @@ final class SpawnPoints {
         return null;
     }
 
+    private static List<double[]> districtRoutePoints(CrowdData.Emitter district, String dimension, String chain) {
+        if (!InfoPoints.validChain(chain) || !JurisdictionZones.isJurisdiction(district)) return List.of();
+        var owned = new ArrayList<CrowdData.Emitter>();
+        for (var row : PathBranches.activeEmitters()) {
+            if (!InfoPoints.isWaypoint(row) || !row.enabled || !Objects.equals(dimension, row.dim) || row.a == null) continue;
+            if (!chain.equals(InfoPoints.waypointChain(row))) continue;
+            if (JurisdictionZones.pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) owned.add(row);
+        }
+        owned.sort(Comparator.comparingInt(InfoPoints::waypointOrder).thenComparing(row -> row.id));
+        var pts = new ArrayList<double[]>(owned.size());
+        for (var row : owned) pts.add(new double[]{row.a[0], row.a[1], row.a[2]});
+        return List.copyOf(pts);
+    }
+
+    private static boolean isDistrictRouteClosed(CrowdData.Emitter district, String dimension, String chain) {
+        if (!InfoPoints.validChain(chain) || !JurisdictionZones.isJurisdiction(district)) return false;
+        int count = 0;
+        boolean closed = false;
+        for (var row : PathBranches.activeEmitters()) {
+            if (!InfoPoints.isWaypoint(row) || !Objects.equals(dimension, row.dim) || row.a == null) continue;
+            if (!chain.equals(InfoPoints.waypointChain(row))) continue;
+            if (JurisdictionZones.pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) {
+                count++;
+                if (InfoPoints.waypointClosed(row)) closed = true;
+            }
+        }
+        return count >= 3 && closed;
+    }
+
+    static List<String> districtChains(CrowdData.Emitter district, String dimension) {
+        if (!JurisdictionZones.isJurisdiction(district)) return List.of();
+        Set<String> letters = new HashSet<>();
+        for (var row : PathBranches.activeEmitters()) {
+            if (!InfoPoints.isWaypoint(row) || !Objects.equals(dimension, row.dim) || row.a == null) continue;
+            if (!JurisdictionZones.pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) continue;
+            String chain = InfoPoints.waypointChain(row);
+            if (chain != null) letters.add(chain);
+        }
+        var result = new ArrayList<>(letters);
+        result.sort(String::compareTo);
+        return List.copyOf(result);
+    }
+
     private static Plan plan(CrowdData.Emitter layout) {
-        if (layout == null || InfoPoints.isPoint(layout) || PathBranches.owner(layout) != layout) return null;
+        if (layout == null) return null;
         boolean server = PathBranches.inServerScope();
         long revision = PathBranches.activeRevision();
         var plans = server ? SERVER_PLANS : PLANS;
         var cached = plans.get(layout);
         if (cached != null && cached.revision == revision) return cached;
 
+        if (InfoPoints.isPoint(layout)) {
+            if (!InfoPoints.isSpawn(layout) || !layout.enabled) return null;
+            var district = JurisdictionZones.independentSpawnDistrict(PathBranches.activeEmitters(), layout);
+            if (district == null) return null;
+            boolean armed = JurisdictionZones.isDistrictArmedSpawn(layout);
+            var mode = InfoPoints.spawnMode(layout);
+            String chain = InfoPoints.waypointChain(layout);
+            List<double[]> route = mode == InfoPoints.SpawnMode.ROUTE ? districtRoutePoints(district, layout.dim, chain) : List.of();
+            boolean routeLoop = mode == InfoPoints.SpawnMode.ROUTE && route.size() >= 3
+                    && isDistrictRouteClosed(district, layout.dim, chain);
+            long sig = mixSpawn(17L, layout);
+            var plan = new Plan(revision, sig);
+            int total = CrowdRoster.requested(layout);
+            double yaw = InfoPoints.yawRadians(layout);
+            if (armed || mode == InfoPoints.SpawnMode.IDLE || (mode == InfoPoints.SpawnMode.ROUTE && !route.isEmpty())) {
+                for (int i = 0; i < total; i++) {
+                    plan.byIndex.put(i, new Assignment(layout, layout.a[0], layout.a[1], layout.a[2],
+                            yaw, mode, route, routeLoop, null));
+                }
+            }
+            plans.put(layout, plan);
+            return plan;
+        }
+        if (PathBranches.owner(layout) != layout) return null;
+
         var spawns = new ArrayList<CrowdData.Emitter>();
         long sig = 17L;
         for (var row : PathBranches.activeEmitters()) {
             if (!InfoPoints.isPoint(row) || !Objects.equals(layout.dim, row.dim)) continue;
+            if (JurisdictionZones.isDistrictArmedSpawn(row)) continue;
             if (PointCoverage.owner(row) != layout) continue;
             if (InfoPoints.isSpawn(row) && row.enabled) {
                 spawns.add(row);

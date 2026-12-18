@@ -70,9 +70,10 @@ public final class ToolNames {
             case REGION -> new String[]{"switch", "left", "right", "undo", "nodes"};
             case OBJECT -> new String[]{"right", "pick"};
             case COPY -> new String[]{"left", "right", "undo"};
-            case SETTINGS -> new String[]{"right"};
+            case SETTINGS -> new String[]{"left", "right"};
             case DEVICE -> new String[]{"place", "right"};
             case POINT -> new String[]{"switch", "left", "right", "point_move", "point_yaw"};
+            case DISTRICT -> new String[]{"switch", "left", "right", "undo"};
         };
         for (String action : actions) {
             lines.add(index++, Component.translatable("tooltip.bustling.action." + action).withStyle(ChatFormatting.GRAY));
@@ -114,6 +115,7 @@ public final class ToolNames {
             case SETTINGS -> 0x98BBE5;
             case DEVICE -> 0xD49CF1;
             case POINT -> 0x8BD8A5;
+            case DISTRICT -> DistrictTool.accentColor();
         };
     }
 }

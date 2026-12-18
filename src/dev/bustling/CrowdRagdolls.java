@@ -48,7 +48,11 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.RangedAttackMob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.AbstractHurtingProjectile;
 import net.minecraft.world.entity.projectile.Arrow;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
+import net.minecraft.world.entity.projectile.ThrownTrident;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -307,6 +311,7 @@ public final class CrowdRagdolls {
     private static final Map<Integer, Long> MONSTER_HIT_COOLDOWN = new HashMap<>();
     private static final List<Mob> FRAME_HOSTILES = new ArrayList<>();
     private static final Map<Integer, BulletTrace> BULLETS = new HashMap<>();
+    private static final Map<Integer, Set<String>> PROJECTILE_HITS = new HashMap<>();
     private static final Deque<PendingShot> PENDING_SHOTS = new ArrayDeque<>();
     private static final List<MuzzleFlashFx> MUZZLE_FLASHES = new ArrayList<>();
     private static final RandomSource RNG = RandomSource.createThreadSafe();
@@ -425,6 +430,7 @@ public final class CrowdRagdolls {
         MONSTER_HIT_COOLDOWN.clear();
         FRAME_HOSTILES.clear();
         BULLETS.clear();
+        PROJECTILE_HITS.clear();
         PENDING_SHOTS.clear();
         MUZZLE_FLASHES.clear();
         activeWorld = null;
@@ -471,13 +477,17 @@ public final class CrowdRagdolls {
             sweepSableCollisions(mc);
         }
         refreshHostiles(mc);
+        if (!WorldSystem.serverComputeActive) {
+            sweepProjectileImpacts(mc);
+        } else if (!PROJECTILE_HITS.isEmpty()) {
+            PROJECTILE_HITS.clear();
+        }
         if (mc.getSingleplayerServer() != null && !WorldSystem.serverComputeActive) {
             sweepHostileMobAttacks(mc);
-            sweepHostileArrowImpacts(mc);
             steerHostileMobsTowardCrowds(mc);
         }
 
-        // Update PlayerModel ragdolls
+        // Update PlayerModel death ragdolls (death-only; non-fatal hits never spawn ragdolls)
         for (Iterator<Ragdoll> it = RAGDOLLS.iterator(); it.hasNext(); ) {
             Ragdoll r = it.next();
             r.age++;
@@ -486,21 +496,13 @@ public final class CrowdRagdolls {
                 DEAD_SITES.computeIfAbsent(r.emitter, ignored -> new HashMap<>())
                         .put(r.actorIndex, new DeathSite(r.x[N_PELVIS], r.y[N_PELVIS], r.z[N_PELVIS]));
             }
-            boolean recover = !r.fatal && r.attachedMask == ALL_PARTS && r.age >= KNOCKDOWN_RECOVERY_TICKS && getHp(r.emitter, r.actorIndex) > 0f;
-            if (recover) {
-                unmarkRagdollKey(r.emitter, r.actorIndex);
-                float standY = findStandFloor(mc.level, r.x[N_PELVIS], r.y[N_PELVIS], r.z[N_PELVIS]);
-                CrowdNavigation.restoreFromRagdoll(r.emitter, r.actorIndex, r.x[N_PELVIS], standY, r.z[N_PELVIS], r.attackerId, r.groupAggro);
-                it.remove();
-                continue;
-            }
             if (r.age >= RAGDOLL_LIFETIME || (r.attachedMask == 0 && r.age >= RAGDOLL_LIFETIME - 20)) {
                 unmarkRagdollKey(r.emitter, r.actorIndex);
                 it.remove();
             }
         }
 
-        // Update YSM / Mob ProxyCorpses
+        // Update YSM / Mob death ProxyCorpses
         for (Iterator<ProxyCorpse> it = PROXIES.iterator(); it.hasNext(); ) {
             ProxyCorpse p = it.next();
             p.age++;
@@ -508,14 +510,6 @@ public final class CrowdRagdolls {
             if (p.fatal) {
                 DEAD_SITES.computeIfAbsent(p.emitter, ignored -> new HashMap<>())
                         .put(p.actorIndex, new DeathSite(p.x, p.y, p.z));
-            }
-            boolean recover = !p.fatal && p.age >= KNOCKDOWN_RECOVERY_TICKS && getHp(p.emitter, p.actorIndex) > 0f;
-            if (recover) {
-                unmarkRagdollKey(p.emitter, p.actorIndex);
-                float standY = findStandFloor(mc.level, p.x, p.y + 0.35f, p.z);
-                CrowdNavigation.restoreFromRagdoll(p.emitter, p.actorIndex, p.x, standY, p.z, p.attackerId, p.groupAggro);
-                it.remove();
-                continue;
             }
             if (p.age >= RAGDOLL_LIFETIME) {
                 unmarkRagdollKey(p.emitter, p.actorIndex);
@@ -833,41 +827,107 @@ public final class CrowdRagdolls {
         }
     }
 
-    /** Handles hostile mob arrows (e.g. skeletons/pillagers) hitting active ragdoll-mode crowd walkers. */
-    private static void sweepHostileArrowImpacts(Minecraft mc) {
+    /** Handles vanilla/mod projectiles (arrows, tridents, fireballs, snowballs, etc.) hitting crowd actors locally. */
+    private static void sweepProjectileImpacts(Minecraft mc) {
         if (mc.level == null) return;
         var actors = new ArrayList<CrowdNavigation.ActiveActor>();
         CrowdNavigation.collectActiveActors(mc.level, actors::add);
-        if (actors.isEmpty()) return;
-
+        if (actors.isEmpty()) {
+            if (!PROJECTILE_HITS.isEmpty()) PROJECTILE_HITS.clear();
+            return;
+        }
+        Set<Integer> liveProjIds = new HashSet<>();
         for (Entity e : mc.level.entitiesForRendering()) {
-            if (!(e instanceof AbstractArrow arrow) || !arrow.isAlive()) continue;
-            if (arrow.getDeltaMovement().lengthSqr() < 0.04) continue;
-            Entity owner = arrow.getOwner();
-            if (!(owner instanceof Enemy)) continue;
-            Vec3 pos = arrow.position();
+            if (!(e instanceof Projectile proj) || !proj.isAlive()) continue;
+            if (BULLETS.containsKey(proj.getId())) continue;
+            Vec3 vel = proj.getDeltaMovement();
+            double speedSq = vel.lengthSqr();
+            if (speedSq < 0.015) continue;
+            if (proj instanceof AbstractArrow arr && arr.onGround()) continue;
+            liveProjIds.add(proj.getId());
+
+            Vec3 pos = proj.position();
+            Vec3 prev = new Vec3(proj.xo, proj.yo, proj.zo);
+            if (prev.distanceToSqr(pos) < 1e-4) prev = pos.subtract(vel);
+            Vec3 segEnd = pos.add(vel.scale(0.35));
+
+            Set<String> alreadyHit = PROJECTILE_HITS.get(proj.getId());
+            CrowdNavigation.ActiveActor bestActor = null;
+            Vec3 bestHitPos = null;
+            AABB bestBox = null;
+            double bestDistSq = Double.POSITIVE_INFINITY;
             for (CrowdNavigation.ActiveActor a : actors) {
-                double r = a.radius() + 0.18;
-                AABB box = new AABB(a.x() - r, a.y(), a.z() - r, a.x() + r, a.y() + a.height(), a.z() + r);
-                if (!box.contains(pos)) continue;
-                Vec3 vel = arrow.getDeltaMovement();
-                Vec3 dir = vel.lengthSqr() < 1e-6 ? new Vec3(0, 0, 1) : vel.normalize();
-                applyImpactLocal(mc, new HitCandidate(a, null, null, PartType.TORSO, pos, box, 0),
-                        pos.subtract(dir), dir, 6.0, 0.9, false, false, BloodKind.PROJECTILE,
-                        owner.getId(), false, Float.NaN, false);
+                String actorKey = a.emitter().id + "#" + a.index();
+                if (alreadyHit != null && alreadyHit.contains(actorKey)) continue;
+                double r = a.radius() + 0.22;
+                AABB box = new AABB(a.x() - r, a.y() - 0.05, a.z() - r, a.x() + r, a.y() + a.height() + 0.08, a.z() + r);
+                Vec3 hitPos = box.contains(prev) ? prev : box.clip(prev, segEnd).orElse(box.contains(pos) ? pos : null);
+                if (hitPos == null) continue;
+                double dSq = prev.distanceToSqr(hitPos);
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    bestActor = a;
+                    bestHitPos = hitPos;
+                    bestBox = box;
+                }
+            }
+            if (bestActor == null) continue;
+
+            PROJECTILE_HITS.computeIfAbsent(proj.getId(), ignored -> new HashSet<>())
+                    .add(bestActor.emitter().id + "#" + bestActor.index());
+            Vec3 dir = vel.lengthSqr() < 1e-6 ? new Vec3(0, 0, 1) : vel.normalize();
+            double speed = Math.sqrt(speedSq);
+            double relY = (bestHitPos.y - bestActor.y()) / Math.max(0.5, bestActor.height());
+            PartType hitPart = relY >= 0.78 ? PartType.HEAD
+                    : (relY <= 0.36 ? (RNG.nextBoolean() ? PartType.LEFT_LEG : PartType.RIGHT_LEG) : PartType.TORSO);
+            double dmg;
+            double kb;
+            boolean explosive = false;
+            boolean allowDismember = false;
+            boolean discardServer = true;
+            if (proj instanceof ThrownTrident) {
+                dmg = 8.0;
+                kb = 1.15;
+                allowDismember = hitPart == PartType.HEAD;
+                discardServer = false;
+            } else if (proj instanceof AbstractArrow arr) {
+                double base = Math.max(1.5, arr.getBaseDamage());
+                dmg = Math.clamp(Math.ceil(speed * base) * (arr.isCritArrow() ? 1.35 : 1.0), 2.5, 24.0);
+                if (hitPart == PartType.HEAD) dmg = Math.min(26.0, dmg * 1.25);
+                kb = Math.clamp(speed * 0.45, 0.55, 1.85);
+                allowDismember = dmg >= 10.0;
+                discardServer = arr.getPierceLevel() <= 0;
+            } else if (proj instanceof AbstractHurtingProjectile) {
+                dmg = 9.0;
+                kb = 1.4;
+                explosive = true;
+                allowDismember = true;
+            } else if (proj instanceof ThrowableItemProjectile) {
+                dmg = 1.5;
+                kb = 0.55;
+            } else {
+                dmg = Math.clamp(speed * 3.5, 2.0, 16.0);
+                kb = Math.clamp(speed * 0.4, 0.5, 1.4);
+            }
+            Entity owner = proj.getOwner();
+            int attackerId = owner != null ? owner.getId() : -1;
+            applyImpactLocal(mc, new HitCandidate(bestActor, null, null, hitPart, bestHitPos, bestBox, 0),
+                    prev, dir, dmg, kb, allowDismember, explosive, BloodKind.PROJECTILE,
+                    attackerId, false, Float.NaN, false);
+            if (discardServer) {
                 var server = mc.getSingleplayerServer();
                 if (server != null) {
-                    UUID arrowId = arrow.getUUID();
+                    UUID projId = proj.getUUID();
                     server.execute(() -> {
                         for (var lvl : server.getAllLevels()) {
-                            Entity srv = lvl.getEntity(arrowId);
+                            Entity srv = lvl.getEntity(projId);
                             if (srv != null) { srv.discard(); break; }
                         }
                     });
                 }
-                break;
             }
         }
+        PROJECTILE_HITS.keySet().retainAll(liveProjIds);
     }
 
     /** Drives nearby Enemy mobs to actively recognize, path toward, aim, and attack Ragdoll Crowd walkers. */
@@ -1337,18 +1397,11 @@ public final class CrowdRagdolls {
         HitCandidate candidate = findTargetForSync(mc.level, emitter, msg.actorIndex(), part,
                 new Vec3(msg.hitX(), msg.hitY(), msg.hitZ()));
         if (msg.damage() == 0 && !msg.fatal() && msg.attackerEntityId() < 0) {
-            // Contact uses the existing impulse message, with no health, part, blood or hurt effects.
+            // Non-fatal contact bump only shoves the live walker; never spawns a ragdoll.
             if (candidate == null || candidate.actor() == null) return;
             var actor = candidate.actor();
-            if (msg.kbFactor() < 1.3f || !ragdollPhysicsActive()) {
-                CrowdNavigation.applyImpactShove(emitter, actor.index(), dir.x, dir.z, .28 + msg.kbFactor() * .22);
-                return;
-            }
-            Vec3 impulse = dir.scale(1 + msg.kbFactor() * 2.4).add(0, .75, 0);
-            var entry = CrowdRoster.pick(emitter, actor.index());
-            if (entry != null && !AppearanceModes.isWhite(emitter) && ClientSkinPacks.selectSkin(emitter, actor.index()) == null
-                    && spawnProxyCorpse(actor, entry, YsmClientModels.isModelRow(entry.id), false, impulse, dir) != null) return;
-            applyRagdollImpulse(spawnRagdoll(actor, false), PartType.TORSO, impulse);
+            CrowdNavigation.applyImpactShove(emitter, actor.index(), dir.x, dir.z,
+                    Math.clamp(0.28 + msg.kbFactor() * 0.22, 0.25, 0.85));
             return;
         }
         if (candidate == null) {
@@ -1498,7 +1551,12 @@ public final class CrowdRagdolls {
         if (actor == null) return;
         CrowdData.Emitter emitter = actor.emitter();
         int idx = actor.index();
-        boolean groupAggro = syncedGroupAggro || (attackerId >= 0 && CrowdNavigation.triggerGroupAggro(emitter, idx, attackerId));
+        if (attackerId >= 0 && mc.level != null) {
+            Entity atk = mc.level.getEntity(attackerId);
+            String scope = WantedTracker.CLIENT.scopeFor(emitter, actor.x(), actor.z());
+            WantedTracker.CLIENT.reportOffense(scope, attackerId, atk instanceof Player, (float) damage, CrowdNavigation.currentSimulationTick());
+        }
+        boolean groupAggro = syncedGroupAggro || (attackerId >= 0 && CrowdNavigation.triggerGroupAggro(emitter, idx, attackerId, (float) damage));
 
         var entry = CrowdRoster.pick(emitter, idx);
         boolean isYsm = !AppearanceModes.isWhite(emitter)
@@ -1508,25 +1566,13 @@ public final class CrowdRagdolls {
 
         boolean spawnRagdollFx = ragdollPhysicsActive();
 
-        // 3. YSM model hit -> use real HP pool (20.0f); heavy non-fatal hits knock down & recover, fatal hits stay down
+        // 3. YSM model hit -> death-only ragdoll; non-fatal hits stay live and shove
         if (isYsm) {
             float curHp = getHp(emitter, idx);
             float nextHp = hasOverrideHp ? overrideHp : Math.max(0f, curHp - (float) damage);
             setHp(emitter, idx, nextHp);
             boolean fatal = hasOverrideHp ? overrideFatal : (nextHp <= 0.001f);
             if (!fatal) {
-                boolean heavyKnock = damage >= 8.0 || explosive || kbFactor >= 1.3;
-                if (heavyKnock && spawnRagdollFx) {
-                    ProxyCorpse p = spawnProxyCorpse(actor, entry, true, false, impulse, dir);
-                    if (p != null) {
-                        p.attackerId = attackerId;
-                        p.groupAggro = groupAggro;
-                        spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
-                        mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
-                                SoundEvents.PLAYER_HURT, SoundSource.PLAYERS, 0.74f, 0.88f + RNG.nextFloat() * 0.25f, false);
-                        return;
-                    }
-                }
                 double shoveDist = Math.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
                 CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
                 spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
@@ -1581,7 +1627,8 @@ public final class CrowdRagdolls {
                     SoundSource.PLAYERS, fatal ? 0.80f : 0.72f, 0.88f + RNG.nextFloat() * 0.25f, false);
             return;
         }
-        if (!fatal && !partOverflow && damage < 6.0 && !explosive && kbFactor < 1.3) {
+        // Non-fatal hits NEVER spawn a ragdoll; only fatal death triggers a physics ragdoll.
+        if (!fatal) {
             double shoveDist = Math.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
             CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
             spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
@@ -1590,7 +1637,7 @@ public final class CrowdRagdolls {
             return;
         }
 
-        // Heavy knockdown (if !fatal) or lethal death collapse/launch (if fatal)
+        // Lethal death collapse/launch
         boolean isPlayerAppearance = AppearanceModes.isWhite(emitter)
                 || ClientSkinPacks.selectSkin(emitter, idx) != null
                 || entry == null;

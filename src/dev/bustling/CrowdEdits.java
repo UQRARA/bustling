@@ -54,6 +54,7 @@ final class CrowdEdits {
         if (InfoPoints.isPoint(emitter)) return emitter.equipment == null && InfoPoints.valid(emitter);
         if (NodeGeometry.openBoundary(emitter) && !"region".equals(emitter.type)) return false;
         if (NodeGeometry.inverted(emitter) && (!"region".equals(emitter.type) || NodeGeometry.openBoundary(emitter) || emitter.count != 0)) return false;
+        if (JurisdictionZones.isJurisdiction(emitter) && !JurisdictionZones.valid(emitter)) return false;
         if (DiffuserData.isDiffuser(emitter)) {
             if (!DiffuserData.valid(emitter)) return false;
         } else {

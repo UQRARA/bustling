@@ -17,6 +17,7 @@ final class PlannerLayout {
     final String id;
     final String dimension;
     final boolean path;
+    final boolean jurisdiction;
     final CrowdData.Emitter original;
     final List<double[]> nodes = new ArrayList<>();
     final Map<Integer, Double> radii = new HashMap<>();
@@ -31,11 +32,14 @@ final class PlannerLayout {
     String branchAt;
     String branchEndAt;
 
-    PlannerLayout(String dimension, boolean path) {
+    PlannerLayout(String dimension, boolean path) { this(dimension, path, false); }
+
+    PlannerLayout(String dimension, boolean path, boolean jurisdiction) {
         this.original = null;
         this.dimension = dimension;
         this.path = path;
-        this.id = (path ? "line-" : "polygon-") + UUID.randomUUID().toString().substring(0, 8);
+        this.jurisdiction = !path && jurisdiction;
+        this.id = (path ? "line-" : this.jurisdiction ? "jurisdiction-" : "polygon-") + UUID.randomUUID().toString().substring(0, 8);
         originalNodes = List.of();
         originalRadii = Map.of();
         originalJunctions = Map.of();
@@ -52,6 +56,7 @@ final class PlannerLayout {
         id = emitter.id;
         dimension = emitter.dim;
         path = emitter.isLine();
+        jurisdiction = JurisdictionZones.isJurisdiction(emitter);
         List<double[]> controls = !saved && !path && emitter.polygon != null
                 ? emitter.polygon : NodeGeometry.controls(emitter);
         closed = path ? controls.size() < emitter.path.size() : !NodeGeometry.openBoundary(emitter);
@@ -137,6 +142,7 @@ final class PlannerLayout {
     boolean ready() {
         if (nodes.size() < (closed ? 3 : 2) || path && closed && nodes.size() >= 1024) return false;
         if (path) return !closed || CrowdBounds.area(nodes) >= .25;
+        if (jurisdiction) return closed && nodes.size() >= 3 && CrowdBounds.validPolygon(nodes);
         return closed ? CrowdBounds.validPolygon(nodes) : PlannerTopology.simpleChain(nodes);
     }
 
@@ -176,6 +182,12 @@ final class PlannerLayout {
         if (original != null) {
             row.width = original.width;
             row.inverted = original.inverted;
+            row.pointType = original.pointType;
+            row.color = original.color;
+            row.spawnTarget = original.spawnTarget;
+            row.enabled = original.enabled;
+        } else if (jurisdiction) {
+            JurisdictionZones.init(row, JurisdictionZones.DEFAULT_COLOR, "");
         }
         assign(row);
         return row;
@@ -183,7 +195,13 @@ final class PlannerLayout {
 
     void assign(CrowdData.Emitter row) {
         row.dim = dimension;
-        row.openBoundary = !path && !closed ? Boolean.TRUE : null;
+        if (jurisdiction) {
+            row.pointType = JurisdictionZones.POINT_TYPE;
+            row.count = 0;
+            row.density = 0;
+            row.inverted = null;
+        }
+        row.openBoundary = !path && !closed && !jurisdiction ? Boolean.TRUE : null;
         var points = copyNodes();
         if (path) {
             row.path = points;

@@ -164,7 +164,7 @@ public final class ToolAim {
         double bestDistance = Double.POSITIVE_INFINITY;
         for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
             if (!dimension.equals(emitter.dim) || DiffuserData.isDiffuser(emitter) || !LayoutFilter.shows(emitter)) continue;
-            if (InfoPoints.isPoint(emitter)) continue;
+            if (InfoPoints.isPoint(emitter) || JurisdictionZones.isJurisdiction(emitter)) continue;
             if (emitter.subLevel != null ? !emitter.subLevel.equals(plot)
                     : plot != null && !SablePlots.validSpace(level, emitter, plot)) continue;
             if (!nearby && (!emitter.enabled || !CrowdBounds.inside(emitter, point.x, point.z, 0))) continue;

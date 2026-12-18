@@ -1,0 +1,1148 @@
+package dev.bustling;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Server-safe heightless 2D districts (辖区):
+ * - Polygon geometry, non-overlap/no-nesting validation, ray-wall hit tests.
+ * - Governance of internal paths, areas, diffusers (total population & movement/diffuser settings).
+ * - Uncovered spawn points inside a district act as Free Spawn Points (自由生成点).
+ * - District-owned Armed Squads spawn directly via dedicated Armed Spawn Points (never occupying path/area settings).
+ * - Hostile mob spawn blocking query ({@link #blocksMobSpawnAt}).
+ */
+final class JurisdictionZones {
+    static final String POINT_TYPE = "jurisdiction";
+    static final String DISTRICT_TEAM_PREFIX = "district_team:";
+    static final int DEFAULT_COLOR = 0x4DA6FF;
+    static final int DEFAULT_TOTAL_POP = 120;
+    static final int DEFAULT_FREE_POP = 20;
+    static final int MAX_POP = 20_000;
+    static final double FREE_ROAM_RADIUS = 120.0;
+    static final int[] PRESET_COLORS = {
+            0x4DA6FF, // Sky Blue
+            0x4ADE80, // Emerald
+            0xFBBF24, // Amber
+            0xFB7185, // Coral Red
+            0xC084FC, // Violet
+            0x2DD4BF, // Teal
+            0xFB923C, // Orange
+            0xE2E8F0  // Silver White
+    };
+
+    record ArmedGroupEntry(CrowdData.Emitter source, CrowdTeams.Team team, int teamIndex,
+                           String label, int members, boolean armed) {}
+
+
+    private JurisdictionZones() {}
+
+    static boolean isJurisdiction(CrowdData.Emitter row) {
+        return row != null && "region".equals(row.type) && POINT_TYPE.equals(row.pointType);
+    }
+
+    static int color(CrowdData.Emitter row) {
+        if (row == null) return DEFAULT_COLOR;
+        int rgb = row.color & 0x00FFFFFF;
+        return rgb == 0 ? DEFAULT_COLOR : rgb;
+    }
+
+    static String prompt(CrowdData.Emitter row) {
+        if (row == null || row.spawnTarget == null) return "";
+        return row.spawnTarget.trim();
+    }
+
+    static void setPrompt(CrowdData.Emitter row, String text) {
+        if (row == null) return;
+        String clean = text == null ? "" : text.trim();
+        if (clean.length() > 160) clean = clean.substring(0, 160);
+        row.spawnTarget = clean.isEmpty() ? null : clean;
+    }
+
+    static String leavePrompt(CrowdData.Emitter row) {
+        if (row == null || row.spawnMode == null) return "";
+        return row.spawnMode.trim();
+    }
+
+    static void setLeavePrompt(CrowdData.Emitter row, String text) {
+        if (row == null) return;
+        String clean = text == null ? "" : text.trim();
+        if (clean.length() > 160) clean = clean.substring(0, 160);
+        row.spawnMode = clean.isEmpty() ? null : clean;
+    }
+
+    static boolean showInfoHud(CrowdData.Emitter row) {
+        return isJurisdiction(row) && Boolean.TRUE.equals(row.waypointClosed);
+    }
+
+    static void setShowInfoHud(CrowdData.Emitter row, boolean enabled) {
+        if (row == null) return;
+        row.waypointClosed = enabled ? Boolean.TRUE : null;
+    }
+
+    static boolean blocksMobSpawn(CrowdData.Emitter row) {
+        return isJurisdiction(row) && Boolean.TRUE.equals(row.redstoneControlled);
+    }
+
+    static void setBlocksMobSpawn(CrowdData.Emitter row, boolean enabled) {
+        if (row == null) return;
+        row.redstoneControlled = enabled ? Boolean.TRUE : null;
+    }
+
+    /** Server-safe check: true if (dim, x, z) falls inside any enabled district that blocks hostile mob spawns. */
+    static boolean blocksMobSpawnAt(List<CrowdData.Emitter> rows, String dim, double x, double z) {
+        if (rows == null || dim == null) return false;
+        for (CrowdData.Emitter row : rows) {
+            if (isJurisdiction(row) && row.enabled && Boolean.TRUE.equals(row.redstoneControlled)
+                    && row.subLevel == null && dim.equals(row.dim) && containsXZ(row, x, z)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static void setColor(CrowdData.Emitter row, int rgb) {
+        if (row == null) return;
+        int clean = rgb & 0x00FFFFFF;
+        row.color = clean == 0 ? DEFAULT_COLOR : clean;
+    }
+
+    static int totalPopulation(CrowdData.Emitter row) {
+        if (row == null) return DEFAULT_TOTAL_POP;
+        return row.spawnCount == null ? DEFAULT_TOTAL_POP : Math.clamp(row.spawnCount, 0, MAX_POP);
+    }
+
+    static void setTotalPopulation(CrowdData.Emitter row, int value) {
+        if (row == null) return;
+        int total = Math.clamp(value, 0, MAX_POP);
+        row.spawnCount = total;
+        if (row.diffuserLimit > total) row.diffuserLimit = total;
+    }
+
+    static int freeSpawnPopulation(CrowdData.Emitter row) {
+        if (row == null) return 0;
+        int total = totalPopulation(row);
+        return Math.min(total, Math.clamp(row.diffuserLimit, 0, MAX_POP));
+    }
+
+    static void setFreeSpawnPopulation(CrowdData.Emitter row, int value) {
+        if (row == null) return;
+        row.diffuserLimit = Math.clamp(value, 0, totalPopulation(row));
+    }
+
+    static double diffuserRadius(CrowdData.Emitter row) {
+        if (row == null || !Double.isFinite(row.diffuserRadius) || row.diffuserRadius < DiffuserData.MIN_RADIUS) {
+            return DiffuserData.RESET_RADIUS;
+        }
+        return Math.clamp(row.diffuserRadius, DiffuserData.MIN_RADIUS, DiffuserData.MAX_RADIUS);
+    }
+
+    static void setDiffuserRadius(CrowdData.Emitter row, double value) {
+        if (row == null) return;
+        row.diffuserRadius = Math.clamp(Double.isFinite(value) ? value : DiffuserData.RESET_RADIUS,
+                DiffuserData.MIN_RADIUS, DiffuserData.MAX_RADIUS);
+    }
+
+    static CrowdData.Emitter init(CrowdData.Emitter row, int rgb, String promptText) {
+        row.type = "region";
+        row.pointType = POINT_TYPE;
+        row.count = 0;
+        row.density = 0;
+        row.inverted = null;
+        row.openBoundary = null;
+        row.enabled = true;
+        if (row.spawnCount == null) row.spawnCount = DEFAULT_TOTAL_POP;
+        if (row.diffuserLimit <= 0) row.diffuserLimit = Math.min(row.spawnCount, DEFAULT_FREE_POP);
+        if (!Double.isFinite(row.diffuserRadius) || row.diffuserRadius < DiffuserData.MIN_RADIUS) {
+            row.diffuserRadius = DiffuserData.RESET_RADIUS;
+        }
+        if (!Double.isFinite(row.diffuserDecay) || row.diffuserDecay < 0) {
+            row.diffuserDecay = DiffuserData.RESET_DECAY;
+        }
+        if (!Double.isFinite(row.spacing) || row.spacing < 0.2) row.spacing = 1.0;
+        if (!Double.isFinite(row.stepHeight) || row.stepHeight < 0) row.stepHeight = 1.0;
+        setColor(row, rgb);
+        setPrompt(row, promptText);
+        return row;
+    }
+
+    static CrowdData.Emitter create(String dim, List<double[]> polygon) {
+        String id = "jurisdiction-" + UUID.randomUUID().toString().substring(0, 8);
+        var row = new CrowdData.Emitter(id, "region");
+        row.dim = dim == null || dim.isBlank() ? "minecraft:overworld" : dim;
+        row.polygon = new ArrayList<>(polygon.size());
+        double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        double y = 64;
+        for (double[] p : polygon) {
+            row.polygon.add(p.clone());
+            minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+            minZ = Math.min(minZ, p[2]); maxZ = Math.max(maxZ, p[2]);
+            y = p[1];
+        }
+        row.a = new double[]{minX, y, minZ};
+        row.b = new double[]{maxX, y, maxZ};
+        return init(row, DEFAULT_COLOR, "");
+    }
+
+    static boolean valid(CrowdData.Emitter row) {
+        if (!isJurisdiction(row)) return true;
+        if (!"region".equals(row.type) || NodeGeometry.openBoundary(row) || NodeGeometry.inverted(row)) return false;
+        if (row.count != 0) return false;
+        if (row.polygon == null || row.polygon.size() < 3 || row.polygon.size() > 64) return false;
+        if (row.spawnCount != null && (row.spawnCount < 0 || row.spawnCount > MAX_POP)) return false;
+        if (row.diffuserLimit < 0 || row.diffuserLimit > MAX_POP) return false;
+        if (!Double.isFinite(row.diffuserRadius) || row.diffuserRadius < 0 || row.diffuserRadius > DiffuserData.MAX_RADIUS) return false;
+        if (!Double.isFinite(row.diffuserDecay) || row.diffuserDecay < 0 || row.diffuserDecay > 4.0) return false;
+        if (row.spawnTarget != null && row.spawnTarget.length() > 160) return false;
+        return row.spawnMode == null || row.spawnMode.length() <= 160;
+    }
+
+    /** Heightless 2D containment test (ignores Y completely). */
+    static boolean containsXZ(CrowdData.Emitter row, double x, double z) {
+        if (!isJurisdiction(row) || !row.enabled || row.polygon == null || row.polygon.size() < 3) return false;
+        return pointInPolygonXZ(row.polygon, x, z);
+    }
+
+    static boolean containsXZIgnoreEnabled(CrowdData.Emitter row, double x, double z) {
+        if (!isJurisdiction(row) || row.polygon == null || row.polygon.size() < 3) return false;
+        return pointInPolygonXZ(row.polygon, x, z);
+    }
+
+    static boolean pointInPolygonXZ(List<double[]> poly, double x, double z) {
+        if (poly == null || poly.size() < 3) return false;
+        int n = poly.size();
+        boolean inside = false;
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+            double xi = poly.get(i)[0], zi = poly.get(i)[2];
+            double xj = poly.get(j)[0], zj = poly.get(j)[2];
+            if ((zi > z) != (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi + 1e-12) + xi) {
+                inside = !inside;
+            }
+        }
+        return inside;
+    }
+
+    static CrowdData.Emitter findAt(List<CrowdData.Emitter> rows, String dim, double x, double z) {
+        if (rows == null || dim == null) return null;
+        for (CrowdData.Emitter row : rows) {
+            if (isJurisdiction(row) && row.enabled && row.subLevel == null && dim.equals(row.dim) && containsXZ(row, x, z)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    static CrowdData.Emitter findAtAnyEnabled(List<CrowdData.Emitter> rows, String dim, double x, double z) {
+        if (rows == null || dim == null) return null;
+        for (CrowdData.Emitter row : rows) {
+            if (isJurisdiction(row) && row.subLevel == null && dim.equals(row.dim) && containsXZIgnoreEnabled(row, x, z)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Ray-intersects against all districts' vertical boundary walls in (dim) so DistrictTool can select/delete
+     * districts cleanly even when aiming at the translucent energy wall from outside or looking at the sky.
+     */
+    static CrowdData.Emitter rayHitDistrict(List<CrowdData.Emitter> rows, String dim,
+                                            double ox, double oy, double oz,
+                                            double dx, double dy, double dz, double maxDist) {
+        if (rows == null || dim == null) return null;
+        double bestT = maxDist;
+        CrowdData.Emitter best = null;
+        for (CrowdData.Emitter row : rows) {
+            if (!isJurisdiction(row) || row.subLevel != null || !dim.equals(row.dim)
+                    || row.polygon == null || row.polygon.size() < 3) continue;
+            List<double[]> poly = row.polygon;
+            int n = poly.size();
+            for (int i = 0; i < n; i++) {
+                double[] a = poly.get(i);
+                double[] b = poly.get((i + 1) % n);
+                double ex = b[0] - a[0], ez = b[2] - a[2];
+                double denom = dx * ez - dz * ex;
+                if (Math.abs(denom) < 1e-8) continue;
+                double qpx = a[0] - ox, qpz = a[2] - oz;
+                double t = (qpx * ez - qpz * ex) / denom;
+                double u = (qpx * dz - qpz * dx) / denom;
+                if (t > 0.05 && t < bestT && u >= -1e-4 && u <= 1.0 + 1e-4) {
+                    bestT = t;
+                    best = row;
+                }
+            }
+        }
+        return best;
+    }
+
+    private static double orient2D(double ax, double az, double bx, double bz, double cx, double cz) {
+        return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    }
+
+    private static boolean onSegment2D(double ax, double az, double bx, double bz, double px, double pz) {
+        return px >= Math.min(ax, bx) - 1e-6 && px <= Math.max(ax, bx) + 1e-6
+                && pz >= Math.min(az, bz) - 1e-6 && pz <= Math.max(az, bz) + 1e-6;
+    }
+
+    static boolean segmentsIntersect2D(double ax, double az, double bx, double bz,
+                                       double cx, double cz, double dx, double dz) {
+        double o1 = orient2D(ax, az, bx, bz, cx, cz);
+        double o2 = orient2D(ax, az, bx, bz, dx, dz);
+        double o3 = orient2D(cx, cz, dx, dz, ax, az);
+        double o4 = orient2D(cx, cz, dx, dz, bx, bz);
+        if (((o1 > 1e-7 && o2 < -1e-7) || (o1 < -1e-7 && o2 > 1e-7))
+                && ((o3 > 1e-7 && o4 < -1e-7) || (o3 < -1e-7 && o4 > 1e-7))) {
+            return true;
+        }
+        if (Math.abs(o1) <= 1e-7 && onSegment2D(ax, az, bx, bz, cx, cz)) return true;
+        if (Math.abs(o2) <= 1e-7 && onSegment2D(ax, az, bx, bz, dx, dz)) return true;
+        if (Math.abs(o3) <= 1e-7 && onSegment2D(cx, cz, dx, dz, ax, az)) return true;
+        return Math.abs(o4) <= 1e-7 && onSegment2D(cx, cz, dx, dz, bx, bz);
+    }
+
+    /** True if segment (p0 -> p1) enters or crosses any existing district in (dim). */
+    static boolean segmentCrossesAny(List<CrowdData.Emitter> rows, String dim,
+                                     double[] p0, double[] p1, String excludeId) {
+        if (rows == null || dim == null || p0 == null || p1 == null) return false;
+        double mx = (p0[0] + p1[0]) * 0.5, mz = (p0[2] + p1[2]) * 0.5;
+        for (CrowdData.Emitter row : rows) {
+            if (!isJurisdiction(row) || row.subLevel != null || !dim.equals(row.dim)
+                    || row.polygon == null || row.polygon.size() < 3) continue;
+            if (excludeId != null && excludeId.equals(row.id)) continue;
+            if (pointInPolygonXZ(row.polygon, p1[0], p1[2]) || pointInPolygonXZ(row.polygon, mx, mz)) return true;
+            int n = row.polygon.size();
+            for (int i = 0; i < n; i++) {
+                double[] a = row.polygon.get(i), b = row.polygon.get((i + 1) % n);
+                if (segmentsIntersect2D(p0[0], p0[2], p1[0], p1[2], a[0], a[2], b[0], b[2])) return true;
+            }
+        }
+        return false;
+    }
+
+    /** True if candidate polygon overlaps, touches inside, contains, or is contained inside any existing district. */
+    static boolean overlapsAny(List<CrowdData.Emitter> rows, String dim, List<double[]> poly, String excludeId) {
+        if (rows == null || dim == null || poly == null || poly.size() < 3) return false;
+        double cMinX = Double.POSITIVE_INFINITY, cMaxX = Double.NEGATIVE_INFINITY;
+        double cMinZ = Double.POSITIVE_INFINITY, cMaxZ = Double.NEGATIVE_INFINITY;
+        double cx = 0, cz = 0;
+        for (double[] p : poly) {
+            cMinX = Math.min(cMinX, p[0]); cMaxX = Math.max(cMaxX, p[0]);
+            cMinZ = Math.min(cMinZ, p[2]); cMaxZ = Math.max(cMaxZ, p[2]);
+            cx += p[0]; cz += p[2];
+        }
+        cx /= poly.size(); cz /= poly.size();
+        for (CrowdData.Emitter row : rows) {
+            if (!isJurisdiction(row) || row.subLevel != null || !dim.equals(row.dim)
+                    || row.polygon == null || row.polygon.size() < 3) continue;
+            if (excludeId != null && excludeId.equals(row.id)) continue;
+            List<double[]> other = row.polygon;
+            double oMinX = Double.POSITIVE_INFINITY, oMaxX = Double.NEGATIVE_INFINITY;
+            double oMinZ = Double.POSITIVE_INFINITY, oMaxZ = Double.NEGATIVE_INFINITY;
+            double ox = 0, oz = 0;
+            for (double[] p : other) {
+                oMinX = Math.min(oMinX, p[0]); oMaxX = Math.max(oMaxX, p[0]);
+                oMinZ = Math.min(oMinZ, p[2]); oMaxZ = Math.max(oMaxZ, p[2]);
+                ox += p[0]; oz += p[2];
+            }
+            if (cMaxX < oMinX - 1e-6 || oMaxX < cMinX - 1e-6 || cMaxZ < oMinZ - 1e-6 || oMaxZ < cMinZ - 1e-6) continue;
+            ox /= other.size(); oz /= other.size();
+            if (pointInPolygonXZ(other, cx, cz) || pointInPolygonXZ(poly, ox, oz)) return true;
+            for (double[] p : poly) {
+                if (pointInPolygonXZ(other, p[0], p[2])) return true;
+            }
+            for (double[] p : other) {
+                if (pointInPolygonXZ(poly, p[0], p[2])) return true;
+            }
+            int pn = poly.size(), on = other.size();
+            for (int i = 0; i < pn; i++) {
+                double[] a = poly.get(i), b = poly.get((i + 1) % pn);
+                if (pointInPolygonXZ(other, (a[0] + b[0]) * 0.5, (a[2] + b[2]) * 0.5)) return true;
+                for (int j = 0; j < on; j++) {
+                    double[] c = other.get(j), d = other.get((j + 1) % on);
+                    if (segmentsIntersect2D(a[0], a[2], b[0], b[2], c[0], c[2], d[0], d[2])) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Clears district-armed bindings on spawn points inside a district that is being deleted. */
+    static void cleanupRemovedDistrictSpawns(List<CrowdData.Emitter> rows, CrowdData.Emitter deleted) {
+        if (rows == null || deleted == null || !isJurisdiction(deleted) || deleted.polygon == null) return;
+        String dim = deleted.dim == null || deleted.dim.isBlank() ? "minecraft:overworld" : deleted.dim;
+        for (CrowdData.Emitter row : rows) {
+            if (!isDistrictArmedSpawn(row) || row.a == null) continue;
+            String rDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (dim.equals(rDim) && pointInPolygonXZ(deleted.polygon, row.a[0], row.a[2])) {
+                row.spawnTarget = null;
+            }
+        }
+    }
+
+    static CrowdData.Emitter findForEmitter(List<CrowdData.Emitter> rows, CrowdData.Emitter emitter, double x, double z) {
+        if (emitter == null) return null;
+        String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
+        CrowdData.Emitter direct = findAt(rows, dim, x, z);
+        if (direct != null) return direct;
+        double[] anchor = layoutAnchorXZ(emitter);
+        return findAt(rows, dim, anchor[0], anchor[1]);
+    }
+
+    static String scopeKey(List<CrowdData.Emitter> rows, CrowdData.Emitter emitter, double x, double z) {
+        if (emitter == null) return null;
+        String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
+        CrowdData.Emitter j = findForEmitter(rows, emitter, x, z);
+        if (j != null) return "jurisdiction:" + dim + ":" + j.id;
+        return "layout:" + dim + ":" + emitter.id;
+    }
+
+    static boolean isJurisdictionScope(String scope) {
+        return scope != null && scope.startsWith("jurisdiction:");
+    }
+
+    // -------------------------------------------------------------------------
+    // District Governance: internal paths, areas, diffusers & free spawn points
+    // -------------------------------------------------------------------------
+
+    static boolean isGovernableLayout(CrowdData.Emitter row) {
+        return row != null && row.subLevel == null
+                && !InfoPoints.isPoint(row) && !isJurisdiction(row)
+                && !NodeGeometry.openBoundary(row) && !NodeGeometry.inverted(row)
+                && PathBranches.owner(row) == row
+                && (DiffuserData.isDiffuser(row) || row.isLine() || "region".equals(row.type));
+    }
+
+    static double[] layoutAnchorXZ(CrowdData.Emitter row) {
+        if (row == null) return new double[]{0, 0};
+        if (DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row)) {
+            return row.a != null ? new double[]{row.a[0], row.a[2]} : new double[]{0, 0};
+        }
+        List<double[]> pts = row.isLine() ? row.path : row.polygon;
+        if (pts != null && !pts.isEmpty()) {
+            double sx = 0, sz = 0;
+            for (double[] p : pts) {
+                sx += p[0];
+                sz += p[2];
+            }
+            return new double[]{sx / pts.size(), sz / pts.size()};
+        }
+        if (row.a != null && row.b != null) {
+            return new double[]{(row.a[0] + row.b[0]) * 0.5, (row.a[2] + row.b[2]) * 0.5};
+        }
+        return row.a != null ? new double[]{row.a[0], row.a[2]} : new double[]{0, 0};
+    }
+
+    static boolean containsLayout(CrowdData.Emitter district, CrowdData.Emitter layout) {
+        return containsLayout(district, layout, false);
+    }
+
+    static boolean containsLayout(CrowdData.Emitter district, CrowdData.Emitter layout, boolean ignoreDistrictEnabled) {
+        if (!isJurisdiction(district) || !isGovernableLayout(layout)) return false;
+        if (!ignoreDistrictEnabled && !district.enabled) return false;
+        String dDim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
+        String lDim = layout.dim == null || layout.dim.isBlank() ? "minecraft:overworld" : layout.dim;
+        if (!dDim.equals(lDim)) return false;
+        double[] anchor = layoutAnchorXZ(layout);
+        if (pointInPolygonXZ(district.polygon, anchor[0], anchor[1])) return true;
+        if (layout.a != null && pointInPolygonXZ(district.polygon, layout.a[0], layout.a[2])) return true;
+        List<double[]> pts = layout.isLine() ? layout.path : layout.polygon;
+        if (pts != null && !pts.isEmpty()) {
+            double[] mid = pts.get(pts.size() / 2);
+            if (pointInPolygonXZ(district.polygon, mid[0], mid[2])) return true;
+        }
+        return false;
+    }
+
+    static CrowdData.Emitter governingDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter layout) {
+        if (rows == null || !isGovernableLayout(layout)) return null;
+        for (CrowdData.Emitter row : rows) {
+            if (isJurisdiction(row) && row.enabled && containsLayout(row, layout, false)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    static List<CrowdData.Emitter> governedLayouts(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district)) return List.of();
+        var list = new ArrayList<CrowdData.Emitter>();
+        for (CrowdData.Emitter row : rows) {
+            if (containsLayout(district, row, true)) list.add(row);
+        }
+        list.sort(Comparator.comparing(r -> r.id == null ? "" : r.id));
+        return list;
+    }
+
+    /** True if the spawn point is covered by any normal path/region/diffuser (without calling CrowdRoster.requested). */
+    static boolean coveredByNormalLayout(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        if (rows == null || point == null || !InfoPoints.isPoint(point)) return false;
+        for (CrowdData.Emitter layout : rows) {
+            if (!isGovernableLayout(layout)) continue;
+            boolean diffuser = DiffuserData.isDiffuser(layout);
+            if (!layout.enabled && !(diffuser && Boolean.TRUE.equals(layout.redstoneControlled))) continue;
+            if (InfoPoints.containsGeometry(point, layout)) return true;
+        }
+        return false;
+    }
+
+    static boolean isDistrictArmedSpawn(CrowdData.Emitter point) {
+        return InfoPoints.isSpawn(point) && point.spawnTarget != null
+                && point.spawnTarget.startsWith(DISTRICT_TEAM_PREFIX);
+    }
+
+    static int districtArmedTeamNumber(CrowdData.Emitter point) {
+        if (!isDistrictArmedSpawn(point)) return -1;
+        try {
+            return Integer.parseInt(point.spawnTarget.substring(DISTRICT_TEAM_PREFIX.length()).trim());
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    /** Returns the enabled district governing a district-armed spawn point (works even if placed atop a path/area). */
+    static CrowdData.Emitter districtArmedDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        if (rows == null || !isDistrictArmedSpawn(point) || !point.enabled || point.subLevel != null || point.a == null) {
+            return null;
+        }
+        String dim = point.dim == null || point.dim.isBlank() ? "minecraft:overworld" : point.dim;
+        CrowdData.Emitter d = findAt(rows, dim, point.a[0], point.a[2]);
+        if (d == null || CrowdTeams.of(d).isEmpty()) return null;
+        return d;
+    }
+
+    /** Resolves the bound district armed squad for a spawn point, or null if invalid/missing. */
+    static CrowdTeams.Team districtArmedTeam(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        CrowdData.Emitter d = districtArmedDistrict(rows, point);
+        if (d == null) return null;
+        List<CrowdTeams.Team> teams = CrowdTeams.of(d);
+        if (teams.isEmpty()) return null;
+        int want = districtArmedTeamNumber(point);
+        if (want > 0) {
+            for (int i = 0; i < teams.size(); i++) {
+                CrowdTeams.Team t = teams.get(i);
+                int num = t.byObject() ? CrowdTeams.numberOf(teams, t) : (i + 1);
+                if (num == want) return t;
+            }
+            return null;
+        }
+        return teams.getFirst();
+    }
+
+    static List<CrowdData.Emitter> armedSpawnPoints(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district) || district.polygon == null) return List.of();
+        String dim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
+        var list = new ArrayList<CrowdData.Emitter>();
+        for (CrowdData.Emitter row : rows) {
+            if (!isDistrictArmedSpawn(row) || row.subLevel != null || row.a == null) continue;
+            String rDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (!dim.equals(rDim)) continue;
+            if (pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) list.add(row);
+        }
+        list.sort(Comparator.comparing(r -> r.id == null ? "" : r.id));
+        return list;
+    }
+
+    static List<CrowdData.Emitter> allSpawnPointsInDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district) || district.polygon == null) return List.of();
+        String dim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
+        var list = new ArrayList<CrowdData.Emitter>();
+        for (CrowdData.Emitter row : rows) {
+            if (!InfoPoints.isSpawn(row) || row.subLevel != null || row.a == null) continue;
+            String rDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (!dim.equals(rDim)) continue;
+            if (pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) list.add(row);
+        }
+        list.sort(Comparator.comparing(r -> r.id == null ? "" : r.id));
+        return list;
+    }
+
+    static int countBoundSpawns(List<CrowdData.Emitter> rows, CrowdData.Emitter district, int teamNumber) {
+        int count = 0;
+        for (CrowdData.Emitter pt : armedSpawnPoints(rows, district)) {
+            if (pt.enabled && districtArmedTeamNumber(pt) == teamNumber) count++;
+        }
+        return count;
+    }
+
+    /** Returns the enabled district governing this free spawn point, or null if not a free spawn point. */
+    static CrowdData.Emitter freeSpawnDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        if (rows == null || point == null || !InfoPoints.isSpawn(point) || !point.enabled || point.subLevel != null || point.a == null) {
+            return null;
+        }
+        if (isDistrictArmedSpawn(point)) return null;
+        if (coveredByNormalLayout(rows, point)) return null;
+        String dim = point.dim == null || point.dim.isBlank() ? "minecraft:overworld" : point.dim;
+        return findAt(rows, dim, point.a[0], point.a[2]);
+    }
+
+    static boolean isFreeSpawnPoint(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        return freeSpawnDistrict(rows, point) != null;
+    }
+
+    /** True for any spawn point running independently under a district (free civilian spawn OR district armed spawn). */
+    static CrowdData.Emitter independentSpawnDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        CrowdData.Emitter armed = districtArmedDistrict(rows, point);
+        if (armed != null) return armed;
+        return freeSpawnDistrict(rows, point);
+    }
+
+    static boolean isIndependentSpawnPoint(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        return independentSpawnDistrict(rows, point) != null;
+    }
+
+    static List<CrowdData.Emitter> freeSpawnPoints(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district)) return List.of();
+        String dim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
+        var list = new ArrayList<CrowdData.Emitter>();
+        for (CrowdData.Emitter row : rows) {
+            if (!InfoPoints.isSpawn(row) || !row.enabled || row.subLevel != null || row.a == null) continue;
+            if (isDistrictArmedSpawn(row)) continue;
+            String rDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (!dim.equals(rDim)) continue;
+            if (!pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) continue;
+            if (!coveredByNormalLayout(rows, row)) list.add(row);
+        }
+        list.sort(Comparator.comparing(r -> r.id == null ? "" : r.id));
+        return list;
+    }
+
+    static int freeSpawnQuota(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint) {
+        CrowdData.Emitter district = freeSpawnDistrict(rows, spawnPoint);
+        if (district == null) return 0;
+        int budget = freeSpawnPopulation(district);
+        if (budget <= 0) return 0;
+        List<CrowdData.Emitter> points = freeSpawnPoints(rows, district);
+        if (points.isEmpty()) return 0;
+        Map<CrowdData.Emitter, Integer> alloc = distributeProportional(points, budget,
+                pt -> Math.max(1, InfoPoints.spawnCount(pt)));
+        return alloc.getOrDefault(spawnPoint, 0);
+    }
+
+    /** Allocates the district's total population (minus active free-spawn budget) across internal enabled layouts. */
+    static int governedCount(List<CrowdData.Emitter> rows, CrowdData.Emitter layout, int rawRequested) {
+        CrowdData.Emitter district = governingDistrict(rows, layout);
+        if (district == null) return rawRequested;
+        if (!layout.enabled) return 0;
+        int totalPop = totalPopulation(district);
+        List<CrowdData.Emitter> freePts = freeSpawnPoints(rows, district);
+        int freeUsed = freePts.isEmpty() ? 0 : Math.min(totalPop, freeSpawnPopulation(district));
+        int layoutPool = Math.max(0, totalPop - freeUsed);
+        if (layoutPool <= 0) return 0;
+
+        List<CrowdData.Emitter> members = new ArrayList<>();
+        for (CrowdData.Emitter candidate : governedLayouts(rows, district)) {
+            if (candidate.enabled) members.add(candidate);
+        }
+        if (members.isEmpty()) return 0;
+
+        long totalFormations = 0;
+        Map<CrowdData.Emitter, Integer> formations = new IdentityHashMap<>();
+        Map<CrowdData.Emitter, Integer> weights = new IdentityHashMap<>();
+        for (CrowdData.Emitter m : members) {
+            int fm = CrowdRoster.rawFormationCount(m);
+            int raw = Math.max(0, CrowdRoster.rawRequested(m));
+            formations.put(m, fm);
+            totalFormations += fm;
+            weights.put(m, Math.max(1, raw - fm));
+        }
+        Map<CrowdData.Emitter, Integer> result = new IdentityHashMap<>();
+        int reservedBudget = (int) Math.min(layoutPool, totalFormations);
+        if (reservedBudget > 0 && totalFormations > 0) {
+            Map<CrowdData.Emitter, Integer> fmAlloc = distributeProportional(members, reservedBudget,
+                    m -> formations.getOrDefault(m, 0));
+            fmAlloc.forEach((k, v) -> result.merge(k, v, Integer::sum));
+        }
+        int ambientBudget = Math.max(0, layoutPool - reservedBudget);
+        if (ambientBudget > 0) {
+            Map<CrowdData.Emitter, Integer> ambAlloc = distributeProportional(members, ambientBudget,
+                    m -> weights.getOrDefault(m, 1));
+            ambAlloc.forEach((k, v) -> result.merge(k, v, Integer::sum));
+        }
+        return result.getOrDefault(layout, 0);
+    }
+
+    private static Map<CrowdData.Emitter, Integer> distributeProportional(
+            List<CrowdData.Emitter> items, int budget, java.util.function.ToIntFunction<CrowdData.Emitter> weightFn) {
+        Map<CrowdData.Emitter, Integer> out = new IdentityHashMap<>();
+        if (budget <= 0 || items.isEmpty()) return out;
+        long totalWeight = 0;
+        for (CrowdData.Emitter item : items) totalWeight += Math.max(0, weightFn.applyAsInt(item));
+        if (totalWeight <= 0) return out;
+        record Rem(CrowdData.Emitter row, long rem) {}
+        List<Rem> remainders = new ArrayList<>(items.size());
+        int used = 0;
+        for (CrowdData.Emitter item : items) {
+            int w = Math.max(0, weightFn.applyAsInt(item));
+            if (w == 0) continue;
+            long scaled = (long) budget * w;
+            int share = (int) (scaled / totalWeight);
+            long rem = scaled % totalWeight;
+            if (share > 0) out.put(item, share);
+            used += share;
+            remainders.add(new Rem(item, rem));
+        }
+        remainders.sort(Comparator.comparingLong(Rem::rem).reversed()
+                .thenComparing(r -> r.row.id == null ? "" : r.row.id));
+        int left = Math.min(budget - used, remainders.size());
+        for (int i = 0; i < left; i++) {
+            out.merge(remainders.get(i).row, 1, Integer::sum);
+        }
+        return out;
+    }
+
+    /** Pushes the district's movement and diffuser settings onto all internal paths, areas, and diffusers. */
+    static int syncGovernedSettings(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district)) return 0;
+        int updated = 0;
+        double minSpd = CrowdSpeed.lower(district);
+        double maxSpd = CrowdSpeed.upper(district);
+        double spacing = Double.isFinite(district.spacing) ? Math.clamp(district.spacing, 0.2, 5.0) : 1.0;
+        double step = Double.isFinite(district.stepHeight) ? Math.clamp(district.stepHeight, 0.0, 2.0) : 1.0;
+        double diffRad = diffuserRadius(district);
+        double diffDecay = Double.isFinite(district.diffuserDecay) ? Math.clamp(district.diffuserDecay, 0.0, 4.0) : DiffuserData.RESET_DECAY;
+        for (CrowdData.Emitter target : governedLayouts(rows, district)) {
+            CrowdSpeed.setLower(target, minSpd);
+            CrowdSpeed.setUpper(target, maxSpd);
+            target.spacing = spacing;
+            target.stepHeight = step;
+            if (DiffuserData.isDiffuser(target)) {
+                target.diffuserRadius = diffRad;
+                target.diffuserDecay = diffDecay;
+                DiffuserData.refresh(target);
+            }
+            updated++;
+        }
+        return updated;
+    }
+
+    /** Called right when a new district is created so it immediately takes over existing layouts inside it. */
+    static void takeoverOnCreate(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district)) return;
+        List<CrowdData.Emitter> layouts = governedLayouts(rows, district);
+        int sumPop = 0;
+        CrowdData.Emitter sampleDiffuser = null;
+        for (CrowdData.Emitter l : layouts) {
+            if (l.enabled) sumPop += Math.max(0, CrowdRoster.rawRequested(l));
+            if (sampleDiffuser == null && DiffuserData.isDiffuser(l)) sampleDiffuser = l;
+        }
+        List<CrowdData.Emitter> freePts = freeSpawnPoints(rows, district);
+        int freeSum = 0;
+        for (CrowdData.Emitter pt : freePts) freeSum += Math.max(1, InfoPoints.spawnCount(pt));
+        int total = sumPop + freeSum;
+        setTotalPopulation(district, total > 0 ? total : DEFAULT_TOTAL_POP);
+        setFreeSpawnPopulation(district, freeSum > 0 ? freeSum : Math.min(totalPopulation(district), DEFAULT_FREE_POP));
+        if (!layouts.isEmpty()) {
+            CrowdData.Emitter first = layouts.getFirst();
+            CrowdSpeed.setLower(district, CrowdSpeed.lower(first));
+            CrowdSpeed.setUpper(district, CrowdSpeed.upper(first));
+            district.spacing = first.spacing;
+            district.stepHeight = first.stepHeight;
+        }
+        if (sampleDiffuser != null) {
+            setDiffuserRadius(district, sampleDiffuser.diffuserRadius);
+            district.diffuserDecay = sampleDiffuser.diffuserDecay;
+        }
+        syncGovernedSettings(rows, district);
+    }
+
+    // -------------------------------------------------------------------------
+    // Armed Forces (武装力量) single-group listing & drag-and-drop assignment
+    // -------------------------------------------------------------------------
+
+    static boolean hasEquipment(CrowdLoadouts.Profile profile) {
+        if (profile == null || profile.rows() == null) return false;
+        for (var slotRow : profile.rows()) {
+            if (slotRow == null) continue;
+            for (var choice : slotRow) {
+                if (choice != null && !choice.empty() && choice.percent() > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Collects ONLY the district's own armed squads (never mixes with or occupies path/area settings). */
+    static List<ArmedGroupEntry> collectArmedGroups(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
+        if (rows == null || !isJurisdiction(district)) return List.of();
+        var list = new ArrayList<ArmedGroupEntry>();
+        addGroupsFrom(district, list);
+        return list;
+    }
+
+    static int teamNumber(CrowdData.Emitter owner, CrowdTeams.Team team, int fallbackIndex) {
+        if (owner == null || team == null) return fallbackIndex + 1;
+        List<CrowdTeams.Team> all = CrowdTeams.of(owner);
+        return team.byObject() ? CrowdTeams.numberOf(all, team) : (fallbackIndex + 1);
+    }
+
+    /** Binds an existing spawn point to spawn a district armed squad directly (zero path/area mutation). */
+    static boolean bindSpawnPointToSquad(CrowdData.Emitter district, CrowdTeams.Team team, int teamIndex, CrowdData.Emitter spawnPoint) {
+        if (!isJurisdiction(district) || team == null || !InfoPoints.isSpawn(spawnPoint)) return false;
+        int num = teamNumber(district, team, teamIndex);
+        spawnPoint.spawnTarget = DISTRICT_TEAM_PREFIX + num;
+        spawnPoint.appearance = "entity";
+        spawnPoint.enabled = true;
+        if (spawnPoint.spawnMode == null) spawnPoint.spawnMode = InfoPoints.SpawnMode.STANDARD.key();
+        if (spawnPoint.spawnCount == null || spawnPoint.spawnCount < 1) spawnPoint.spawnCount = 1;
+        return true;
+    }
+
+    /** Creates a new dedicated spawn point inside the district directly bound to a district armed squad. */
+    static CrowdData.Emitter createArmedSpawnPoint(CrowdData.Emitter district, CrowdTeams.Team team, int teamIndex,
+                                                   double x, double y, double z) {
+        if (!isJurisdiction(district) || team == null || !pointInPolygonXZ(district.polygon, x, z)) return null;
+        String dim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
+        CrowdData.Emitter pt = InfoPoints.create(dim, new net.minecraft.world.phys.Vec3(x, y, z));
+        pt.pointType = InfoPoints.Type.SPAWN.key();
+        pt.spawnMode = InfoPoints.SpawnMode.STANDARD.key();
+        pt.spawnCount = 1;
+        pt.pointYaw = 0d;
+        pt.ground = true;
+        bindSpawnPointToSquad(district, team, teamIndex, pt);
+        return pt;
+    }
+
+    private static void addGroupsFrom(CrowdData.Emitter owner, List<ArmedGroupEntry> out) {
+        List<CrowdTeams.Team> teams = CrowdTeams.of(owner);
+        if (teams.isEmpty()) return;
+        for (int i = 0; i < teams.size(); i++) {
+            CrowdTeams.Team team = teams.get(i);
+            if (team == null) continue;
+            int members = team.byObject() ? team.copiesCount() * team.sizePerCopy() : team.members();
+            String label;
+            if (team.byObject()) {
+                int num = CrowdTeams.numberOf(teams, team);
+                label = team.id() != null && !team.id().isBlank() ? team.id() : "组 " + num;
+            } else {
+                label = "组 " + (i + 1);
+            }
+            boolean armed = hasEquipment(team.equipment());
+            out.add(new ArmedGroupEntry(owner, team, i, label, members, armed));
+        }
+    }
+
+    /**
+     * Adds a copy of the dragged armed-force group onto targetLayout (a path or area).
+     * Copies any missing MobWeight entries referenced by the team so models resolve cleanly.
+     */
+    static boolean assignArmedGroup(CrowdData.Emitter source, CrowdTeams.Team team, CrowdData.Emitter target) {
+        if (source == null || team == null || target == null) return false;
+        if (source == target || DiffuserData.isDiffuser(target) || InfoPoints.isPoint(target) || isJurisdiction(target)) {
+            return false;
+        }
+        List<CrowdTeams.Team> existing = new ArrayList<>(CrowdTeams.of(target));
+        if (existing.size() >= CrowdTeams.MAX_GROUPS) return false;
+
+        if (!team.byObject()) {
+            CrowdTeams.Team copy = new CrowdTeams.Team(team.mode(), Math.clamp(team.members(), 1, CrowdTeams.MAX_MEMBERS));
+            existing.add(copy);
+            if (!CrowdTeams.valid(existing)) return false;
+            target.teams = List.copyOf(existing);
+            return true;
+        }
+
+        List<CrowdData.Emitter.MobWeight> targetMobs = target.mobs == null
+                ? new ArrayList<>() : new ArrayList<>(target.mobs);
+        Set<CrowdTeams.ObjectKey> targetKeys = new HashSet<>();
+        for (var m : targetMobs) {
+            if (m != null) targetKeys.add(CrowdTeams.ObjectKey.of(m));
+        }
+        Set<CrowdTeams.ObjectKey> usedByOtherTeams = new HashSet<>();
+        for (var t : existing) {
+            if (t.byObject()) usedByOtherTeams.addAll(t.objects());
+        }
+
+        Map<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight> sourceLookup = new HashMap<>();
+        for (var m : CrowdRoster.mobRows(source)) {
+            sourceLookup.put(CrowdTeams.ObjectKey.of(m), m);
+        }
+        List<CrowdTeams.ObjectKey> assignedObjects = new ArrayList<>(team.objects().size());
+        for (CrowdTeams.ObjectKey key : team.objects()) {
+            CrowdData.Emitter.MobWeight srcMob = sourceLookup.get(key);
+            if (usedByOtherTeams.contains(key)) {
+                String newEntryId = UUID.randomUUID().toString();
+                String mobId = srcMob != null ? srcMob.id : key.id();
+                double weight = srcMob != null ? srcMob.weight : 1.0;
+                String nbt = srcMob != null ? srcMob.nbt : "";
+                String name = srcMob != null ? srcMob.name : "";
+                CrowdData.Emitter.MobWeight cloned = new CrowdData.Emitter.MobWeight(mobId, weight, nbt, name);
+                cloned.entryId = newEntryId;
+                targetMobs.add(cloned);
+                assignedObjects.add(CrowdTeams.ObjectKey.of(cloned));
+            } else {
+                if (!targetKeys.contains(key) && srcMob != null) {
+                    CrowdData.Emitter.MobWeight cloned = new CrowdData.Emitter.MobWeight(srcMob.id, srcMob.weight, srcMob.nbt, srcMob.name);
+                    cloned.entryId = srcMob.entryId;
+                    targetMobs.add(cloned);
+                    targetKeys.add(key);
+                }
+                assignedObjects.add(key);
+            }
+        }
+        if (assignedObjects.isEmpty()) return false;
+
+        int nextNumber = 1;
+        Set<Integer> usedNums = new HashSet<>();
+        Set<String> usedIds = new HashSet<>();
+        for (var t : existing) {
+            if (t.byObject()) {
+                usedNums.add(CrowdTeams.numberOf(existing, t));
+                if (t.id() != null) usedIds.add(t.id().toLowerCase(Locale.ROOT));
+            }
+        }
+        while (usedNums.contains(nextNumber)) nextNumber++;
+        String nextId = team.id();
+        if (nextId != null && usedIds.contains(nextId.toLowerCase(Locale.ROOT))) {
+            nextId = null;
+        }
+        CrowdTeams.Team copy = new CrowdTeams.Team(
+                team.mode(), 0, List.copyOf(assignedObjects), nextNumber, nextId,
+                team.copies(), team.size(), team.shares(), team.equipment(), team.mount(), team.spacing());
+        existing.add(copy);
+        if (!CrowdTeams.valid(existing)) return false;
+        target.mobs = targetMobs;
+        if (CrowdRoster.isWhiteAppearance(target)) target.appearance = "entity";
+        target.teams = List.copyOf(existing);
+        return true;
+    }
+
+    /** Creates a fresh armed squad in the district's reserve pool ready to be dragged onto any path or area. */
+    static boolean createReserveSquad(CrowdData.Emitter district) {
+        if (!isJurisdiction(district)) return false;
+        List<CrowdTeams.Team> existing = new ArrayList<>(CrowdTeams.of(district));
+        if (existing.size() >= CrowdTeams.MAX_GROUPS) return false;
+        List<CrowdData.Emitter.MobWeight> mobs = district.mobs == null
+                ? new ArrayList<>() : new ArrayList<>(district.mobs);
+        int nextNum = 1;
+        Set<Integer> usedNums = new HashSet<>();
+        for (var t : existing) if (t.byObject()) usedNums.add(CrowdTeams.numberOf(existing, t));
+        while (usedNums.contains(nextNum)) nextNum++;
+
+        CrowdData.Emitter.MobWeight mob = new CrowdData.Emitter.MobWeight(
+                "bustling:steve", 1.0, "", "Guard");
+        mob.entryId = UUID.randomUUID().toString();
+        mobs.add(mob);
+
+        // Default armed loadout: iron sword in mainhand + iron chestplate so squad is immediately armed
+        List<CrowdLoadouts.Choice> mainhand = List.of(
+                new CrowdLoadouts.Choice("minecraft:iron_sword", 100),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0)
+        );
+        List<CrowdLoadouts.Choice> chest = List.of(
+                new CrowdLoadouts.Choice("minecraft:iron_chestplate", 100),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0),
+                new CrowdLoadouts.Choice(CrowdLoadouts.EMPTY, 0)
+        );
+        CrowdLoadouts.Profile armedProfile = new CrowdLoadouts.Profile(List.of(
+                mainhand, List.of(), List.of(), chest, List.of(), List.of()));
+
+        CrowdTeams.Team created = new CrowdTeams.Team(
+                CrowdTeams.Mode.COLUMN, 0, List.of(CrowdTeams.ObjectKey.of(mob)),
+                nextNum, null, 1, 6, null, armedProfile, null, null);
+        existing.add(created);
+        if (!CrowdTeams.valid(existing)) return false;
+        district.mobs = mobs;
+        district.appearance = "entity";
+        district.teams = List.copyOf(existing);
+        return true;
+    }
+
+    static boolean cycleSquadMode(CrowdData.Emitter owner, int teamIndex) {
+        if (owner == null) return false;
+        List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(owner));
+        if (teamIndex < 0 || teamIndex >= list.size()) return false;
+        CrowdTeams.Team cur = list.get(teamIndex);
+        CrowdTeams.Mode[] modes = isJurisdiction(owner)
+                ? new CrowdTeams.Mode[]{CrowdTeams.Mode.COLUMN, CrowdTeams.Mode.DOUBLE_COLUMN, CrowdTeams.Mode.WEDGE, CrowdTeams.Mode.DIAMOND}
+                : CrowdTeams.Mode.values();
+        int curIdx = 0;
+        for (int i = 0; i < modes.length; i++) if (modes[i] == cur.mode()) { curIdx = i; break; }
+        CrowdTeams.Mode next = modes[(curIdx + 1) % modes.length];
+        list.set(teamIndex, cur.withMode(next));
+        if (!CrowdTeams.valid(list)) return false;
+        owner.teams = List.copyOf(list);
+        return true;
+    }
+
+    static boolean adjustSquadSize(CrowdData.Emitter owner, int teamIndex, int delta) {
+        if (owner == null || delta == 0) return false;
+        List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(owner));
+        if (teamIndex < 0 || teamIndex >= list.size()) return false;
+        CrowdTeams.Team cur = list.get(teamIndex);
+        CrowdTeams.Team updated;
+        if (cur.byObject()) {
+            int nextSize = Math.clamp(cur.sizePerCopy() + delta, 1, CrowdTeams.MAX_MEMBERS);
+            if (nextSize == cur.sizePerCopy()) return false;
+            updated = cur.withPopulation(cur.copiesCount(), nextSize);
+        } else {
+            int nextMembers = Math.clamp(cur.members() + delta, 1, CrowdTeams.MAX_MEMBERS);
+            if (nextMembers == cur.members()) return false;
+            updated = new CrowdTeams.Team(cur.mode(), nextMembers);
+        }
+        list.set(teamIndex, updated);
+        if (!CrowdTeams.valid(list)) return false;
+        owner.teams = List.copyOf(list);
+        return true;
+    }
+
+    static boolean removeSquad(CrowdData.Emitter owner, int teamIndex) {
+        if (owner == null) return false;
+        List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(owner));
+        if (teamIndex < 0 || teamIndex >= list.size()) return false;
+        list.remove(teamIndex);
+        owner.teams = list.isEmpty() ? null : List.copyOf(list);
+        return true;
+    }
+
+    /** Removes a district squad AND deletes any dedicated armed spawn points bound exclusively to it. */
+    static int removeSquadAndCleanupSpawns(List<CrowdData.Emitter> rows, CrowdData.Emitter district, int teamIndex) {
+        if (!isJurisdiction(district)) return -1;
+        List<CrowdTeams.Team> before = CrowdTeams.of(district);
+        if (teamIndex < 0 || teamIndex >= before.size()) return -1;
+        int removedNum = teamNumber(district, before.get(teamIndex), teamIndex);
+        if (!removeSquad(district, teamIndex)) return -1;
+        if (rows == null || district.polygon == null || removedNum <= 0) return 0;
+        String dim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
+        int removedSpawns = 0;
+        var it = rows.iterator();
+        while (it.hasNext()) {
+            CrowdData.Emitter row = it.next();
+            if (!isDistrictArmedSpawn(row) || row.a == null) continue;
+            String rDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (!dim.equals(rDim)) continue;
+            if (districtArmedTeamNumber(row) == removedNum
+                    && pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) {
+                it.remove();
+                removedSpawns++;
+            }
+        }
+        return removedSpawns;
+    }
+
+    /** Deploys reserve squads (moving them onto target) or copies an existing layout's squad onto target. */
+    static boolean deployArmedGroup(CrowdData.Emitter district, CrowdData.Emitter source,
+                                    int teamIndex, CrowdTeams.Team team, CrowdData.Emitter target) {
+        if (!assignArmedGroup(source, team, target)) return false;
+        if (source == district) {
+            removeSquad(district, teamIndex);
+        }
+        return true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Free Spawn Point Geometry & Roaming Helpers (compact ±120m radius inside district)
+    // -------------------------------------------------------------------------
+
+    static boolean insideFreeSpawn(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint, double x, double z, double radius) {
+        CrowdData.Emitter district = independentSpawnDistrict(rows, spawnPoint);
+        if (district == null || spawnPoint.a == null) return false;
+        double limit = Math.max(4.0, FREE_ROAM_RADIUS - Math.max(0.0, radius));
+        double dx = x - spawnPoint.a[0], dz = z - spawnPoint.a[2];
+        if (dx * dx + dz * dz > limit * limit) return false;
+        return pointInPolygonXZ(district.polygon, x, z);
+    }
+
+    static double[] projectFreeSpawn(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint, double x, double z, double radius) {
+        if (spawnPoint == null || spawnPoint.a == null) return null;
+        if (insideFreeSpawn(rows, spawnPoint, x, z, radius)) return new double[]{x, z};
+        double ox = spawnPoint.a[0], oz = spawnPoint.a[2];
+        double lo = 0.0, hi = 1.0;
+        for (int i = 0; i < 8; i++) {
+            double mid = (lo + hi) * 0.5;
+            double tx = ox + (x - ox) * mid;
+            double tz = oz + (z - oz) * mid;
+            if (insideFreeSpawn(rows, spawnPoint, tx, tz, radius)) lo = mid;
+            else hi = mid;
+        }
+        return new double[]{ox + (x - ox) * lo, oz + (z - oz) * lo};
+    }
+
+    static double[] freeSpawnSeed(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint, int index, double radius) {
+        if (spawnPoint == null || spawnPoint.a == null) return null;
+        double ox = spawnPoint.a[0], oy = spawnPoint.a[1], oz = spawnPoint.a[2];
+        double angle = (index + 1) * 2.399963229728653;
+        double dist = Math.min(8.0, 0.75 + Math.sqrt(index + 1) * 0.85);
+        double sx = ox + Math.cos(angle) * dist;
+        double sz = oz + Math.sin(angle) * dist;
+        double[] safe = projectFreeSpawn(rows, spawnPoint, sx, sz, radius);
+        if (safe == null) return new double[]{ox, oy, oz};
+        return new double[]{safe[0], oy, safe[1]};
+    }
+
+    static double[] freeSpawnVelocity(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint,
+                                      CrowdFlow.State flow, double x, double z, double radius) {
+        CrowdData.Emitter district = independentSpawnDistrict(rows, spawnPoint);
+        if (district == null || spawnPoint == null || spawnPoint.a == null || flow == null) {
+            return new double[]{0, 0};
+        }
+        double ox = spawnPoint.a[0], oz = spawnPoint.a[2];
+        double speed = Math.clamp((CrowdSpeed.lower(district) + CrowdSpeed.upper(district)) * 0.5, 0.25, 4.0);
+        boolean needTarget = flow.stuck > 10
+                || !Double.isFinite(flow.targetX) || !Double.isFinite(flow.targetZ)
+                || (flow.targetX == 0 && flow.targetZ == 0)
+                || Math.hypot(flow.targetX - x, flow.targetZ - z) < 1.8
+                || !insideFreeSpawn(rows, spawnPoint, flow.targetX, flow.targetZ, radius + 0.5);
+        if (needTarget) {
+            flow.stuck = 0;
+            long seed = Double.doubleToLongBits(x * 17.3 + z * 31.7 + flow.progress * 101.0)
+                    ^ (spawnPoint.id.hashCode() * 0x9E3779B97F4A7C15L);
+            flow.progress += 1.0;
+            double chosenX = ox, chosenZ = oz;
+            for (int attempt = 0; attempt < 8; attempt++) {
+                seed = (seed ^ (seed >>> 30)) * -4658895280553007687L;
+                double ang = (((seed >>> 11) & 0xFFFF) / 65536.0) * Math.PI * 2.0;
+                seed = (seed ^ (seed >>> 27)) * -7723592293110705685L;
+                double dist = 8.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 26.0;
+                double tx = x + Math.cos(ang) * dist;
+                double tz = z + Math.sin(ang) * dist;
+                if (insideFreeSpawn(rows, spawnPoint, tx, tz, radius + 1.0)) {
+                    chosenX = tx;
+                    chosenZ = tz;
+                    break;
+                }
+            }
+            flow.targetX = chosenX;
+            flow.targetZ = chosenZ;
+        }
+        double dx = flow.targetX - x, dz = flow.targetZ - z;
+        double d = Math.hypot(dx, dz);
+        if (d < 0.05) return new double[]{0, 0};
+        flow.heading = Math.atan2(dx, dz);
+        return new double[]{dx * speed / d, dz * speed / d};
+    }
+
+    static double[] freeSpawnBounds(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint) {
+        if (spawnPoint == null || spawnPoint.a == null) return new double[]{0, 0, 0, 0};
+        double ox = spawnPoint.a[0], oz = spawnPoint.a[2];
+        double minX = ox - FREE_ROAM_RADIUS, maxX = ox + FREE_ROAM_RADIUS;
+        double minZ = oz - FREE_ROAM_RADIUS, maxZ = oz + FREE_ROAM_RADIUS;
+        CrowdData.Emitter district = independentSpawnDistrict(rows, spawnPoint);
+        if (district != null && district.polygon != null && district.polygon.size() >= 3) {
+            double dMinX = Double.POSITIVE_INFINITY, dMaxX = Double.NEGATIVE_INFINITY;
+            double dMinZ = Double.POSITIVE_INFINITY, dMaxZ = Double.NEGATIVE_INFINITY;
+            for (double[] p : district.polygon) {
+                dMinX = Math.min(dMinX, p[0]); dMaxX = Math.max(dMaxX, p[0]);
+                dMinZ = Math.min(dMinZ, p[2]); dMaxZ = Math.max(dMaxZ, p[2]);
+            }
+            minX = Math.max(minX, dMinX);
+            maxX = Math.min(maxX, dMaxX);
+            minZ = Math.max(minZ, dMinZ);
+            maxZ = Math.min(maxZ, dMaxZ);
+        }
+        if (minX > maxX) { minX = ox - 4; maxX = ox + 4; }
+        if (minZ > maxZ) { minZ = oz - 4; maxZ = oz + 4; }
+        return new double[]{minX, minZ, maxX, maxZ};
+    }
+}

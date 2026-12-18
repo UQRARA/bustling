@@ -19,7 +19,8 @@ public final class ToolItems {
         OBJECT("object_editor", "Object Editor"),
         COPY("copy_tool", "Copy Tool"),
         SETTINGS("client_settings", "Client Settings"),
-        DEVICE("diffusion_device", "Diffusion Device");
+        DEVICE("diffusion_device", "Diffusion Device"),
+        DISTRICT("district_tool", "District Tool");
 
         public final String id;
         private final String label;
@@ -39,6 +40,7 @@ public final class ToolItems {
                 case COPY -> Items.SHULKER_SHELL;
                 case SETTINGS -> Items.HEART_OF_THE_SEA;
                 case DEVICE -> Items.SPAWNER;
+                case DISTRICT -> Items.HEART_OF_THE_SEA;
             };
         }
 
@@ -72,6 +74,7 @@ public final class ToolItems {
     public static boolean isCopy(ItemStack stack) { return kind(stack) == Kind.COPY; }
     public static boolean isSettings(ItemStack stack) { return kind(stack) == Kind.SETTINGS; }
     public static boolean isDevice(ItemStack stack) { return kind(stack) == Kind.DEVICE; }
+    public static boolean isDistrict(ItemStack stack) { return kind(stack) == Kind.DISTRICT; }
 
     public static boolean isDrawingTool(ItemStack stack) {
         return switch (kind(stack)) {

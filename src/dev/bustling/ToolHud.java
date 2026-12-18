@@ -91,6 +91,7 @@ public final class ToolHud {
             return tr("hud.separator", tr("common.editor"), group(ToolAim.current(mc).target()));
         }
         if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr(InfoPointTool.modeKey()), InfoPointTool.hudDetail(mc));
+        if (ToolItems.kind(item) == ToolItems.Kind.DISTRICT) return DistrictTool.hudStatus(mc);
         if (ToolItems.isCopy(item)) return tr("hud.separator", tr("common.copy"), CopyTool.stateText());
         if (ToolItems.isSettings(item)) {
             String count = WorldSystem.useEmitterCounts ? tr("world.layout_counts") : tr("world.local_cap", WorldSystem.maxTotal);
@@ -104,6 +105,7 @@ public final class ToolHud {
 
     private static int accent(ItemStack item){
         if(ToolItems.kind(item)==ToolItems.Kind.POINT)return InfoPointTool.color();
+        if(ToolItems.kind(item)==ToolItems.Kind.DISTRICT)return DistrictTool.accentColor();
         if(ToolItems.isRegion(item))return switch(ToolConfig.mode){case AREA->AREA;case PATH->PATH;case DELETE->DELETE;case NODES->NodeTool.COLOR;};
         if(ToolItems.isObject(item))return EDIT;
         return ToolItems.isSettings(item)?WORLD:COPY;

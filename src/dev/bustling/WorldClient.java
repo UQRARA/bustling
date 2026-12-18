@@ -36,7 +36,12 @@ public final class WorldClient {
         NeoForge.EVENT_BUS.addListener(WorldClient::onLogout);
         NeoForge.EVENT_BUS.addListener(DiffuserClient::draw);
         NeoForge.EVENT_BUS.addListener(NodeTool::draw);
+        WantedTracker.CLIENT.setScopeResolver((emitter, x, z) -> JurisdictionZones.scopeKey(CrowdData.EMITTERS, emitter, x, z));
         NeoForge.EVENT_BUS.addListener(OpenBoundaryRenderer::draw);
+        NeoForge.EVENT_BUS.addListener(JurisdictionClient::draw);
+        NeoForge.EVENT_BUS.addListener(JurisdictionClient::tick);
+        NeoForge.EVENT_BUS.addListener(DistrictTool::draw);
+        NeoForge.EVENT_BUS.addListener(DistrictTool::key);
         NeoForge.EVENT_BUS.addListener(InfoPointTool::draw);
         NeoForge.EVENT_BUS.addListener(InfoPointTool::key);
         NeoForge.EVENT_BUS.addListener(AreaPlacement::key);
@@ -86,6 +91,9 @@ public final class WorldClient {
         PointCoverage.clear();
         PasteEffects.clear();
         CrowdRagdolls.clear();
+        WantedTracker.CLIENT.clear();
+        JurisdictionClient.clear();
+        DistrictTool.clear();
         CrowdUmbrellas.clear();
         ClientSkinPacks.clearRemote();
         YsmClientModels.clear();
@@ -104,6 +112,7 @@ public final class WorldClient {
         WandLaser.clear();
         PasteEffects.clear();
         CrowdRagdolls.clear();
+        WantedTracker.CLIENT.clear();
         ToolParticles.clear();
         CrowdNavigation.clear();
         CrowdEquipmentRender.clear();

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -24,7 +25,7 @@ final class CrowdEquipmentScreen extends UiScreen {
     private static final int COUNT = CrowdLoadouts.CANDIDATES;
     private static final int[] COLORS = {0x88bbc0, 0xc8a16b, 0x9a90bc, 0xb88685, 0xa4b88b};
 
-    private final EditScreen parent;
+    private final Screen parent;
     private final CrowdEdits.Key key;
     private final CrowdTeams.Team target;
     private View view = View.OVERVIEW;
@@ -38,14 +39,14 @@ final class CrowdEquipmentScreen extends UiScreen {
     private UiButton restore, clear;
     private int gridX, gridY, cell, slotStride, rowStride, sideX, sideW, sideY, valueStride, inventoryStride;
 
-    CrowdEquipmentScreen(EditScreen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
+    CrowdEquipmentScreen(Screen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
         super(tr("equipment.title", scope));
         this.parent = parent;
         this.key = CrowdEdits.key(layout);
         this.target = team;
     }
 
-    @Override protected EditScreen parentScreen() { return parent; }
+    @Override protected Screen parentScreen() { return parent; }
     @Override protected int nominalWidth() { return 384; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected boolean showReset() { return false; }
@@ -136,6 +137,7 @@ final class CrowdEquipmentScreen extends UiScreen {
             layout.teams = List.copyOf(teams);
         }
         CrowdData.save();
+        if (JurisdictionZones.isJurisdiction(layout)) WorldSystem.invalidate();
         refresh();
     }
 

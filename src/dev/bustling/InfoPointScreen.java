@@ -158,7 +158,9 @@ final class InfoPointScreen extends UiScreen {
 
     private void toggleTargetMenu() {
         if (displayed == null || cachedTargets.isEmpty()) return;
-        String current = SpawnPoints.resolveTargetKey(PointCoverage.owner(displayed), displayed.spawnTarget);
+        String current = JurisdictionZones.isDistrictArmedSpawn(displayed)
+                ? displayed.spawnTarget
+                : SpawnPoints.resolveTargetKey(PointCoverage.owner(displayed), displayed.spawnTarget);
         int selected = 0;
         for (int i = 0; i < cachedTargets.size(); i++) {
             if (cachedTargets.get(i).key().equals(current)) { selected = i; break; }
@@ -238,7 +240,12 @@ final class InfoPointScreen extends UiScreen {
         } else if (menuSource == targetBtn) {
             if (index >= 0 && index < cachedTargets.size()) {
                 String key = cachedTargets.get(index).key();
-                save(point -> point.spawnTarget = key);
+                save(point -> {
+                    point.spawnTarget = "free_default".equals(key) ? null : key;
+                    if (key != null && key.startsWith(JurisdictionZones.DISTRICT_TEAM_PREFIX)) {
+                        point.appearance = "entity";
+                    }
+                });
             }
         } else if (menuSource == spawnModeBtn) {
             var nextMode = SPAWN_MODES[index];
@@ -317,24 +324,46 @@ final class InfoPointScreen extends UiScreen {
         if (layoutType == InfoPoints.Type.SPAWN) {
             var owner = next == null ? null : PointCoverage.owner(next);
             var chainOwner = owner != null || next == null ? owner : SpawnPoints.chainOwner(next);
-            cachedTargets = owner == null ? List.of() : SpawnPoints.targetOptions(owner);
-            cachedChains = next == null ? List.of() : SpawnPoints.availableChains(chainOwner, next.dim);
+            var inDistrict = next == null || next.a == null ? null
+                    : JurisdictionZones.findAt(CrowdData.EMITTERS, next.dim, next.a[0], next.a[2]);
+            var mergedTargets = new ArrayList<SpawnPoints.TargetOption>();
+            if (owner != null) {
+                mergedTargets.addAll(SpawnPoints.targetOptions(owner));
+            } else if (inDistrict != null) {
+                mergedTargets.add(new SpawnPoints.TargetOption("free_default", tr("point.free_spawn_target"), 1, false));
+            }
+            if (inDistrict != null) {
+                mergedTargets.addAll(SpawnPoints.districtTargetOptions(inDistrict));
+            }
+            cachedTargets = List.copyOf(mergedTargets);
+            var chains = next == null ? List.<String>of() : SpawnPoints.availableChains(chainOwner, next.dim);
+            if (inDistrict != null && next != null) {
+                var allChains = new java.util.LinkedHashSet<String>(chains);
+                allChains.addAll(SpawnPoints.districtChains(inDistrict, next.dim));
+                var sorted = new ArrayList<>(allChains);
+                sorted.sort(String::compareTo);
+                cachedChains = List.copyOf(sorted);
+            } else {
+                cachedChains = chains;
+            }
             yawVal.lock(!ready, reason);
             spawnCountVal.lock(!ready, reason);
 
-            String targetLabel = tr("point.spawn_no_area");
-            if (owner != null) {
-                String resolved = SpawnPoints.resolveTargetKey(owner, next.spawnTarget);
-                if (cachedTargets.isEmpty()) targetLabel = tr("point.spawn_no_target");
-                else {
-                    targetLabel = cachedTargets.getFirst().label();
-                    for (var opt : cachedTargets) {
-                        if (opt.key().equals(resolved)) { targetLabel = opt.label(); break; }
-                    }
+            var armedDistrict = next == null ? null : PointCoverage.armedSpawnDistrict(next);
+            var freeDistrict = owner == null && armedDistrict == null && next != null ? PointCoverage.freeSpawnDistrict(next) : null;
+            String targetLabel = armedDistrict != null ? tr("point.district_armed_badge")
+                    : freeDistrict != null ? tr("point.free_spawn_target") : tr("point.spawn_no_area");
+            if (!cachedTargets.isEmpty() && next != null) {
+                String resolved = JurisdictionZones.isDistrictArmedSpawn(next)
+                        ? next.spawnTarget
+                        : (owner != null ? SpawnPoints.resolveTargetKey(owner, next.spawnTarget) : "free_default");
+                targetLabel = cachedTargets.getFirst().label();
+                for (var opt : cachedTargets) {
+                    if (opt.key().equals(resolved)) { targetLabel = opt.label(); break; }
                 }
             }
             targetBtn.setMessage(Component.literal(UiKit.ellipsis(font, targetLabel, targetBtn.getWidth() - 18) + "  ▾"));
-            targetBtn.lock(!ready || owner == null || cachedTargets.isEmpty(),
+            targetBtn.lock(!ready || cachedTargets.isEmpty(),
                     !ready ? reason : tr("point.unreachable"));
 
             var mode = next == null ? InfoPoints.SpawnMode.STANDARD : InfoPoints.spawnMode(next);
@@ -391,9 +420,17 @@ final class InfoPointScreen extends UiScreen {
             label(graphics, rows[2], "point.radius", UiIcons.STAT_AREA);
             if (duration.visible) label(graphics, rows[3], "point.duration", UiIcons.BEHAVIOR_SLOW);
         }
-        if (displayed != null && !PointCoverage.reachable(displayed) && !warnRect.isEmpty()) {
-            UiKit.text(graphics, UiKit.ellipsis(font, tr("point.unreachable"), warnRect.w()),
-                    warnRect.x(), warnRect.y() + 2, InfoPoints.UNREACHABLE_COLOR);
+        if (displayed != null && !warnRect.isEmpty()) {
+            if (PointCoverage.armedSpawnDistrict(displayed) != null) {
+                UiKit.text(graphics, UiKit.ellipsis(font, tr("point.district_armed_badge"), warnRect.w()),
+                        warnRect.x(), warnRect.y() + 2, 0xfbbf24);
+            } else if (PointCoverage.freeSpawnDistrict(displayed) != null) {
+                UiKit.text(graphics, UiKit.ellipsis(font, tr("jurisdiction.free_spawn_badge"), warnRect.w()),
+                        warnRect.x(), warnRect.y() + 2, 0xc084fc);
+            } else if (!PointCoverage.reachable(displayed)) {
+                UiKit.text(graphics, UiKit.ellipsis(font, tr("point.unreachable"), warnRect.w()),
+                        warnRect.x(), warnRect.y() + 2, InfoPoints.UNREACHABLE_COLOR);
+            }
         }
     }
 

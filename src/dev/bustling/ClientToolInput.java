@@ -18,12 +18,19 @@ public final class ClientToolInput {
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.screen != null || !mc.options.keyAttack.isDown()) deleteHeld = false;
         InfoPointTool.tick(mc);
+        DistrictTool.tick(event);
     }
 
     static void scroll(InputEvent.MouseScrollingEvent event) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null || event.getScrollDeltaY() == 0
-                || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return;
+        if (mc.player == null || mc.screen != null || event.getScrollDeltaY() == 0) return;
+        var scrollKind = ToolItems.kind(mc.player.getMainHandItem());
+        if (scrollKind == ToolItems.Kind.DISTRICT && Screen.hasAltDown()) {
+            DistrictTool.toggleMode();
+            event.setCanceled(true);
+            return;
+        }
+        if (scrollKind != ToolItems.Kind.POINT) return;
         if (Screen.hasAltDown()) {
             InfoPointTool.noteAltScrolled();
             InfoPointTool.cycle(event.getScrollDeltaY() > 0 ? 1 : -1);
@@ -53,6 +60,20 @@ public final class ClientToolInput {
             if (deleteHeld) return;
             deleteHeld = true;
             InfoPointTool.attack(mc);
+            return;
+        }
+        if (event.isAttack() && ToolItems.kind(mc.player.getMainHandItem()) == ToolItems.Kind.DISTRICT) {
+            cancel(event);
+            if (deleteHeld) return;
+            deleteHeld = true;
+            DistrictTool.leftClick(mc);
+            return;
+        }
+        if (event.isAttack() && ToolItems.kind(mc.player.getMainHandItem()) == ToolItems.Kind.SETTINGS) {
+            cancel(event);
+            if (deleteHeld) return;
+            deleteHeld = true;
+            MapPlannerScreen.open(null);
             return;
         }
         if (!event.isUseItem()) return;
@@ -90,6 +111,7 @@ public final class ClientToolInput {
             }
             case SETTINGS -> WorldHooks.openPanel.run();
             case POINT -> InfoPointTool.rightClick(mc);
+            case DISTRICT -> DistrictTool.rightClick(mc);
             case DEVICE -> {}
         }
     }

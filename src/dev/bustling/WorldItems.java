@@ -31,6 +31,7 @@ public final class WorldItems {
         alias(items, "copy_tool", "shulker_shell");
         alias(items, "world_panel", "heart_of_the_sea");
         alias(items, "client_settings", "heart_of_the_sea");
+        alias(items, "district_tool", "heart_of_the_sea");
         alias(items, "crowd_diffuser", "spawner");
         alias(items, "diffusion_device", "spawner");
         items.register(bus);
@@ -53,6 +54,11 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(LevelNavigation::chunkUnloaded);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onExplosionDetonate);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onCrowdProjectileImpact);
+        WantedTracker.SERVER.setScopeResolver((emitter, x, z) -> JurisdictionZones.scopeKey(ServerCrowdStore.emitters(), emitter, x, z));
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerProjectileSweep);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobSpawnPlacementCheck);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobSpawnPositionCheck);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobFinalizeSpawn);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(DeviceBlocks::drop);

@@ -218,6 +218,10 @@ public final class ServerCrowdStore {
             } else if (next == null) {
                 current.remove(change.key());
             } else {
+                if (JurisdictionZones.isJurisdiction(next) && next.polygon != null
+                        && JurisdictionZones.overlapsAny(new ArrayList<>(current.values()), next.dim, next.polygon, next.id)) {
+                    return null;
+                }
                 current.put(change.key(), next);
             }
         }
@@ -252,6 +256,9 @@ public final class ServerCrowdStore {
             BlockPos pos = BlockPos.containing(emitter.a[0], emitter.a[1] - .5, emitter.a[2]);
             return deviceReach(sender, emitter)
                     && level.hasChunkAt(pos) && level.mayInteract(sender, pos) && level.getBlockState(pos).is(Blocks.SPAWNER);
+        }
+        if (JurisdictionZones.isJurisdiction(emitter)) {
+            return level.mayInteract(sender, sender.blockPosition());
         }
         List<double[]> points = emitter.isLine() && !emitter.path.isEmpty() ? emitter.path
                 : emitter.polygon != null && !emitter.polygon.isEmpty() ? emitter.polygon : List.of(emitter.a, emitter.b);
