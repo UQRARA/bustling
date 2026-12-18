@@ -14,8 +14,9 @@ final class SkinPackScreen extends UiScreen {
     private static final int ROW_H = 18;
     private static final int ROW_PITCH = 21;
 
-    private final EditScreen parent;
+    private final Screen parent;
     private final String groupId;
+    private final java.util.function.BiConsumer<String, String> customPick;
     private final PackPreview preview = new PackPreview();
     private List<ClientSkinPacks.Listing> rows = List.of();
     private UiRect statusRect = UiRect.EMPTY;
@@ -28,9 +29,14 @@ final class SkinPackScreen extends UiScreen {
     private boolean folderUnavailable;
 
     SkinPackScreen(EditScreen parent, String groupId) {
+        this(parent, groupId, null);
+    }
+
+    SkinPackScreen(Screen parent, String groupId, java.util.function.BiConsumer<String, String> customPick) {
         super(tr("skin_pack.title"));
         this.parent = parent;
         this.groupId = groupId;
+        this.customPick = customPick;
         ClientSkinPacks.reload();
     }
 
@@ -57,7 +63,7 @@ final class SkinPackScreen extends UiScreen {
         visibleRows = Math.max(1, (listInner.h() - ROW_PITCH + 3) / ROW_PITCH);
         UiButton ysm = new UiButton(listInner.x(), listInner.y(), listInner.w(), ROW_H,
                 tr("ysm_pack.title"), UiIcons.ACT_FOLDER, UiButton.Style.BUTTON,
-                () -> Minecraft.getInstance().setScreen(new YsmPackScreen(this, parent, groupId, "")));
+                () -> Minecraft.getInstance().setScreen(new YsmPackScreen(this, parent, groupId, "", customPick)));
         ysm.accent(accent).tip(tr("ysm_pack.open_tip"));
         ysm.lock(!YsmSupport.available(), tr("ysm_pack.unavailable"));
         addRenderableWidget(ysm);
@@ -133,10 +139,15 @@ final class SkinPackScreen extends UiScreen {
     }
 
     private void addPack(ClientSkinPacks.Listing row) {
-        CrowdData.Emitter group = EditTool.selected();
-        if (group == null || !groupId.equals(group.id) || AppearanceModes.isWhite(group)) return;
         String id = row.rowId();
         if (ClientSkinPacks.listing(id) == null) return;
+        if (customPick != null) {
+            customPick.accept(id, row.name());
+            Minecraft.getInstance().setScreen(parent);
+            return;
+        }
+        CrowdData.Emitter group = EditTool.selected();
+        if (group == null || !groupId.equals(group.id) || AppearanceModes.isWhite(group)) return;
         if (ObjectEntries.append(group, id, "", row.name())) {
             ObjectEntries.finishAdding(group, 1);
             Minecraft.getInstance().setScreen(parent);

@@ -166,7 +166,7 @@ final class JurisdictionClient {
                         }
                     }
                 }
-                boolean isArmed = team.mode() != CrowdTeams.Mode.WANDER || JurisdictionZones.hasEquipment(team.equipment()) || hasCombatRole;
+                boolean isArmed = team.mode() != CrowdTeams.Mode.WANDER || team.hasAnyEquipment() || hasCombatRole;
                 if (!isArmed) continue;
                 int cap = Math.max(0, range.end() - range.first());
                 total += cap;

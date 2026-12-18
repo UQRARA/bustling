@@ -505,6 +505,19 @@ public final class EditScreen extends UiScreen {
     }
 
     private void showGroup(CrowdTeams.Team group) {
+        if (group != null && emitter() != null && minecraft != null) {
+            var row = emitter();
+            var teams = CrowdTeams.of(row);
+            int idx = teams.indexOf(group);
+            if (idx >= 0) {
+                setFocused(null);
+                clearObjectSelection();
+                lastClickedGroup = null;
+                ToolSounds.gear();
+                minecraft.setScreen(SquadCardScreen.forLiveSquad(this, row, idx, this::rebuildRowFields));
+                return;
+            }
+        }
         setFocused(null);
         clearObjectSelection();
         lastClickedGroup = null;
@@ -619,7 +632,7 @@ public final class EditScreen extends UiScreen {
             if (team != null && team.byObject() && !entry.keys().isEmpty()) {
                 int unitIdx = team.objects().indexOf(entry.keys().getFirst());
                 if (unitIdx >= 0) {
-                    CrowdTeams.CombatRole eff = team.effectiveRole(unitIdx, hasRangedEquip(team.equipment()));
+                    CrowdTeams.CombatRole eff = team.effectiveRole(unitIdx, CrowdLoadouts.hasRangedMainhand(team.effectiveUnitEquipment(unitIdx)));
                     int roleAccent = eff == CrowdTeams.CombatRole.RANGED ? 0x38BDF8
                             : eff == CrowdTeams.CombatRole.FLEE ? 0xC084FC : 0xF59E0B;
                     String roleTip = switch (eff) {

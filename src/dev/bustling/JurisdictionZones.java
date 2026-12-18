@@ -856,7 +856,7 @@ final class JurisdictionZones {
             } else {
                 label = "组 " + (i + 1);
             }
-            boolean armed = hasEquipment(team.equipment());
+            boolean armed = team.hasAnyEquipment();
             out.add(new ArmedGroupEntry(owner, team, i, label, members, armed));
         }
     }
@@ -943,9 +943,12 @@ final class JurisdictionZones {
         }
         List<CrowdTeams.CombatRole> clonedRoles = team.roles() != null && team.roles().size() == assignedObjects.size()
                 ? java.util.Collections.unmodifiableList(new ArrayList<>(team.roles())) : null;
+        List<CrowdLoadouts.Profile> clonedUnitEq = team.unitEquipment() != null && team.unitEquipment().size() == assignedObjects.size()
+                ? java.util.Collections.unmodifiableList(new ArrayList<>(team.unitEquipment())) : null;
         CrowdTeams.Team copy = new CrowdTeams.Team(
                 team.mode(), 0, List.copyOf(assignedObjects), nextNumber, nextId,
-                team.copies(), team.size(), team.shares(), team.equipment(), team.mount(), team.spacing(), clonedRoles);
+                team.copies(), team.size(), team.shares(), team.equipment(), team.mount(), team.spacing(),
+                clonedRoles, clonedUnitEq);
         existing.add(copy);
         if (!CrowdTeams.valid(existing)) return false;
         target.mobs = targetMobs;
@@ -1072,6 +1075,19 @@ final class JurisdictionZones {
         return true;
     }
 
+    static boolean setSquadUnitEquipment(CrowdData.Emitter owner, int teamIndex, int unitIndex, CrowdLoadouts.Profile profile) {
+        if (owner == null || !CrowdLoadouts.valid(profile)) return false;
+        List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(owner));
+        if (teamIndex < 0 || teamIndex >= list.size()) return false;
+        CrowdTeams.Team cur = list.get(teamIndex);
+        if (!cur.byObject() || unitIndex < 0 || unitIndex >= cur.objects().size()) return false;
+        CrowdTeams.Team updated = cur.withUnitEquipment(unitIndex, profile);
+        list.set(teamIndex, updated);
+        if (!CrowdTeams.valid(list)) return false;
+        owner.teams = List.copyOf(list);
+        return true;
+    }
+
     /** Adds or replaces a model/skin unit inside an armed squad cleanly with a fresh 36-char UUID entryId. */
     static boolean applyModelToSquad(CrowdData.Emitter owner, int teamIndex, String mobId, String nbt, String displayName, boolean replaceAll) {
         if (owner == null || mobId == null || mobId.isBlank()) return false;
@@ -1088,6 +1104,8 @@ final class JurisdictionZones {
         if (replaceAll || !cur.byObject()) {
             CrowdTeams.CombatRole keepRole = cur.byObject() && !cur.objects().isEmpty() ? cur.role(0) : null;
             List<CrowdTeams.CombatRole> roles = keepRole == null ? null : java.util.Collections.singletonList(keepRole);
+            CrowdLoadouts.Profile keepEq = cur.byObject() && !cur.objects().isEmpty() ? cur.unitEquipmentAt(0) : null;
+            List<CrowdLoadouts.Profile> unitEqs = keepEq == null ? null : java.util.Collections.singletonList(keepEq);
             int num = cur.byObject() ? CrowdTeams.numberOf(list, cur) : (teamIndex + 1);
             int size = cur.byObject() ? cur.sizePerCopy() : Math.clamp(cur.members(), 1, CrowdTeams.MAX_MEMBERS);
             int copies = cur.byObject() ? cur.copiesCount() : 1;
@@ -1096,7 +1114,7 @@ final class JurisdictionZones {
                 mobs.removeIf(m -> m != null && oldKeys.contains(CrowdTeams.ObjectKey.of(m)));
             }
             updated = new CrowdTeams.Team(cur.mode(), 0, List.of(newKey), num, cur.byObject() ? cur.id() : null,
-                    copies, size, null, cur.equipment(), cur.mount(), cur.spacing(), roles);
+                    copies, size, null, cur.equipment(), cur.mount(), cur.spacing(), roles, unitEqs);
         } else {
             List<CrowdTeams.ObjectKey> objs = new ArrayList<>(cur.objects());
             objs.add(newKey);
@@ -1111,9 +1129,15 @@ final class JurisdictionZones {
                 roles.add(null);
                 roles = java.util.Collections.unmodifiableList(roles);
             }
+            List<CrowdLoadouts.Profile> unitEqs = null;
+            if (cur.unitEquipment() != null) {
+                unitEqs = new ArrayList<>(cur.unitEquipment());
+                unitEqs.add(null);
+                unitEqs = java.util.Collections.unmodifiableList(unitEqs);
+            }
             updated = new CrowdTeams.Team(cur.mode(), 0, List.copyOf(objs), cur.number(), cur.id(),
                     cur.copies(), cur.size(), shares == null ? null : List.copyOf(shares),
-                    cur.equipment(), cur.mount(), cur.spacing(), roles);
+                    cur.equipment(), cur.mount(), cur.spacing(), roles, unitEqs);
         }
         list.set(teamIndex, updated);
         if (!CrowdTeams.valid(list)) return false;
@@ -1224,7 +1248,7 @@ final class JurisdictionZones {
             if (cand == null || !cand.byObject()) continue;
             boolean idMatches = wantId == null ? cand.id() == null : wantId.equalsIgnoreCase(cand.id());
             if (idMatches && cand.mode() == wantMode && cand.sizePerCopy() == wantSize && cand.copiesCount() == wantCopies
-                    && java.util.Objects.equals(cand.equipment(), team.equipment())
+                    && java.util.Objects.equals(cand.equipment(), team.equipment()) && java.util.Objects.equals(cand.unitEquipment(), team.unitEquipment()) && java.util.Objects.equals(cand.roles(), team.roles())
                     && java.util.Objects.equals(cand.mount(), team.mount())
                     && java.util.Objects.equals(cand.roles(), team.roles())
                     && wantMobIds.equals(teamMobIds(district, cand))) {
@@ -1279,9 +1303,11 @@ final class JurisdictionZones {
                 ? List.copyOf(team.shares()) : null;
         List<CrowdTeams.CombatRole> importedRoles = (team.byObject() && team.roles() != null && team.roles().size() == clonedObjects.size())
                 ? java.util.Collections.unmodifiableList(new ArrayList<>(team.roles())) : null;
+        List<CrowdLoadouts.Profile> importedUnitEq = (team.byObject() && team.unitEquipment() != null && team.unitEquipment().size() == clonedObjects.size())
+                ? java.util.Collections.unmodifiableList(new ArrayList<>(team.unitEquipment())) : null;
         CrowdTeams.Team imported = new CrowdTeams.Team(
                 combatMode, 0, List.copyOf(clonedObjects), nextNum, nextId,
-                copies, size, shares, team.equipment(), team.mount(), team.spacing(), importedRoles);
+                copies, size, shares, team.equipment(), team.mount(), team.spacing(), importedRoles, importedUnitEq);
         existing.add(imported);
         if (!CrowdTeams.valid(existing)) return -1;
         district.mobs = dstMobs;

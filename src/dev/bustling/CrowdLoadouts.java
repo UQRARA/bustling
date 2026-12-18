@@ -146,6 +146,55 @@ final class CrowdLoadouts {
         return List.copyOf(result);
     }
 
+    /** Returns the deterministic single item equipped in a slot for a squad unit, or null if empty. */
+    static Choice singleChoice(Profile profile, Slot slot) {
+        if (profile == null || slot == null) return null;
+        List<Choice> r = row(profile, slot);
+        if (r.isEmpty()) return null;
+        Choice best = null;
+        for (Choice c : r) {
+            if (c == null || c.empty() || c.percent() <= 0) continue;
+            if (best == null || c.percent() > best.percent()) best = c;
+        }
+        return best;
+    }
+
+    /** Sets a deterministic 100% single item (or clears the slot when id is null/air) without percentage pools. */
+    static Profile withSingleItem(Profile profile, Slot slot, String id, Gun gun) {
+        if (slot == null) return profile;
+        if (id == null || id.isBlank() || EMPTY.equals(id)) {
+            return withRow(profile, slot, List.of());
+        }
+        List<Choice> options = new ArrayList<>(CANDIDATES);
+        options.add(new Choice(id, 100, gun));
+        for (int i = 1; i < CANDIDATES; i++) options.add(LEGACY_EMPTY);
+        return withRow(profile, slot, List.copyOf(options));
+    }
+
+    static boolean hasAnyItem(Profile profile) {
+        if (profile == null || profile.rows == null) return false;
+        for (var r : profile.rows) {
+            if (r == null) continue;
+            for (var c : r) {
+                if (c != null && !c.empty() && c.percent() > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasRangedMainhand(Profile profile) {
+        if (profile == null) return false;
+        for (var c : row(profile, Slot.MAINHAND)) {
+            if (c == null || c.empty() || c.percent() <= 0) continue;
+            String id = c.item();
+            if (c.gun() != null || id.startsWith("tacz:")
+                    || "minecraft:bow".equals(id) || "minecraft:crossbow".equals(id) || "minecraft:trident".equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static Choice pick(List<Choice> row, String layout, int member, Slot slot) {
         if (row.isEmpty()) return null;
         long seed = layout.hashCode() * 31L + member * 0x9e3779b97f4a7c15L + slot.ordinal() * 0x632be59bd9b4e019L;

@@ -13,8 +13,14 @@ final class ModelPreview {
     private ModelPreview() {}
 
     static void skin(GuiGraphics g, SkinLibrary.Skin skin, double x, double floor, float scale, float spin) {
+        skin(g, skin, null, x, floor, scale, spin);
+    }
+
+    static void skin(GuiGraphics g, SkinLibrary.Skin skin, CrowdLoadouts.Profile profile,
+                     double x, double floor, float scale, float spin) {
         var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
         var layer = RenderType.entityCutoutNoCull(skin.texture());
+        var model = ClientSkinPacks.previewModel(skin.slim());
         var pose = g.pose();
         pose.pushPose();
         try {
@@ -22,15 +28,23 @@ final class ModelPreview {
             pose.scale(scale, scale, scale);
             pose.mulPose(Axis.YP.rotationDegrees(spin));
             pose.translate(0, -1.5, 0);
-            ClientSkinPacks.renderPlayer(ClientSkinPacks.previewModel(skin.slim()), pose, buffers.getBuffer(layer),
+            ClientSkinPacks.renderPlayer(model, pose, buffers.getBuffer(layer),
                     FULL_LIGHT, OverlayTexture.NO_OVERLAY, -1, true);
+            if (profile != null && CrowdLoadouts.hasAnyItem(profile)) {
+                CrowdEquipmentRender.previewPlayerEquipment(model, pose, buffers, FULL_LIGHT, profile);
+            }
         } finally {
             pose.popPose();
-            buffers.endBatch(layer);
+            buffers.endBatch();
         }
     }
 
     static void entity(GuiGraphics g, Entity entity, double x, double floor, float scale, float spin, long time) {
+        entity(g, entity, null, x, floor, scale, spin, time);
+    }
+
+    static void entity(GuiGraphics g, Entity entity, CrowdLoadouts.Profile profile,
+                       double x, double floor, float scale, float spin, long time) {
         entity.setPos(0, 0, 0);
         entity.setYRot(0);
         entity.setXRot(0);
@@ -46,7 +60,13 @@ final class ModelPreview {
             pose.translate(x, floor, 200);
             pose.scale(scale, -scale, scale);
             pose.mulPose(Axis.YP.rotationDegrees(spin));
-            RenderPolicy.renderNpcAware(mc.getEntityRenderDispatcher(), entity, 0, 0, 0, 0, 1, pose, buffers, FULL_LIGHT);
+            Runnable drawCall = () -> RenderPolicy.renderNpcAware(
+                    mc.getEntityRenderDispatcher(), entity, 0, 0, 0, 0, 1, pose, buffers, FULL_LIGHT);
+            if (entity instanceof net.minecraft.world.entity.LivingEntity living && profile != null) {
+                CrowdEquipmentRender.withSingleProfile(living, profile, drawCall);
+            } else {
+                drawCall.run();
+            }
         } finally {
             pose.popPose();
             buffers.endBatch();

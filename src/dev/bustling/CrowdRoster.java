@@ -19,16 +19,22 @@ final class CrowdRoster {
     static final class Choices {
         private final List<CrowdData.Emitter.MobWeight> models = new ArrayList<>();
         private final List<CrowdTeams.CombatRole> roles = new ArrayList<>();
+        private final List<CrowdLoadouts.Profile> equipments = new ArrayList<>();
         private final List<Double> cumulative = new ArrayList<>();
         private double total;
 
         void add(CrowdData.Emitter.MobWeight model, double weight) {
-            add(model, weight, null);
+            add(model, weight, null, null);
         }
 
         void add(CrowdData.Emitter.MobWeight model, double weight, CrowdTeams.CombatRole role) {
+            add(model, weight, role, null);
+        }
+
+        void add(CrowdData.Emitter.MobWeight model, double weight, CrowdTeams.CombatRole role, CrowdLoadouts.Profile equip) {
             models.add(model);
             roles.add(role);
+            equipments.add(equip);
             total += Math.max(0, weight);
             cumulative.add(total);
         }
@@ -54,6 +60,11 @@ final class CrowdRoster {
         CrowdTeams.CombatRole pickRole(double roll) {
             int idx = pickIndex(roll);
             return idx < 0 ? null : roles.get(idx);
+        }
+
+        CrowdLoadouts.Profile pickEquipment(double roll) {
+            int idx = pickIndex(roll);
+            return idx < 0 ? null : equipments.get(idx);
         }
     }
 
@@ -83,7 +94,7 @@ final class CrowdRoster {
             }
             for (int i = 0; i < team.objects().size(); i++) {
                 var model = models.get(team.objects().get(i));
-                if (model != null) choices.add(model, team.share(i, model.weight), team.role(i));
+                if (model != null) choices.add(model, team.share(i, model.weight), team.role(i), team.effectiveUnitEquipment(i));
             }
         }
         if (choices.models.isEmpty()) {
@@ -135,7 +146,7 @@ final class CrowdRoster {
                     var model = models.get(team.objects().get(i));
                     if (model == null) continue;
                     grouped.add(model);
-                    choices.add(model, team.share(i, model.weight), team.role(i));
+                    choices.add(model, team.share(i, model.weight), team.role(i), team.effectiveUnitEquipment(i));
                 }
                 if (choices.models.isEmpty()) continue;
                 int size = team.copiesCount() * team.sizePerCopy();
@@ -213,8 +224,20 @@ final class CrowdRoster {
     }
 
     static CrowdLoadouts.Profile equipment(CrowdData.Emitter row, int index) {
-        for (var range : teams(row)) {
-            if (index >= range.first && index < range.end) return range.team.equipment();
+        var plan = plan(row);
+        if (plan == null || row == null || row.id == null) return null;
+        long seed = row.id.hashCode() * 31L + index - 7046029254386353131L;
+        seed = (seed ^ seed >>> 30) * -4658895280553007687L;
+        seed = (seed ^ seed >>> 27) * -7723592293110705685L;
+        double roll = ((seed ^ seed >>> 31) >>> 11) * 0x1.0p-53;
+        for (var range : plan.teams) {
+            if (index >= range.first && index < range.end) {
+                if (range.models != null) {
+                    CrowdLoadouts.Profile unitEq = range.models.pickEquipment(roll);
+                    if (unitEq != null) return unitEq;
+                }
+                return range.team.equipment();
+            }
         }
         return null;
     }

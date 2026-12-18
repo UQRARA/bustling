@@ -311,6 +311,47 @@ final class CrowdEquipmentRender {
         }
     }
 
+    /** Temporarily applies a deterministic single-person Profile onto any LivingEntity for live 3D card previews. */
+    static void withSingleProfile(LivingEntity entity, CrowdLoadouts.Profile profile, Runnable render) {
+        if (entity == null) {
+            render.run();
+            return;
+        }
+        var previous = takeScratch();
+        try {
+            for (var slot : SLOTS) {
+                int idx = slot.ordinal();
+                var choice = CrowdLoadouts.singleChoice(profile, slot);
+                ItemStack stack = choice == null ? ItemStack.EMPTY : item(choice);
+                if (stack == null || (!stack.isEmpty() && !fits(slot, naturalSlot(stack.getItem())))) {
+                    stack = ItemStack.EMPTY;
+                }
+                var original = entity.getItemBySlot(ENTITY_SLOTS[idx]);
+                previous[idx] = original;
+                entity.setItemSlot(ENTITY_SLOTS[idx], stack);
+            }
+            render.run();
+        } finally {
+            restore(entity, previous);
+        }
+    }
+
+    /** Renders single-person armor, elytra, custom heads, weapons & TaCZ guns directly onto a preview PlayerModel. */
+    @SuppressWarnings("unchecked")
+    static void previewPlayerEquipment(PlayerModel<?> model, PoseStack pose, MultiBufferSource buffers, int light,
+                                       CrowdLoadouts.Profile profile) {
+        if (model == null || profile == null || !CrowdLoadouts.hasAnyItem(profile)) return;
+        var minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) return;
+        if (equipmentProxy == null || equipmentProxy.level() != minecraft.level) {
+            equipmentProxy = new ArmorStand(EntityType.ARMOR_STAND, minecraft.level);
+        }
+        var proxy = equipmentProxy;
+        if (playerLayers == null) playerLayers = new PlayerLayers(minecraft);
+        playerLayers.model = (PlayerModel<LivingEntity>) model;
+        withSingleProfile(proxy, profile, () -> playerLayers.draw(proxy, pose, buffers, light, false));
+    }
+
     @SuppressWarnings("unchecked")
     static void player(PlayerModel<?> model, PoseStack pose, MultiBufferSource buffers, int light,
                        CrowdData.Emitter row, CrowdSampler.Ghost ghost, boolean umbrella) {

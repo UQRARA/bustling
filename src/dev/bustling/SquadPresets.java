@@ -32,9 +32,13 @@ final class SquadPresets {
     /** Optional override used by offline unit tests so FMLPaths is not needed. */
     static volatile Path customFile;
 
-    record MobSpec(String id, double weight, String nbt, String name, Double share, CrowdTeams.CombatRole role) {
+    record MobSpec(String id, double weight, String nbt, String name, Double share,
+                   CrowdTeams.CombatRole role, CrowdLoadouts.Profile equipment) {
+        MobSpec(String id, double weight, String nbt, String name, Double share, CrowdTeams.CombatRole role) {
+            this(id, weight, nbt, name, share, role, null);
+        }
         MobSpec(String id, double weight, String nbt, String name, Double share) {
-            this(id, weight, nbt, name, share, null);
+            this(id, weight, nbt, name, share, null, null);
         }
     }
 
@@ -46,7 +50,11 @@ final class SquadPresets {
         }
 
         boolean armed() {
-            return JurisdictionZones.hasEquipment(equipment);
+            if (JurisdictionZones.hasEquipment(equipment)) return true;
+            if (mobs != null) {
+                for (var m : mobs) if (m != null && JurisdictionZones.hasEquipment(m.equipment)) return true;
+            }
+            return false;
         }
     }
 
@@ -140,7 +148,8 @@ final class SquadPresets {
                 String nbt = m.nbt == null ? "" : m.nbt;
                 String mName = m.name == null ? "" : m.name;
                 Double sh = m.share != null && Double.isFinite(m.share) && m.share >= 0 && m.share <= 1 ? m.share : null;
-                cleanMobs.add(new MobSpec(m.id, w, nbt, mName, sh, m.role));
+                CrowdLoadouts.Profile unitEq = m.equipment != null && CrowdLoadouts.valid(m.equipment) ? m.equipment : null;
+                cleanMobs.add(new MobSpec(m.id, w, nbt, mName, sh, m.role, unitEq));
             }
         }
         if (cleanMobs.isEmpty()) {
@@ -196,12 +205,13 @@ final class SquadPresets {
                 CrowdData.Emitter.MobWeight srcMob = lookup.get(key);
                 Double sh = team.shares() != null && i < team.shares().size() ? team.shares().get(i) : null;
                 CrowdTeams.CombatRole r = team.role(i);
+                CrowdLoadouts.Profile uEq = team.effectiveUnitEquipment(i);
                 if (srcMob != null) {
                     specs.add(new MobSpec(srcMob.id, srcMob.weight > 0 ? srcMob.weight : 1.0,
                             srcMob.nbt == null ? "" : srcMob.nbt,
-                            srcMob.name == null ? "" : srcMob.name, sh, r));
+                            srcMob.name == null ? "" : srcMob.name, sh, r, uEq));
                 } else {
-                    specs.add(new MobSpec(key.id(), 1.0, "", "", sh, r));
+                    specs.add(new MobSpec(key.id(), 1.0, "", "", sh, r, uEq));
                 }
             }
         }
@@ -230,6 +240,39 @@ final class SquadPresets {
         if (created == null) return null;
         if (existingIdx >= 0) cache.set(existingIdx, created);
         else cache.add(created);
+        save();
+        return created;
+    }
+
+    static synchronized Preset saveEdited(Preset edited) {
+        if (edited == null) return null;
+        loadIfNeeded();
+        Preset clean = sanitize(edited);
+        if (clean == null) return null;
+        for (int i = 0; i < cache.size(); i++) {
+            if (clean.id.equals(cache.get(i).id)) {
+                cache.set(i, clean);
+                save();
+                return clean;
+            }
+        }
+        if (cache.size() >= MAX_PRESETS) return null;
+        cache.add(clean);
+        save();
+        return clean;
+    }
+
+    static synchronized Preset createBlank(String rawName) {
+        loadIfNeeded();
+        if (cache.size() >= MAX_PRESETS) return null;
+        String name = cleanName(rawName);
+        if (name.isEmpty()) name = "预设 " + (cache.size() + 1);
+        Preset created = sanitize(new Preset(
+                UUID.randomUUID().toString(), name, CrowdTeams.Mode.COLUMN, 1, 4, null,
+                List.of(new MobSpec("bustling:steve", 1.0, "", "Steve", 1.0, CrowdTeams.CombatRole.MELEE, null)),
+                null, null));
+        if (created == null) return null;
+        cache.add(created);
         save();
         return created;
     }
@@ -271,8 +314,10 @@ final class SquadPresets {
         List<CrowdTeams.ObjectKey> assigned = new ArrayList<>(preset.mobs.size());
         List<Double> shares = new ArrayList<>(preset.mobs.size());
         List<CrowdTeams.CombatRole> roles = new ArrayList<>(preset.mobs.size());
+        List<CrowdLoadouts.Profile> unitEqs = new ArrayList<>(preset.mobs.size());
         boolean hasAllShares = true;
         boolean anyRole = false;
+        boolean anyUnitEq = false;
 
         for (MobSpec spec : preset.mobs) {
             CrowdData.Emitter.MobWeight mob = new CrowdData.Emitter.MobWeight(
@@ -289,6 +334,9 @@ final class SquadPresets {
             }
             if (spec.role != null) anyRole = true;
             roles.add(spec.role);
+            CrowdLoadouts.Profile uEq = spec.equipment != null ? spec.equipment : preset.equipment;
+            if (uEq != null) anyUnitEq = true;
+            unitEqs.add(uEq);
         }
         if (assigned.isEmpty()) return false;
 
@@ -333,9 +381,11 @@ final class SquadPresets {
         List<Double> finalShares = hasAllShares && shares.size() == assigned.size() ? List.copyOf(shares) : null;
 
         List<CrowdTeams.CombatRole> finalRoles = anyRole ? java.util.Collections.unmodifiableList(roles) : null;
+        List<CrowdLoadouts.Profile> finalUnitEqs = anyUnitEq ? java.util.Collections.unmodifiableList(unitEqs) : null;
         CrowdTeams.Team team = new CrowdTeams.Team(
                 mode, 0, List.copyOf(assigned), nextNum, nextId,
-                copies, size, finalShares, preset.equipment, preset.mount, preset.spacing, finalRoles);
+                copies, size, finalShares, anyUnitEq ? null : preset.equipment, preset.mount, preset.spacing,
+                finalRoles, finalUnitEqs);
         existing.add(team);
         if (!CrowdTeams.valid(existing)) return false;
 

@@ -33,7 +33,7 @@ final class CrowdMountScreen extends UiScreen {
     private static final int GEAR_SLOT_STRIDE = 19;
     private static final int QUICK_STRIDE = 16;
 
-    private final EditScreen parent;
+    private final net.minecraft.client.gui.screens.Screen parent;
     private final CrowdEdits.Key key;
     private final CrowdTeams.Team target;
     private Tab tab = Tab.GEAR;
@@ -52,7 +52,7 @@ final class CrowdMountScreen extends UiScreen {
     private int inventoryStride, gearInventoryStride, gearSlotsY, quickY, gearInvY;
     private int listX, listY, listW, listH;
 
-    CrowdMountScreen(EditScreen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
+    CrowdMountScreen(net.minecraft.client.gui.screens.Screen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
         super(tr("mount.title", scope));
         this.parent = parent;
         this.key = CrowdEdits.key(layout);
@@ -60,7 +60,7 @@ final class CrowdMountScreen extends UiScreen {
         this.tab = team != null && team.mount() != null ? Tab.GEAR : Tab.INVENTORY;
     }
 
-    @Override protected EditScreen parentScreen() { return parent; }
+    @Override protected net.minecraft.client.gui.screens.Screen parentScreen() { return parent; }
     @Override protected int nominalWidth() { return 384; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected boolean showReset() { return false; }

@@ -19,9 +19,10 @@ final class YsmPackScreen extends UiScreen {
     private static final long DOUBLE_CLICK_MS = 350;
 
     private final Screen parent;
-    private final EditScreen editor;
+    private final Screen editor;
     private final String groupId;
     private final String prefix;
+    private final java.util.function.BiConsumer<String, String> customPick;
     private final Map<Entry, UiButton> rowButtons = new LinkedHashMap<>();
     private final PackPreview preview = new PackPreview();
     private List<Entry> entries = List.of();
@@ -39,12 +40,18 @@ final class YsmPackScreen extends UiScreen {
 
     record Entry(String label, String folder, List<YsmClientModels.Model> models) {}
 
-    YsmPackScreen(Screen parent, EditScreen editor, String groupId, String prefix) {
+    YsmPackScreen(Screen parent, Screen editor, String groupId, String prefix) {
+        this(parent, editor, groupId, prefix, null);
+    }
+
+    YsmPackScreen(Screen parent, Screen editor, String groupId, String prefix,
+                  java.util.function.BiConsumer<String, String> customPick) {
         super(tr("ysm_pack.title"));
         this.parent = parent;
         this.editor = editor;
         this.groupId = groupId;
         this.prefix = prefix;
+        this.customPick = customPick;
     }
 
     @Override protected boolean canReset() { return false; }
@@ -129,7 +136,7 @@ final class YsmPackScreen extends UiScreen {
         long now = Util.getMillis();
         if (row.equals(selected) && now - lastClick <= DOUBLE_CLICK_MS) {
             if (row.folder() != null) {
-                Minecraft.getInstance().setScreen(new YsmPackScreen(this, editor, groupId, row.folder()));
+                Minecraft.getInstance().setScreen(new YsmPackScreen(this, editor, groupId, row.folder(), customPick));
             } else {
                 addSelected();
             }
@@ -146,8 +153,16 @@ final class YsmPackScreen extends UiScreen {
     }
 
     private void addSelected() {
+        if (selected == null) return;
+        if (customPick != null) {
+            for (var model : selected.models()) {
+                customPick.accept(model.listing().rowId(), model.listing().name());
+            }
+            Minecraft.getInstance().setScreen(editor);
+            return;
+        }
         CrowdData.Emitter group = EditTool.selected();
-        if (selected == null || group == null || !groupId.equals(group.id)) return;
+        if (group == null || !groupId.equals(group.id)) return;
         if (YsmClientModels.addModels(group, selected.models())) {
             Minecraft.getInstance().setScreen(editor);
         }

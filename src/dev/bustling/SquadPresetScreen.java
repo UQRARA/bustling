@@ -212,7 +212,10 @@ final class SquadPresetScreen extends UiScreen {
                     return true;
                 }
                 if (!isSaveMode()) {
-                    doApply(r.preset);
+                    if (minecraft != null) {
+                        ToolSounds.gear();
+                        minecraft.setScreen(SquadCardScreen.forPreset(this, r.preset.id(), target, this::rebuildRows));
+                    }
                     return true;
                 } else if (nameBox != null) {
                     nameBox.setValue(r.preset.name());
@@ -240,7 +243,7 @@ final class SquadPresetScreen extends UiScreen {
             g.fill(area.x(), area.y(), area.right(), area.y() + 36, 0xff192634);
             g.fill(area.x(), area.y(), area.x() + 2, area.y() + 36, 0xff34d399);
             int members = savingTeam.byObject() ? savingTeam.copiesCount() * savingTeam.sizePerCopy() : savingTeam.members();
-            String gear = JurisdictionZones.hasEquipment(savingTeam.equipment()) ? " · ⚔" + tr("jurisdiction.force_armed") : "";
+            String gear = savingTeam.hasAnyEquipment() ? " · ⚔" + tr("jurisdiction.force_armed") : "";
             String summary = tr("preset.saving_summary", modeLabel(savingTeam.mode()), members) + gear;
             g.drawString(font, UiKit.ellipsis(font, summary, area.w() - 10), area.x() + 6, area.y() + 4, 0xffa7f3d0, false);
         }
