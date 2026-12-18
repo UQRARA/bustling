@@ -137,7 +137,7 @@ final class CrowdEquipmentScreen extends UiScreen {
             layout.teams = List.copyOf(teams);
         }
         CrowdData.save();
-        if (JurisdictionZones.isJurisdiction(layout)) WorldSystem.invalidate();
+        if (JurisdictionZones.isJurisdiction(layout) || parent instanceof JurisdictionScreen) WorldSystem.invalidate();
         refresh();
     }
 

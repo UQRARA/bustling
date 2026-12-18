@@ -60,6 +60,11 @@ final class CrowdRoster {
         if (team.byObject()) {
             var models = new HashMap<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight>();
             for (var model : mobRows(district)) models.put(CrowdTeams.ObjectKey.of(model), model);
+            if (district.mobs != null) {
+                for (var model : district.mobs) {
+                    if (model != null && model.entryId != null) models.putIfAbsent(CrowdTeams.ObjectKey.of(model), model);
+                }
+            }
             for (int i = 0; i < team.objects().size(); i++) {
                 var model = models.get(team.objects().get(i));
                 if (model != null) choices.add(model, team.share(i, model.weight));
@@ -101,6 +106,11 @@ final class CrowdRoster {
             var models = new HashMap<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight>();
             var available = mobRows(row);
             for (var model : available) models.put(CrowdTeams.ObjectKey.of(model), model);
+            if (row.mobs != null) {
+                for (var model : row.mobs) {
+                    if (model != null && model.entryId != null) models.putIfAbsent(CrowdTeams.ObjectKey.of(model), model);
+                }
+            }
             var grouped = new HashSet<CrowdData.Emitter.MobWeight>();
             for (var team : CrowdTeams.of(row)) {
                 if (!team.byObject()) continue;

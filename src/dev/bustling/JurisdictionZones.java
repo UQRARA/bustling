@@ -374,15 +374,20 @@ final class JurisdictionZones {
         return false;
     }
 
-    /** Clears district-armed bindings on spawn points inside a district that is being deleted. */
+    /** Cleans up district-armed spawn points when a district is deleted: unbinds layout-covered ones, removes standalone ones. */
     static void cleanupRemovedDistrictSpawns(List<CrowdData.Emitter> rows, CrowdData.Emitter deleted) {
         if (rows == null || deleted == null || !isJurisdiction(deleted) || deleted.polygon == null) return;
         String dim = deleted.dim == null || deleted.dim.isBlank() ? "minecraft:overworld" : deleted.dim;
-        for (CrowdData.Emitter row : rows) {
+        var it = rows.iterator();
+        while (it.hasNext()) {
+            CrowdData.Emitter row = it.next();
             if (!isDistrictArmedSpawn(row) || row.a == null) continue;
             String rDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
-            if (dim.equals(rDim) && pointInPolygonXZ(deleted.polygon, row.a[0], row.a[2])) {
+            if (!dim.equals(rDim) || !pointInPolygonXZ(deleted.polygon, row.a[0], row.a[2])) continue;
+            if (coveredByNormalLayout(rows, row)) {
                 row.spawnTarget = null;
+            } else {
+                it.remove();
             }
         }
     }
@@ -768,11 +773,19 @@ final class JurisdictionZones {
         return false;
     }
 
-    /** Collects ONLY the district's own armed squads (never mixes with or occupies path/area settings). */
+    /**
+     * Recognizes ALL grouped squads inside the district by default:
+     * 1) District's own unassigned / spawn-bound squads (source == district)
+     * 2) Every existing group inside all governed paths & areas in this district (source == layout)
+     */
     static List<ArmedGroupEntry> collectArmedGroups(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
         if (rows == null || !isJurisdiction(district)) return List.of();
         var list = new ArrayList<ArmedGroupEntry>();
         addGroupsFrom(district, list);
+        for (CrowdData.Emitter layout : governedLayouts(rows, district)) {
+            if (DiffuserData.isDiffuser(layout)) continue;
+            addGroupsFrom(layout, list);
+        }
         return list;
     }
 
@@ -863,10 +876,15 @@ final class JurisdictionZones {
         for (var m : CrowdRoster.mobRows(source)) {
             sourceLookup.put(CrowdTeams.ObjectKey.of(m), m);
         }
+        if (source.mobs != null) {
+            for (var m : source.mobs) {
+                if (m != null) sourceLookup.putIfAbsent(CrowdTeams.ObjectKey.of(m), m);
+            }
+        }
         List<CrowdTeams.ObjectKey> assignedObjects = new ArrayList<>(team.objects().size());
         for (CrowdTeams.ObjectKey key : team.objects()) {
             CrowdData.Emitter.MobWeight srcMob = sourceLookup.get(key);
-            if (usedByOtherTeams.contains(key)) {
+            if (usedByOtherTeams.contains(key) || targetKeys.contains(key)) {
                 String newEntryId = UUID.randomUUID().toString();
                 String mobId = srcMob != null ? srcMob.id : key.id();
                 double weight = srcMob != null ? srcMob.weight : 1.0;
@@ -877,13 +895,14 @@ final class JurisdictionZones {
                 targetMobs.add(cloned);
                 assignedObjects.add(CrowdTeams.ObjectKey.of(cloned));
             } else {
-                if (!targetKeys.contains(key) && srcMob != null) {
-                    CrowdData.Emitter.MobWeight cloned = new CrowdData.Emitter.MobWeight(srcMob.id, srcMob.weight, srcMob.nbt, srcMob.name);
-                    cloned.entryId = srcMob.entryId;
-                    targetMobs.add(cloned);
-                    targetKeys.add(key);
-                }
-                assignedObjects.add(key);
+                CrowdData.Emitter.MobWeight cloned = srcMob != null
+                        ? new CrowdData.Emitter.MobWeight(srcMob.id, srcMob.weight, srcMob.nbt, srcMob.name)
+                        : new CrowdData.Emitter.MobWeight(key.id(), 1.0, "", "");
+                cloned.entryId = srcMob != null && srcMob.entryId != null ? srcMob.entryId : UUID.randomUUID().toString();
+                targetMobs.add(cloned);
+                CrowdTeams.ObjectKey outKey = CrowdTeams.ObjectKey.of(cloned);
+                targetKeys.add(outKey);
+                assignedObjects.add(outKey);
             }
         }
         if (assignedObjects.isEmpty()) return false;
@@ -1024,21 +1043,117 @@ final class JurisdictionZones {
             if (!dim.equals(rDim)) continue;
             if (districtArmedTeamNumber(row) == removedNum
                     && pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) {
-                it.remove();
+                if (coveredByNormalLayout(rows, row)) {
+                    row.spawnTarget = null;
+                } else {
+                    it.remove();
+                }
                 removedSpawns++;
             }
         }
         return removedSpawns;
     }
 
-    /** Deploys reserve squads (moving them onto target) or copies an existing layout's squad onto target. */
-    static boolean deployArmedGroup(CrowdData.Emitter district, CrowdData.Emitter source,
-                                    int teamIndex, CrowdTeams.Team team, CrowdData.Emitter target) {
+    /**
+     * Secondary assignment onto a path or area:
+     * - Unassigned district reserve squads (0 bound spawn points, unless keepReserve=true) MOVE onto target.
+     * - Bound district squads or existing path/area groups COPY onto target (preserving originals & spawn links).
+     */
+    static boolean deployArmedGroup(List<CrowdData.Emitter> rows, CrowdData.Emitter district, CrowdData.Emitter source,
+                                    int teamIndex, CrowdTeams.Team team, CrowdData.Emitter target, boolean keepReserve) {
         if (!assignArmedGroup(source, team, target)) return false;
-        if (source == district) {
-            removeSquad(district, teamIndex);
+        if (source == district && !keepReserve) {
+            int teamNum = teamNumber(district, team, teamIndex);
+            if (countBoundSpawns(rows, district, teamNum) == 0) {
+                removeSquad(district, teamIndex);
+            }
         }
         return true;
+    }
+
+    /**
+     * Ensures a squad exists on {@code district} so a spawn point can bind to it directly without
+     * mutating the source path/area. Returns the index inside {@code district.teams}, or -1 on failure.
+     */
+    static int ensureDistrictSquadIndex(CrowdData.Emitter district, CrowdData.Emitter source,
+                                        int sourceTeamIndex, CrowdTeams.Team team) {
+        if (!isJurisdiction(district) || source == null || team == null) return -1;
+        if (source == district) {
+            List<CrowdTeams.Team> own = CrowdTeams.of(district);
+            if (sourceTeamIndex >= 0 && sourceTeamIndex < own.size()) return sourceTeamIndex;
+            return own.indexOf(team);
+        }
+        List<CrowdTeams.Team> existing = new ArrayList<>(CrowdTeams.of(district));
+        // Reuse an already-imported identical district squad instead of duplicating cards on multi-point deploy.
+        CrowdTeams.Mode wantMode = team.mode() == null || team.mode() == CrowdTeams.Mode.WANDER
+                ? CrowdTeams.Mode.COLUMN : team.mode();
+        int wantSize = team.byObject() ? team.sizePerCopy() : Math.clamp(team.members(), 1, CrowdTeams.MAX_MEMBERS);
+        int wantCopies = team.byObject() ? team.copiesCount() : 1;
+        String wantId = team.byObject() ? team.id() : null;
+        for (int i = 0; i < existing.size(); i++) {
+            CrowdTeams.Team cand = existing.get(i);
+            if (cand == null || !cand.byObject()) continue;
+            if (wantId != null && wantId.equalsIgnoreCase(cand.id())
+                    && cand.mode() == wantMode && cand.sizePerCopy() == wantSize && cand.copiesCount() == wantCopies
+                    && java.util.Objects.equals(cand.equipment(), team.equipment())) {
+                return i;
+            }
+        }
+        if (existing.size() >= CrowdTeams.MAX_GROUPS) return -1;
+        List<CrowdData.Emitter.MobWeight> dstMobs = district.mobs == null
+                ? new ArrayList<>() : new ArrayList<>(district.mobs);
+        List<CrowdTeams.ObjectKey> clonedObjects = new ArrayList<>();
+        if (team.byObject()) {
+            Map<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight> srcLookup = new HashMap<>();
+            for (var m : CrowdRoster.mobRows(source)) srcLookup.put(CrowdTeams.ObjectKey.of(m), m);
+            if (source.mobs != null) {
+                for (var m : source.mobs) if (m != null) srcLookup.putIfAbsent(CrowdTeams.ObjectKey.of(m), m);
+            }
+            for (CrowdTeams.ObjectKey key : team.objects()) {
+                CrowdData.Emitter.MobWeight srcMob = srcLookup.get(key);
+                CrowdData.Emitter.MobWeight copy = new CrowdData.Emitter.MobWeight(
+                        srcMob != null ? srcMob.id : key.id(),
+                        srcMob != null ? srcMob.weight : 1.0,
+                        srcMob != null ? srcMob.nbt : "",
+                        srcMob != null ? srcMob.name : "");
+                copy.entryId = UUID.randomUUID().toString();
+                dstMobs.add(copy);
+                clonedObjects.add(CrowdTeams.ObjectKey.of(copy));
+            }
+        }
+        if (clonedObjects.isEmpty()) {
+            CrowdData.Emitter.MobWeight guard = new CrowdData.Emitter.MobWeight("bustling:steve", 1.0, "", "Guard");
+            guard.entryId = UUID.randomUUID().toString();
+            dstMobs.add(guard);
+            clonedObjects.add(CrowdTeams.ObjectKey.of(guard));
+        }
+        int nextNum = 1;
+        Set<Integer> usedNums = new HashSet<>();
+        Set<String> usedIds = new HashSet<>();
+        for (var t : existing) {
+            if (t.byObject()) {
+                usedNums.add(CrowdTeams.numberOf(existing, t));
+                if (t.id() != null) usedIds.add(t.id().toLowerCase(Locale.ROOT));
+            }
+        }
+        while (usedNums.contains(nextNum)) nextNum++;
+        CrowdTeams.Mode combatMode = team.mode() == null || team.mode() == CrowdTeams.Mode.WANDER
+                ? CrowdTeams.Mode.COLUMN : team.mode();
+        int size = team.byObject() ? team.sizePerCopy() : Math.clamp(team.members(), 1, CrowdTeams.MAX_MEMBERS);
+        int copies = team.byObject() ? team.copiesCount() : 1;
+        String nextId = team.byObject() ? team.id() : null;
+        if (nextId != null && usedIds.contains(nextId.toLowerCase(Locale.ROOT))) nextId = null;
+        List<Double> shares = (team.byObject() && team.shares() != null && team.shares().size() == clonedObjects.size())
+                ? List.copyOf(team.shares()) : null;
+        CrowdTeams.Team imported = new CrowdTeams.Team(
+                combatMode, 0, List.copyOf(clonedObjects), nextNum, nextId,
+                copies, size, shares, team.equipment(), team.mount(), team.spacing());
+        existing.add(imported);
+        if (!CrowdTeams.valid(existing)) return -1;
+        district.mobs = dstMobs;
+        district.appearance = "entity";
+        district.teams = List.copyOf(existing);
+        return existing.size() - 1;
     }
 
     // -------------------------------------------------------------------------
