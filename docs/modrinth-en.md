@@ -2,7 +2,7 @@
 
 Bustling adds pedestrian traffic to Minecraft. Draw a route along a station platform, fill a market square with shoppers or guide a crowd through an entrance. By default, each client simulates and renders the walkers without spawning a Minecraft entity for every pedestrian.
 
-[NeoForge 1.21.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.4) · [Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r3) · [Fabric 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-r3)
+[NeoForge 1.21.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-beta.5) · [Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r5) · [Fabric 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-fabric-1.20.1-r4)
 
 ## Build your first route
 
