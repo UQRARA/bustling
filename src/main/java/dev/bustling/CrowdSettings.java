@@ -11,10 +11,10 @@ final class CrowdSettings {
     enum Scope { SHARED, LAYOUT, DEVICE }
 
     enum Field {
-        DENSITY, SPEED, SIZE, SPACING, APPEARANCE, MODELS, GROUND, CLIMB, OPACITY, DISTANCE, COLOR,
+        DENSITY, SPEED, SIZE, SPACING, APPEARANCE, MODELS, GROUPS, EQUIPMENT, GROUND, CLIMB, OPACITY, DISTANCE, COLOR,
         WIDTH(Scope.LAYOUT), SPREAD(Scope.LAYOUT), AVOIDANCE(Scope.LAYOUT), PLAYER(Scope.LAYOUT),
         SLOW(Scope.LAYOUT), ENABLED(Scope.LAYOUT), DEVICE_RADIUS(Scope.DEVICE), DEVICE_LIMIT(Scope.DEVICE),
-        DEVICE_FALLOFF(Scope.DEVICE), REDSTONE(Scope.DEVICE);
+        DEVICE_FALLOFF(Scope.DEVICE), DEVICE(Scope.DEVICE), REDSTONE(Scope.DEVICE);
 
         private final Scope scope;
         Field() { this(Scope.SHARED); }
@@ -33,9 +33,8 @@ final class CrowdSettings {
     private CrowdSettings() {}
 
     static EnumSet<Field> copyOptions() {
-        return EnumSet.of(Field.DENSITY, Field.SPEED, Field.SPACING, Field.APPEARANCE, Field.MODELS,
-                Field.GROUND, Field.CLIMB, Field.WIDTH, Field.DEVICE_RADIUS, Field.DEVICE_LIMIT,
-                Field.DEVICE_FALLOFF, Field.REDSTONE);
+        return EnumSet.of(Field.DENSITY, Field.SPEED, Field.SPACING, Field.MODELS, Field.GROUPS, Field.EQUIPMENT,
+                Field.GROUND, Field.CLIMB, Field.WIDTH, Field.DEVICE, Field.REDSTONE);
     }
 
     static EnumSet<Field> clipboardFieldsFor(Set<Field> selected, CrowdData.Emitter row) {
@@ -74,8 +73,10 @@ final class CrowdSettings {
         copy(target, template, applicable);
         if (DiffuserData.isDiffuser(target)) {
             normalizeDevice(target, applicable);
-            if (applicable.contains(Field.DENSITY) || applicable.contains(Field.DEVICE_RADIUS)
-                    || applicable.contains(Field.DEVICE_LIMIT)) DiffuserData.refresh(target);
+            if (applicable.contains(Field.DENSITY) || applicable.contains(Field.DEVICE)
+                    || applicable.contains(Field.DEVICE_RADIUS) || applicable.contains(Field.DEVICE_LIMIT)) {
+                DiffuserData.refresh(target);
+            }
         } else if (applicable.contains(Field.DENSITY)) target.applyDensity();
         return true;
     }
@@ -109,11 +110,13 @@ final class CrowdSettings {
                         mobs.add(ObjectEntries.copy(mob));
                     }
                 }
+                target.appearance = source.appearance;
                 target.skins = skins;
                 target.mobs = mobs;
-                target.equipment = source.equipment;
-                target.teams = source.teams == null ? null : List.copyOf(source.teams);
+                target.objectSizes = source.objectSizes == null ? null : new java.util.HashMap<>(source.objectSizes);
             }
+            case GROUPS -> target.teams = source.teams == null ? null : List.copyOf(source.teams);
+            case EQUIPMENT -> target.equipment = source.equipment;
             case GROUND -> {
                 target.ground = source.ground;
                 target.groundBlocks = source.groundBlocks == null ? null : new ArrayList<>(source.groundBlocks);
@@ -139,12 +142,17 @@ final class CrowdSettings {
             case DEVICE_RADIUS -> target.diffuserRadius = source.diffuserRadius;
             case DEVICE_LIMIT -> target.diffuserLimit = source.diffuserLimit;
             case DEVICE_FALLOFF -> target.diffuserDecay = source.diffuserDecay;
+            case DEVICE -> {
+                target.diffuserRadius = source.diffuserRadius;
+                target.diffuserLimit = source.diffuserLimit;
+                target.diffuserDecay = source.diffuserDecay;
+            }
             case REDSTONE -> target.redstoneControlled = Boolean.TRUE.equals(source.redstoneControlled);
         }
     }
 
     private static void normalizeDevice(CrowdData.Emitter target, Set<Field> fields) {
-        if (fields.contains(Field.APPEARANCE)) {
+        if (fields.contains(Field.APPEARANCE) || fields.contains(Field.MODELS)) {
             target.appearance = "entity".equalsIgnoreCase(target.appearance) || "skin".equalsIgnoreCase(target.appearance)
                     ? "entity" : "white";
         }
@@ -154,6 +162,8 @@ final class CrowdSettings {
         if (fields.contains(Field.OPACITY)) target.alpha = DiffuserData.clamp(target.alpha, 0, 1, .35);
         if (fields.contains(Field.DISTANCE)) target.maxDist = DiffuserData.clamp(target.maxDist, 0, 160, 96);
         if (fields.contains(Field.GROUND)) target.groundMode = target.groundMode == 1 ? 1 : 0;
-        if (fields.contains(Field.DEVICE_FALLOFF)) target.diffuserDecay = DiffuserData.clamp(target.diffuserDecay, 0, 4, 1);
+        if (fields.contains(Field.DEVICE_FALLOFF) || fields.contains(Field.DEVICE)) {
+            target.diffuserDecay = DiffuserData.clamp(target.diffuserDecay, 0, 4, 1);
+        }
     }
 }

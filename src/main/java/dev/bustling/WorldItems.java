@@ -1,10 +1,14 @@
 package dev.bustling;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -29,7 +33,8 @@ public final class WorldItems {
         DiffuserPowerPayload.register(FabricPackets.registration());
         LayoutPayloads.register(FabricPackets.registration());
         CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, environment) -> {
-            var give = Commands.literal("give").requires(source -> source.hasPermission(2));
+            LiteralArgumentBuilder<CommandSourceStack> give = Commands.literal("give")
+                    .requires(source -> source.hasPermission(2));
             for (var kind : ToolItems.Kind.values()) {
                 give.then(Commands.literal(kind.id).executes(context -> {
                     var player = context.getSource().getPlayerOrException();
@@ -38,11 +43,56 @@ public final class WorldItems {
                     return 1;
                 }));
             }
-            dispatcher.register(Commands.literal("bustling").then(give));
+            LiteralArgumentBuilder<CommandSourceStack> sc = Commands.literal("servercompute")
+                    .requires(ServerCrowdCompute::hasPermission)
+                    .then(Commands.literal("on").executes(ctx -> {
+                        ServerCrowdCompute.setEnabled(ctx.getSource().getServer(), true, ctx.getSource());
+                        return ServerCrowdCompute.isEnabled() ? 1 : 0;
+                    }))
+                    .then(Commands.literal("off").executes(ctx -> {
+                        ServerCrowdCompute.setEnabled(ctx.getSource().getServer(), false, ctx.getSource());
+                        return 1;
+                    }))
+                    .then(Commands.literal("radius")
+                            .then(Commands.argument("blocks", IntegerArgumentType.integer(16, 144)).executes(ctx -> {
+                                ServerCrowdCompute.setActiveRadius(ctx.getSource().getServer(),
+                                        IntegerArgumentType.getInteger(ctx, "blocks"), ctx.getSource());
+                                return 1;
+                            })))
+                    .then(Commands.literal("status").executes(ctx -> {
+                        boolean active = ServerCrowdCompute.isEnabled();
+                        ctx.getSource().sendSuccess(() -> {
+                            if (!active) return Component.translatable("bustling.server_compute.status_off");
+                            int scalePct = (int) Math.round(ServerCrowdCompute.perfScale() * 100.0);
+                            String mspt = String.format(java.util.Locale.ROOT, "%.1f", ServerCrowdCompute.rollingMspt());
+                            double avgCpu = ServerCrowdCompute.avgComputeMs();
+                            double peakCpu = ServerCrowdCompute.peakComputeMs();
+                            double cpuPct = (avgCpu / 50.0) * 100.0;
+                            double totalKbps = ServerCrowdCompute.netKbps();
+                            int players = Math.max(0, ServerCrowdCompute.onlinePlayerCount());
+                            double perPlayerKbps = players > 0 ? totalKbps / players : 0.0;
+                            return Component.translatable("bustling.server_compute.status_on")
+                                    .append(Component.literal(String.format(java.util.Locale.ROOT,
+                                            " [groups=%d, count=%d/%d, radius=%dm, mspt=%sms, perfScale=%d%%, cpu=%.2fms/t(peak %.2fms, %.1f%%), net=%.1fKB/s(%d pkt/s, %.1fKB/s/人, actors/s=%d, players=%d)]",
+                                            ServerCrowdCompute.activeGroupCount(),
+                                            ServerCrowdCompute.allocatedTotal(),
+                                            ServerCrowdCompute.requestedTotal(),
+                                            ServerCrowdCompute.activeRadius(),
+                                            mspt, scalePct,
+                                            avgCpu, peakCpu, cpuPct,
+                                            totalKbps, ServerCrowdCompute.netPacketsPerSec(),
+                                            perPlayerKbps, ServerCrowdCompute.syncActorsPerSec(),
+                                            players)));
+                        }, false);
+                        return active ? 1 : 0;
+                    }));
+            dispatcher.register(Commands.literal("bustling").then(give).then(sc));
         });
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) ->
                 DeviceBlocks.drop(world, pos, state));
+        ServerChunkEvents.CHUNK_UNLOAD.register(LevelNavigation::chunkUnloaded);
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            ServerCrowdCompute.onServerTick(server);
             ServerCrowdStore.flushDevicePower(server);
             ServerCrowdStore.checkpointIdle();
             CrowdStructureLayouts.tick(server);

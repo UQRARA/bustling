@@ -12,10 +12,12 @@ final class CrowdSpacing {
     private static final double MAX_MOVE = 1.1;
     private static final double EPSILON = 1e-8;
     private final Map<Long, List<Body>> cells = new HashMap<>();
+    private final java.util.ArrayDeque<List<Body>> spareBuckets = new java.util.ArrayDeque<>();
     private double largestRadius, longestReservation;
 
     static final class Body {
         final long id;
+        final Passage passage = new Passage();
         Object formation;
         boolean cohesive, leader;
         double intentX, intentZ;
@@ -27,6 +29,10 @@ final class CrowdSpacing {
     }
 
     void clear() {
+        for (List<Body> bucket : cells.values()) {
+            bucket.clear();
+            if (spareBuckets.size() < 512) spareBuckets.addLast(bucket);
+        }
         cells.clear();
         largestRadius = longestReservation = 0;
     }
@@ -39,7 +45,7 @@ final class CrowdSpacing {
         body.height = height;
         largestRadius = Math.max(largestRadius, radius);
         reserve(body, targetX, targetZ);
-        cells.computeIfAbsent(key(cell(x), cell(z)), ignored -> new ArrayList<>()).add(body);
+        cells.computeIfAbsent(key(cell(x), cell(z)), ignored -> spareBuckets.isEmpty() ? new ArrayList<>() : spareBuckets.removeLast()).add(body);
     }
 
     void reserve(Body body, double x, double z) {
@@ -255,6 +261,180 @@ final class CrowdSpacing {
             balance += weight * Java17.clamp(across / gap, -1, 1);
         }
         return Math.abs(balance) < .25 ? preferred : balance > 0 ? -1 : 1;
+    }
+
+    @FunctionalInterface
+    interface Walkable { boolean test(double x, double z); }
+
+    /** A short-lived right of way for a one-body opening. The yielding stream
+     * steps off the centreline before entering, then rejoins after the pass. */
+    static final class Passage {
+        double fx, fz, originX, originZ, stepX, stepZ, exit;
+        long until = Long.MIN_VALUE, retry, timeout;
+        boolean yield;
+        private static final class Window {
+            long clearAt;
+        }
+        private Window window;
+        private void start(double x, double z, double vx, double vz, long tick, boolean giveWay) {
+            originX = x;
+            originZ = z;
+            fx = vx;
+            fz = vz;
+            yield = giveWay;
+            exit = 2.3;
+            until = tick + 38;
+            timeout = tick + 122;
+        }
+
+        boolean plan(Body self, List<Body> neighbors, double x, double z, double vx, double vz,
+                     double step, long tick, Walkable terrain) {
+            if (tick > until) {
+                if (tick < retry) return false;
+                for (Body other : neighbors) {
+                    if (other.formation != null) continue;
+                    double dx = other.x-x, dz = other.z-z;
+                    double ahead = dx*vx + dz*vz;
+                    if (ahead < .10 || ahead > 2.5 || Math.abs(dx*vz-dz*vx) > clearance(self,other)) continue;
+                    Passage peer = other.passage;
+                    if (tick <= peer.until && vx*peer.fx + vz*peer.fz > .8 && ahead < 1.25
+                            && peer.timeout > tick + 8) {
+                        start(x,z,peer.fx,peer.fz,tick,peer.yield);
+                        timeout = peer.timeout;
+                        window = peer.window;
+                        double separation = (peer.originX-x)*fx + (peer.originZ-z)*fz;
+                        exit = Math.min(8, peer.exit + separation);
+                        until = Math.min(timeout, peer.yield ? peer.until : tick + (long)(exit / Math.max(step, .04)) + 6);
+                        if (!yield) window.clearAt = Math.max(window.clearAt, until);
+                        break;
+                    }
+                    if (tick <= peer.until || (other.targetX-other.x)*vx+(other.targetZ-other.z)*vz > -.005) continue;
+                    retry = tick + 4;
+                    double probe = Math.min(1.1, ahead * .65);
+                    double px = x+vx*probe, pz = z+vz*probe, flank = clearance(self,other)*.8;
+                    if (terrain.test(px+vz*flank,pz-vx*flank) || terrain.test(px-vz*flank,pz+vx*flank)
+                            || !terrain.test(px,pz)) return false;
+                    // Both actors see the same winner independent of update order.
+                    boolean giveWay = self.id > other.id;
+                    start(x,z,vx,vz,tick,giveWay);
+                    peer.start(other.x,other.z,-vx,-vz,tick,!giveWay);
+                    window = peer.window = new Window();
+                    window.clearAt = until;
+                    break;
+                }
+            }
+            if (tick > until) return false;
+            // A turn, a changed goal or a new obstacle invalidates the old corridor.
+            if (vx*fx + vz*fz < .3 || !yield && !terrain.test(x+fx*step,z+fz*step)) {
+                until = tick - 1;
+                retry = tick + 5;
+                return false;
+            }
+            double along = (x-originX)*fx + (z-originZ)*fz;
+            double across = (x-originX)*fz - (z-originZ)*fx;
+            stepX = stepZ = 0;
+            if (!yield) {
+                if (along > exit) { until = tick-1; return false; }
+                stepX = fx*step;
+                stepZ = fz*step;
+            } else {
+                // The entire incoming stream must clear before rear walkers merge.
+                // Bound the reservation so a stalled walker cannot hold a doorway forever.
+                until = Math.max(until, Math.min(timeout + 28, window.clearAt + 10 + (long)(5*(exit - 2.3))));
+                // Rejoin at the mouth of the opening instead of cutting the wall corner.
+                double offset = until - tick < 14 ? 0 : self.radius * 2 + .22;
+                if (offset == 0 && Math.abs(across) >= 1e-5) until = Math.max(until, Math.min(timeout + 35, tick + 3));
+                double shift = Java17.clamp(offset - across, -step, step);
+                if (Math.abs(shift) < 1e-5) {
+                    if (offset == 0) {
+                        // Keep the second stream aligned through the opening too.
+                        yield = false;
+                        until = tick + Math.min(120, (long)(exit / Math.max(.04,step)) + 8);
+                        timeout = until;
+                        window = new Window();
+                    }
+                    return true;
+                }
+                stepX = fz*shift;
+                stepZ = -fx*shift;
+                if (shift > 0 && !terrain.test(x+stepX,z+stepZ)) {
+                    stepX = -fx*step;
+                    stepZ = -fz*step;
+                }
+            }
+            return true;
+        }
+    }
+
+    /** Scratch for one mover. Use a common passing side for opposing streams, and
+     * brake behind slow traffic instead of trying to overtake into a packed flank. */
+    static final class Traffic {
+        private double forwardX, forwardZ, speed, look;
+        private double positive, negative, closest, lateral, gap, closing;
+        private boolean oncoming;
+
+        void begin(double fx, double fz, double pace) {
+            forwardX = fx;
+            forwardZ = fz;
+            speed = pace;
+            look = Java17.clamp(pace * .9 + .65, 1.65, 2.8);
+            positive = negative = 0;
+            closest = Double.POSITIVE_INFINITY;
+        }
+
+        void observe(double dx, double dz, double vx, double vz, double clearance) {
+            double ahead = dx * forwardX + dz * forwardZ;
+            if (ahead < -.15 || ahead > look) return;
+            double across = dx * forwardZ - dz * forwardX;
+            double abs = Math.abs(across);
+            if (abs > clearance + .95) return;
+            if (abs > .1) {
+                double load = (1 - Math.max(0, ahead) / look) * Java17.clamp((clearance + .95 - abs) * 1.5, 0, 1);
+                if (across > 0) positive += load;
+                else negative += load;
+            }
+            if (ahead <= .04 || ahead >= closest || abs >= clearance + .12) return;
+            double along = vx * forwardX + vz * forwardZ;
+            if (along >= speed * .88 || along >= -.15 && abs >= clearance) return;
+            double relative = speed - along;
+            boolean opposite = along < -.15;
+            if (!opposite && ahead > clearance + .18 + relative * .62) return;
+            closest = ahead;
+            lateral = across;
+            gap = clearance;
+            closing = relative;
+            oncoming = opposite;
+        }
+
+        double turn(int preferred) {
+            if (!Double.isFinite(closest) || speed <= .05) return 0;
+            int side;
+            if (Math.abs(lateral) > .16) side = lateral > 0 ? -1 : 1;
+            else if (oncoming) side = 1;
+            else if (Math.abs(positive - negative) > (preferred == 0 ? .18 : .43)) side = positive < negative ? 1 : -1;
+            else side = preferred == 0 ? 1 : preferred;
+            double room = (side > 0 ? positive : negative);
+            if (!oncoming && room > .75 && closest > gap + .08) return 0;
+            double offset = gap + .12 + side * lateral;
+            return side * Java17.clamp(Math.atan2(offset, Math.max(.1, closest - gap * .65)), .12, 1.12);
+        }
+
+        double paceScale() {
+            if (!Double.isFinite(closest) || oncoming || Math.abs(lateral) > gap * .85) return 1;
+            double approach = Math.max(0, closest - gap - .10);
+            double limit = speed - closing + approach * 2.2;
+            return Java17.clamp(limit / Math.max(.05, speed), .28, 1);
+        }
+
+        double steer(Body actor, List<Body> neighbors, double x, double z,
+                     double fx, double fz, double pace, int preferred) {
+            begin(fx, fz, pace);
+            for (Body other : neighbors) {
+                observe(other.x - x, other.z - z, (other.targetX - other.x) * 20,
+                        (other.targetZ - other.z) * 20, clearance(actor, other));
+            }
+            return turn(preferred);
+        }
     }
 
     private static boolean entersClearance(double x, double z, double dx, double dz, double limit) {

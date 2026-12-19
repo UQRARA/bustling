@@ -17,7 +17,11 @@
     "NodeMouseMixin",
     "NodeAttackMixin",
     "EditorMouseMixin",
-    "EditorKeyboardMixin"
+    "EditorKeyboardMixin",
+    "CrowdUmbrellaPoseMixin",
+    "DynamicTextureUploadMixin",
+    "VoxyOpaqueDepthMixin",
+    "ClientExplosionMixin"
   ],
   "injectors": {
     "defaultRequire": 0
@@ -32,6 +36,8 @@
     "StructureBlockLayoutsMixin",
     "StructureTemplateIdMixin",
     "StructureTemplatePlacementMixin",
-    "StructureStartLayoutsMixin"
+    "StructureStartLayoutsMixin",
+    "ServerExplosionMixin",
+    "CrowdProjectileImpactMixin"
   ]
 }

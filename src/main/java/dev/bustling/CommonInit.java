@@ -15,18 +15,25 @@ final class CommonInit {
         SkinPackNetwork.init();
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             Bustling.setServer(server);
+            ServerCrowdCompute.onServerStarting(server);
             YsmModelImports.prepare(server);
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             ServerCrowdStore.load();
             Bustling.LOGGER.info("[Bustling] Server data at {}", ServerCrowdStore.file());
         });
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> BustlingNet.sendTo(handler.player));
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            BustlingNet.sendTo(handler.player);
+            ServerCrowdCompute.onPlayerLoggedIn(handler.player);
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                ServerCrowdCompute.onPlayerLoggedOut(handler.player));
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             CrowdStructureLayouts.stopping(server);
             ServerCrowdStore.save();
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            ServerCrowdCompute.onServerStopped();
             CrowdStructureLayouts.stopped(server);
             Bustling.setServer(null);
         });

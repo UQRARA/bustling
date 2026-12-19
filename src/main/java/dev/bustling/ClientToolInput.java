@@ -21,10 +21,13 @@ public final class ClientToolInput {
 
     static boolean scroll(double amount) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null || !Screen.hasAltDown() || amount == 0
+        if (mc.player == null || mc.screen != null || amount == 0
                 || ToolItems.kind(mc.player.getMainHandItem()) != ToolItems.Kind.POINT) return false;
-        InfoPointTool.cycle(amount > 0 ? 1 : -1);
-        return true;
+        if (Screen.hasAltDown()) {
+            InfoPointTool.cycle(amount > 0 ? 1 : -1);
+            return true;
+        }
+        return InfoPointTool.scrollRotate(mc, amount);
     }
 
     static boolean attack(Minecraft mc) {

@@ -1,6 +1,8 @@
 package dev.bustling.mixin;
 
 import dev.bustling.ClientToolInput;
+import dev.bustling.AreaPlacement;
+import dev.bustling.InfoPointTool;
 import dev.bustling.NodeTool;
 import dev.bustling.PathContinuation;
 import net.minecraft.client.KeyboardHandler;
@@ -20,6 +22,8 @@ abstract class EditorKeyboardMixin {
         if (window != mc.getWindow().getWindow()) return;
         NodeTool.key(key, action, modifiers);
         PathContinuation.key(key, action, modifiers);
+        AreaPlacement.key(key, action);
+        InfoPointTool.key(key, action);
         if (mc.options.keyUse.matches(key, scanCode) && ClientToolInput.use(mc)) callback.cancel();
     }
 }

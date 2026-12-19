@@ -18,6 +18,7 @@ final class CrowdPresence {
     private static Frustum frustum;
     private static Vec3 cameraPosition, forward;
     private static long frame;
+    private static int frameVisibleCount, lastVisibleCount;
 
     private static final class Seen {
         AABB box;
@@ -26,14 +27,26 @@ final class CrowdPresence {
 
     private CrowdPresence() {}
 
+    static int visibleCount() {
+        return WorldSystem.enabled ? lastVisibleCount : 0;
+    }
+
     static void clear() {
         VISIBLE.clear();
         frustum = null;
         cameraPosition = forward = null;
         level = null;
+        frameVisibleCount = 0;
+        lastVisibleCount = 0;
+    }
+
+    static void clearEmitter(CrowdData.Emitter emitter) {
+        if (emitter != null) VISIBLE.remove(emitter);
     }
 
     static void begin(WorldRenderContext event) {
+        lastVisibleCount = WorldSystem.enabled ? frameVisibleCount : 0;
+        frameVisibleCount = 0;
         CrowdRenderSpace.clear();
         ClientLevel current = Minecraft.getInstance().level;
         if (level != current) {
@@ -66,6 +79,7 @@ final class CrowdPresence {
         }
         AABB projected = CrowdRenderSpace.bounds(bounds);
         boolean visible = camera.isVisible(projected);
+        if (visible) frameVisibleCount++;
         if (visible && WorldSystem.environmentEnabled) {
             Map<Integer, Seen> actors = VISIBLE.computeIfAbsent(emitter, ignored -> new HashMap<>());
             Seen seen = actors.computeIfAbsent(actor.idx(), ignored -> new Seen());

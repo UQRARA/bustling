@@ -22,7 +22,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.storage.LevelResource;
 import net.fabricmc.loader.api.FabricLoader;
-import dev.bustling.FabricPackets;
 
 /** Local metadata cache. Device deletion waits for the server's authoritative snapshot. */
 public final class ClientCrowdStore {
@@ -83,15 +82,6 @@ public final class ClientCrowdStore {
         }
     }
 
-    static boolean isReplaySession(Minecraft mc) {
-        if (mc == null) return false;
-        if (BustlingNet.isReplayServer(mc.getSingleplayerServer())) return true;
-        var conn = mc.getConnection();
-        if (conn != null && conn.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("replay")) return true;
-        var cam = mc.getCameraEntity();
-        return cam != null && cam.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("cameraentity");
-    }
-
     static void applyPart(LayoutTransfer.Part part) {
         String json = SYNC.append(part, System.nanoTime(), LayoutTransfer.SYNC_BYTES);
         if (json == null) return;
@@ -105,7 +95,7 @@ public final class ClientCrowdStore {
             for (var key : delta.removals()) {
                 if (!CrowdEdits.validKey(key) || !removals.add(key) || upserts.containsKey(key)) return;
             }
-            boolean inReplay = isReplaySession(Minecraft.getInstance());
+            boolean inReplay = ServerCrowdCompute.isReplayServer(Minecraft.getInstance().getSingleplayerServer());
             if (delta.full()) {
                 if (!removals.isEmpty() || !inReplay && delta.revision() < serverRevision) return;
                 SERVER_ROWS.clear();
@@ -147,7 +137,7 @@ public final class ClientCrowdStore {
             for (var pending : PENDING_EDITS) for (var change : pending.request().changes()) affected.add(change.key());
         }
         boolean mine = false;
-        while (!PENDING_EDITS.isEmpty() && PENDING_EDITS.getFirst().request().sequence() <= ack) {
+        while (!PENDING_EDITS.isEmpty() && Java17.first(PENDING_EDITS).request().sequence() <= ack) {
             if (PENDING_EDITS.removeFirst().request().sequence() == ack) mine = true;
         }
         if (mine && !accepted) {
@@ -223,7 +213,7 @@ public final class ClientCrowdStore {
     }
 
     private static void recover(String key) {
-        if (isReplaySession(Minecraft.getInstance())) return;
+        if (ServerCrowdCompute.isReplayServer(Minecraft.getInstance().getSingleplayerServer())) return;
         PENDING_EDITS.clear();
         reconcile(0, true, null);
         syncNotice = key;
@@ -241,9 +231,12 @@ public final class ClientCrowdStore {
     }
 
     static void tick() {
-
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null && mc.player != null && mc.screen == null) {
+            PlannerTerrain.captureNearby(mc);
+        }
         long now = System.nanoTime();
-        if (!PENDING_EDITS.isEmpty() && now - PENDING_EDITS.getFirst().sentAt() >= LayoutTransfer.TIMEOUT
+        if (!PENDING_EDITS.isEmpty() && now - Java17.first(PENDING_EDITS).sentAt() >= LayoutTransfer.TIMEOUT
                 || refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
             recover("notice.layout_timeout");
         }
@@ -307,8 +300,7 @@ public final class ClientCrowdStore {
 
     private static boolean canSend(Minecraft mc) {
         var connection = mc.getConnection();
-        return connection != null && (FabricPackets.Client.canSend(LayoutPayloads.Edit.TYPE)
-                || FabricPackets.Client.canSend(EditPayload.TYPE));
+        return connection != null && FabricPackets.Client.canSend(EditPayload.TYPE);
     }
 
     private static boolean fragmented() {
@@ -366,6 +358,15 @@ public final class ClientCrowdStore {
     private static Path legacyFile() { return clientFolder().resolve("data.json"); }
 
     public static Path file() { return worldFile == null ? legacyFile() : worldFile; }
+
+    static Path spawnStateFile() {
+        if (worldFile == null) return null;
+        Path parent = worldFile.getParent();
+        String name = worldFile.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        return (parent == null ? clientFolder() : parent).resolve(base + "-spawns.json");
+    }
 
     static boolean planningReady() {
         return synchronizedEdits || !canSend(Minecraft.getInstance()) && worldFile != null && localWritable;

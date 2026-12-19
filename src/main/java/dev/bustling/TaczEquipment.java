@@ -1,11 +1,27 @@
 package dev.bustling;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.fabricmc.loader.api.FabricLoader;
 
 /** Rebuilds display-only TaCZ stacks from compact model and attachment IDs. */
@@ -14,8 +30,175 @@ final class TaczEquipment {
     private static final String[] SLOTS = {"SCOPE", "MUZZLE", "STOCK", "GRIP", "LASER", "EXTENDED_MAG"};
     private static boolean checked;
     private static Bindings api;
+    private static boolean combatChecked;
+    private static CombatApi combatApi;
+    private static final ArmorStand[] SOUND_PROXIES = new ArmorStand[8];
+    private static int soundProxyCursor;
+    private static final AtomicInteger VISUAL_BULLET_IDS = new AtomicInteger(-7_000_000);
+    private static boolean ysmSyncChecked;
+    private static YsmSyncApi ysmSyncApi;
+
+    record GunSpec(float speed, ResourceLocation gunId, ResourceLocation ammoId,
+                   ResourceLocation displayId, ResourceLocation muzzleTexture, float muzzleScale,
+                   float[] tracerColor, Object display, Object gunData) {}
 
     private TaczEquipment() {}
+
+    static boolean isGunItem(ItemStack stack) {
+        if (stack == null || stack.isEmpty() || WorldSystem.isCompatDisabled("tacz")) return false;
+        var bridge = bindings();
+        return bridge != null && bridge.gun.isInstance(stack.getItem());
+    }
+
+    static GunSpec queryCombatSpec(ItemStack stack) {
+        if (stack == null || stack.isEmpty() || WorldSystem.isCompatDisabled("tacz")) return null;
+        var bridge = bindings();
+        var combat = combatBindings();
+        if (bridge == null || combat == null || !bridge.gun.isInstance(stack.getItem())) return null;
+        try {
+            Object rawGunId = bridge.gunId.invoke(stack.getItem(), stack);
+            if (!(rawGunId instanceof ResourceLocation gunId)) return null;
+            Object optIdx = combat.getCommonGunIndex.invoke(null, gunId);
+            if (!(optIdx instanceof Optional<?> oi) || oi.isEmpty()) return null;
+            Object idx = oi.get();
+            Object gunData = combat.indexGetGunData.invoke(idx);
+            Object bulletData = combat.gunGetBulletData.invoke(gunData);
+            float speed = ((Number) combat.bulletGetSpeed.invoke(bulletData)).floatValue();
+            ResourceLocation ammoId = combat.gunGetAmmoId.invoke(gunData) instanceof ResourceLocation aid ? aid : null;
+            ResourceLocation displayId = bridge.displayId.invoke(stack.getItem(), stack) instanceof ResourceLocation did
+                    ? did : new ResourceLocation("tacz", "default");
+
+            Object display = null;
+            float[] tracerColor = null;
+            ResourceLocation muzzleTex = null;
+            float muzzleScale = 0.65f;
+            Object optDisp = combat.getGunDisplay.invoke(null, stack);
+            if (optDisp instanceof Optional<?> od && od.isPresent()) {
+                display = od.get();
+                Object rawColor = combat.displayTracerColor.invoke(display);
+                if (rawColor instanceof float[] fc && fc.length >= 3) tracerColor = fc;
+                Object mf = combat.displayMuzzleFlash.invoke(display);
+                if (mf != null) {
+                    if (combat.muzzleGetTexture.invoke(mf) instanceof ResourceLocation tex) muzzleTex = tex;
+                    muzzleScale = Math.max(0.15f, ((Number) combat.muzzleGetScale.invoke(mf)).floatValue());
+                }
+            }
+            return new GunSpec(speed,
+                    gunId, ammoId, displayId, muzzleTex, muzzleScale, tracerColor, display, gunData);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    static boolean playShootSound(ClientLevel level, double x, double y, double z, GunSpec spec) {
+        if (level == null || spec == null || spec.display() == null || spec.gunData() == null) return false;
+        var combat = combatBindings();
+        if (combat == null || combat.playShootSound == null) return false;
+        try {
+            ArmorStand proxy = ensureProxy(level, x, y, z);
+            combat.playShootSound.invoke(null, proxy, spec.display(), spec.gunData());
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return false;
+        }
+    }
+
+    static boolean playReloadSound(ClientLevel level, double x, double y, double z, GunSpec spec) {
+        if (level == null || spec == null || spec.display() == null) return false;
+        var combat = combatBindings();
+        if (combat == null || combat.playReloadSound == null) return false;
+        try {
+            ArmorStand proxy = ensureProxy(level, x, y, z);
+            combat.playReloadSound.invoke(null, proxy, spec.display(), Boolean.TRUE);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return false;
+        }
+    }
+
+    static boolean spawnVisualBullet(ClientLevel level, double x, double y, double z,
+                                     Vec3 deltaPerTick, int lifeTicks, GunSpec spec) {
+        if (level == null || spec == null || spec.gunId() == null || spec.ammoId() == null) return false;
+        var combat = combatBindings();
+        if (combat == null || combat.bulletType == null || combat.bulletCtor == null) return false;
+        try {
+            Object raw = combat.bulletCtor.newInstance(combat.bulletType, x, y, z, level);
+            if (!(raw instanceof Entity bullet)) return false;
+            int id = VISUAL_BULLET_IDS.decrementAndGet();
+            if (id < -1_900_000_000) VISUAL_BULLET_IDS.compareAndSet(id, -7_000_000);
+            bullet.setId(id);
+            combat.fAmmoId.set(bullet, spec.ammoId());
+            combat.fGunId.set(bullet, spec.gunId());
+            combat.fDisplayId.set(bullet, spec.displayId());
+            combat.fTracer.setBoolean(bullet, true);
+            combat.fLife.setInt(bullet, Math.max(2, lifeTicks));
+            combat.fGravity.setFloat(bullet, 0f);
+            combat.fFriction.setFloat(bullet, 0f);
+            bullet.setDeltaMovement(deltaPerTick);
+            double horiz = deltaPerTick.horizontalDistance();
+            float yaw = (float) (Mth.atan2(deltaPerTick.x, deltaPerTick.z) * Mth.RAD_TO_DEG);
+            float pitch = (float) (Mth.atan2(deltaPerTick.y, horiz) * Mth.RAD_TO_DEG);
+            bullet.setYRot(yaw);
+            bullet.yRotO = yaw;
+            bullet.setXRot(pitch);
+            bullet.xRotO = pitch;
+            level.putNonPlayerEntity(bullet.getId(), bullet);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return false;
+        }
+    }
+
+    static void spawnBulletHoleParticle(ClientLevel level, BlockHitResult hit, GunSpec spec) {
+        if (level == null || hit == null || spec == null || spec.ammoId() == null || spec.gunId() == null) return;
+        var combat = combatBindings();
+        if (combat == null || combat.holeCtor == null) return;
+        try {
+            Object opt = combat.holeCtor.newInstance(
+                    hit.getDirection(), hit.getBlockPos(),
+                    spec.ammoId().toString(), spec.gunId().toString(), spec.displayId().toString());
+            if (opt instanceof ParticleOptions po) {
+                Vec3 pos = hit.getLocation();
+                level.addParticle(po, pos.x, pos.y, pos.z, 0.0, 0.0, 0.0);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+    }
+
+    static boolean isVisualBullet(Entity entity) {
+        return entity != null && entity.getId() <= -7_000_000;
+    }
+
+    static void syncCrowdPlayerState(LivingEntity player, boolean holdingGun, boolean aiming,
+                                     boolean firing, boolean reloading, long reloadTicks) {
+        if (player == null || !FabricLoader.getInstance().isModLoaded("tacz")) return;
+        var sync = ysmSyncBindings();
+        if (sync == null) return;
+        try {
+            sync.setValue.invoke(sync.aimProgressKey, player, Float.valueOf(holdingGun && aiming && !reloading ? 1.0f : 0.0f));
+            sync.setValue.invoke(sync.isAimingKey, player, Boolean.valueOf(holdingGun && aiming && !reloading));
+            sync.setValue.invoke(sync.shootCooldownKey, player, Long.valueOf(holdingGun && firing && !reloading ? 120L : 0L));
+            Object reloadState = sync.reloadStateCtor.newInstance();
+            if (holdingGun && reloading) {
+                sync.reloadSetType.invoke(reloadState, sync.reloadFeedingType);
+                sync.reloadSetCountDown.invoke(reloadState, Long.valueOf(Math.max(50L, reloadTicks * 50L)));
+            } else {
+                sync.reloadSetType.invoke(reloadState, sync.notReloadingType);
+                sync.reloadSetCountDown.invoke(reloadState, Long.valueOf(-1L));
+            }
+            sync.setValue.invoke(sync.reloadStateKey, player, reloadState);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+    }
+
+    private static ArmorStand ensureProxy(ClientLevel level, double x, double y, double z) {
+        int idx = soundProxyCursor++ & (SOUND_PROXIES.length - 1);
+        ArmorStand proxy = SOUND_PROXIES[idx];
+        if (proxy == null || proxy.level() != level) {
+            proxy = new ArmorStand(EntityType.ARMOR_STAND, level);
+            SOUND_PROXIES[idx] = proxy;
+        }
+        proxy.setPos(x, y, z);
+        return proxy;
+    }
 
     private static Bindings bindings() {
         if (checked) return api;
@@ -30,6 +213,7 @@ final class TaczEquipment {
     }
 
     static CrowdLoadouts.Gun capture(ItemStack stack, HolderLookup.Provider registry) {
+        if (WorldSystem.isCompatDisabled("tacz")) return null;
         var bridge = bindings();
         if (bridge == null || !bridge.gun.isInstance(stack.getItem())) return null;
         var gun = stack.getItem();
@@ -56,6 +240,7 @@ final class TaczEquipment {
     }
 
     static ItemStack rebuild(ItemStack base, CrowdLoadouts.Gun style, HolderLookup.Provider registry) {
+        if (WorldSystem.isCompatDisabled("tacz")) return null;
         var bridge = bindings();
         if (bridge == null || base == null || !bridge.gun.isInstance(base.getItem())) return null;
         var stack = base.copy();
@@ -112,6 +297,110 @@ final class TaczEquipment {
                     gun.getMethod("installAttachment", HolderLookup.Provider.class, ItemStack.class, ItemStack.class),
                     builder.getMethod("create"), builder.getMethod("setId", ResourceLocation.class),
                     builder.getMethod("setSkinId", ResourceLocation.class), builder.getMethod("build"), slots);
+        }
+    }
+
+    private static CombatApi combatBindings() {
+        if (combatChecked) return combatApi;
+        combatChecked = true;
+        if (!FabricLoader.getInstance().isModLoaded("tacz")) return null;
+        try {
+            combatApi = CombatApi.load();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            Bustling.LOGGER.warn("Optional TaCZ combat API unavailable", failure);
+        }
+        return combatApi;
+    }
+
+    private record CombatApi(Method getCommonGunIndex, Method getGunDisplay,
+                             Method indexGetGunData, Method gunGetBulletData,
+                             Method gunGetAmmoId,
+                             Method bulletGetSpeed,
+                             Method displayTracerColor, Method displayMuzzleFlash,
+                             Method muzzleGetTexture, Method muzzleGetScale,
+                             Method playShootSound, Method playReloadSound,
+                             Object bulletType, Constructor<?> bulletCtor,
+                             Field fAmmoId, Field fGunId, Field fDisplayId, Field fTracer, Field fLife, Field fGravity, Field fFriction,
+                             Constructor<?> holeCtor) {
+        static CombatApi load() throws ReflectiveOperationException {
+            Class<?> timeless = Class.forName("com.tacz.guns.api.TimelessAPI");
+            Class<?> commonIdx = Class.forName("com.tacz.guns.resource.index.CommonGunIndex");
+            Class<?> gunDataCls = Class.forName("com.tacz.guns.resource.pojo.data.gun.GunData");
+            Class<?> bulletDataCls = Class.forName("com.tacz.guns.resource.pojo.data.gun.BulletData");
+            Class<?> displayCls = Class.forName("com.tacz.guns.client.resource.GunDisplayInstance");
+            Class<?> muzzleCls = Class.forName("com.tacz.guns.client.resource.pojo.display.gun.MuzzleFlash");
+            Class<?> soundMgr = Class.forName("com.tacz.guns.client.sound.SoundPlayManager");
+            Class<?> bulletCls = Class.forName("com.tacz.guns.entity.EntityKineticBullet");
+            Class<?> holeCls = Class.forName("com.tacz.guns.particles.BulletHoleOption");
+
+            Object bulletType = bulletCls.getField("TYPE").get(null);
+            Constructor<?> bulletCtor = bulletCls.getConstructor(EntityType.class, double.class, double.class, double.class, Level.class);
+            Field fAmmoId = field(bulletCls, "ammoId");
+            Field fGunId = field(bulletCls, "gunId");
+            Field fDisplayId = field(bulletCls, "gunDisplayId");
+            Field fTracer = field(bulletCls, "isTracerAmmo");
+            Field fLife = field(bulletCls, "life");
+            Field fGravity = field(bulletCls, "gravity");
+            Field fFriction = field(bulletCls, "friction");
+            Constructor<?> holeCtor = holeCls.getConstructor(Direction.class, BlockPos.class, String.class, String.class, String.class);
+
+            return new CombatApi(
+                    timeless.getMethod("getCommonGunIndex", ResourceLocation.class),
+                    timeless.getMethod("getGunDisplay", ItemStack.class),
+                    commonIdx.getMethod("getGunData"),
+                    gunDataCls.getMethod("getBulletData"),
+                    gunDataCls.getMethod("getAmmoId"),
+                    bulletDataCls.getMethod("getSpeed"),
+                    displayCls.getMethod("getTracerColor"),
+                    displayCls.getMethod("getMuzzleFlash"),
+                    muzzleCls.getMethod("getTexture"),
+                    muzzleCls.getMethod("getScale"),
+                    soundMgr.getMethod("playShootSound", LivingEntity.class, displayCls, gunDataCls),
+                    soundMgr.getMethod("playReloadSound", LivingEntity.class, displayCls, boolean.class),
+                    bulletType, bulletCtor,
+                    fAmmoId, fGunId, fDisplayId, fTracer, fLife, fGravity, fFriction, holeCtor
+            );
+        }
+
+        private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
+            Field f = owner.getDeclaredField(name);
+            f.setAccessible(true);
+            return f;
+        }
+    }
+
+    private static YsmSyncApi ysmSyncBindings() {
+        if (ysmSyncChecked) return ysmSyncApi;
+        ysmSyncChecked = true;
+        if (!FabricLoader.getInstance().isModLoaded("tacz")) return null;
+        try {
+            ysmSyncApi = YsmSyncApi.load();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            Bustling.LOGGER.warn("Optional TaCZ YSM sync bridge unavailable", failure);
+        }
+        return ysmSyncApi;
+    }
+
+    private record YsmSyncApi(Object aimProgressKey, Object isAimingKey, Object shootCooldownKey, Object reloadStateKey,
+                              Method setValue, Constructor<?> reloadStateCtor, Method reloadSetType, Method reloadSetCountDown,
+                              Object notReloadingType, Object reloadFeedingType) {
+        static YsmSyncApi load() throws ReflectiveOperationException {
+            Class<?> syncedData = Class.forName("com.tacz.guns.entity.sync.ModSyncedEntityData");
+            Class<?> keyCls = Class.forName("com.tacz.guns.entity.sync.core.SyncedDataKey");
+            Class<?> reloadCls = Class.forName("com.tacz.guns.api.entity.ReloadState");
+            Class<?> stateTypeCls = Class.forName("com.tacz.guns.api.entity.ReloadState$StateType");
+            return new YsmSyncApi(
+                    syncedData.getField("AIMING_PROGRESS_KEY").get(null),
+                    syncedData.getField("IS_AIMING_KEY").get(null),
+                    syncedData.getField("SHOOT_COOL_DOWN_KEY").get(null),
+                    syncedData.getField("RELOAD_STATE_KEY").get(null),
+                    keyCls.getMethod("setValue", Entity.class, Object.class),
+                    reloadCls.getConstructor(),
+                    reloadCls.getMethod("setStateType", stateTypeCls),
+                    reloadCls.getMethod("setCountDown", long.class),
+                    stateTypeCls.getField("NOT_RELOADING").get(null),
+                    stateTypeCls.getField("EMPTY_RELOAD_FEEDING").get(null)
+            );
         }
     }
 }

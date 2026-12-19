@@ -3,7 +3,7 @@ package dev.bustling;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.state.properties.Half;
 final class CrowdSeat {
     private static final int MAX_BLOCKS = 64;
     static final float SITTING = -3;
+    static final float SLEEPING = -4;
     enum Height {
         HALF(.5), FULL(1);
         final double blocks;
@@ -45,11 +46,11 @@ final class CrowdSeat {
         setChance(percent);
     }
 
-    private static void read(Map<String, Height> heights, String list, Height fixed) {
+    static void read(Map<String, Height> heights, String list, Height fixed) {
         for (String raw : list.split("[,\\s]+")) {
             if (raw.isEmpty() || raw.length() > 160) continue;
             var id = ResourceLocation.tryParse(raw);
-            if (id == null) continue;
+            if (id == null || id.toString().length() > 160) continue;
             if (heights.size() >= MAX_BLOCKS && !heights.containsKey(id.toString())) continue;
             Height selected = fixed;
             if (selected == null) {
@@ -62,7 +63,7 @@ final class CrowdSeat {
         }
     }
 
-    private static Height defaultHeight(Block block) {
+    static Height defaultHeight(Block block) {
         return block instanceof SlabBlock || block instanceof StairBlock ? Height.HALF : Height.FULL;
     }
 
@@ -83,8 +84,12 @@ final class CrowdSeat {
         blocks.computeIfPresent(id, (key, height) -> height == Height.HALF ? Height.FULL : Height.HALF);
     }
 
-    static Spot spot(ClientLevel level, BlockPos position) {
-        if (!enabled() || !level.hasChunkAt(position)) return null;
+    static Spot spot(Level level, BlockPos position) {
+        return enabled() ? spot(level, position, blocks) : null;
+    }
+
+    static Spot spot(Level level, BlockPos position, Map<String, Height> blocks) {
+        if (!level.hasChunkAt(position)) return null;
         var state = level.getBlockState(position);
         var height = blocks.get(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
         if (height == null) return null;

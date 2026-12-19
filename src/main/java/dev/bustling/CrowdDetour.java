@@ -25,6 +25,8 @@ final class CrowdDetour {
     private CrowdDetour() {}
 
     static List<Point> find(Point start, double x, double z, Probe probe, BooleanSupplier available) {
+        if (start == null || !Double.isFinite(start.x) || !Double.isFinite(start.y) || !Double.isFinite(start.z)
+                || !Double.isFinite(x) || !Double.isFinite(z)) return List.of();
         double gx = x - start.x, gz = z - start.z;
         double fullDistance = Math.hypot(gx, gz);
         if (fullDistance < PROBE_STEP) return List.of();
@@ -40,6 +42,7 @@ final class CrowdDetour {
     private static List<Point> search(Point start, ToDoubleFunction<Point> estimate, double progress,
                                       double goalThreshold, Probe probe, BooleanSupplier available) {
         double startingGoal = estimate.applyAsDouble(start);
+        if (!Double.isFinite(startingGoal)) return List.of();
         double gridX = Math.round(start.x / PROBE_STEP) * PROBE_STEP;
         double gridZ = Math.round(start.z / PROBE_STEP) * PROBE_STEP;
         var queue = new PriorityQueue<Node>(Comparator.comparingDouble(Node::priority).thenComparingDouble(Node::goal));

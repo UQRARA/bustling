@@ -73,6 +73,14 @@ public final class ClientSkinPacks {
         return revision;
     }
 
+    static int loadedSkinCount() {
+        int n = 0;
+        for (var p : LOCAL.values()) n += p.skins().size();
+        for (var p : SERVER.values()) n += p.skins().size();
+        for (var p : EXAMPLES.values()) n += p.skins().size();
+        return n;
+    }
+
     static boolean loading() {
         return loading;
     }
@@ -194,9 +202,9 @@ public final class ClientSkinPacks {
     }
 
     private static final SkinLibrary.Skin DEFAULT_STEVE = new SkinLibrary.Skin("steve",
-            new ResourceLocation("textures/entity/player/wide/steve.png"), false);
+            new ResourceLocation("minecraft", "textures/entity/player/wide/steve.png"), false);
     private static final SkinLibrary.Skin DEFAULT_ALEX = new SkinLibrary.Skin("alex",
-            new ResourceLocation("textures/entity/player/slim/alex.png"), true);
+            new ResourceLocation("minecraft", "textures/entity/player/slim/alex.png"), true);
 
     public static boolean hasPackSkin(CrowdData.Emitter.MobWeight row) {
         return row != null && find(row.id) != null;
@@ -210,14 +218,12 @@ public final class ClientSkinPacks {
     public static void renderPlayer(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
                                     int light, int overlay, int color, boolean layered) {
         if (!layered) {
-            model.renderToBuffer(pose, vertices, light, overlay,
-                    (color >> 16 & 255) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f, (color >>> 24) / 255f);
+            model.renderToBuffer(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
             return;
         }
         setLayers(model, true);
         try {
-            model.renderToBuffer(pose, vertices, light, overlay,
-                    (color >> 16 & 255) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f, (color >>> 24) / 255f);
+            model.renderToBuffer(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
         } finally {
             setLayers(model, false);
         }

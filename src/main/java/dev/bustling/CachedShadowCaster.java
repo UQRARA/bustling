@@ -131,7 +131,7 @@ public final class CachedShadowCaster {
                     if (!frustum.isVisible(new AABB(ghost.x() - radius, ghost.y() - .2, ghost.z() - radius,
                             ghost.x() + radius, ghost.y() + height + .2, ghost.z() + radius))) continue;
                 }
-                ShadowGeometry.render(ghost, entry.white, entry.entity, pose, buffers, partial,
+                ShadowGeometry.render(row, ghost, entry.white, entry.entity, pose, buffers, partial,
                         localCamera, space == null ? null : space.frame);
             }
         } finally {
@@ -141,4 +141,5 @@ public final class CachedShadowCaster {
     }
 
     public static boolean hookVisited() { return hookVisited; }
+    static int entryCount() { return published.size; }
 }

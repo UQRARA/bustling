@@ -18,6 +18,7 @@ public final class ToolHud {
     private static final int EDIT=0x96CFA4, WORLD=0x91AFDA, COPY=0xC7A57F;
     private static String notice="";
     private static Object noticeWorld;
+    private static ToolItems.Kind lastHeldKind;
     private static long noticeUntilTick,noticeUntilNanos;
 
     private ToolHud() {}
@@ -47,14 +48,26 @@ public final class ToolHud {
 
     private static String group(CrowdData.Emitter emitter) {
         if (emitter == null || emitter.id == null || emitter.id.isBlank()) return tr("common.not_selected");
-        return InfoPoints.isPoint(emitter) ? tr("point." + InfoPoints.type(emitter).key())
-                : DiffuserData.isDiffuser(emitter) ? tr("common.device") : emitter.id;
+        if (NodeGeometry.inverted(emitter)) return tr("common.area_inverted_id", emitter.id);
+        if (InfoPoints.isPoint(emitter)) return tr("point." + InfoPoints.type(emitter).key());
+        if (DiffuserData.isDiffuser(emitter)) return tr("common.device");
+        int total = WorldSystem.enabled ? WorldSystem.count(emitter) : emitter.count;
+        if (total <= 0) return emitter.id;
+        boolean combat = WorldSystem.ragdollCombat;
+        String pop = combat
+                ? tr("common.population_alive", CrowdRagdolls.aliveCount(emitter, total), total)
+                : tr("common.population", total);
+        if (combat && CrowdRagdolls.deadCount(emitter) > 0) {
+            Minecraft mc = Minecraft.getInstance();
+            return emitter.id + " · " + pop + " · " + tr("crowd.respawn_in", CrowdRagdolls.formatRespawnCountdown(mc.level));
+        }
+        return emitter.id + " · " + pop;
     }
 
     private static String status(Minecraft mc, ItemStack item) {
         if (ToolItems.isRegion(item)) {
             String mode = tr(switch (ToolConfig.mode) {
-                case AREA -> "common.area";
+                case AREA -> ToolConfig.invertedArea ? "common.area_inverted" : "common.area";
                 case PATH -> "common.path";
                 case DELETE -> "common.delete";
                 case NODES -> "node.title";
@@ -76,7 +89,7 @@ public final class ToolHud {
             if (EditTool.selectMode) return tr("hud.separator", tr("hud.pick"), group(EditTool.selected()));
             return tr("hud.separator", tr("common.editor"), group(ToolAim.current(mc).target()));
         }
-        if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr("common.point"), tr(InfoPointTool.modeKey()));
+        if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr(InfoPointTool.modeKey()), InfoPointTool.hudDetail(mc));
         if (ToolItems.isCopy(item)) return tr("hud.separator", tr("common.copy"), CopyTool.stateText());
         if (ToolItems.isSettings(item)) {
             String count = WorldSystem.useEmitterCounts ? tr("world.layout_counts") : tr("world.local_cap", WorldSystem.maxTotal);
@@ -118,8 +131,15 @@ public final class ToolHud {
         Minecraft mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || mc.screen!=null)return;
         ItemStack held=mc.player.getMainHandItem();
+        ToolItems.Kind heldKind = ToolItems.kind(held);
+        if (heldKind != lastHeldKind) {
+            lastHeldKind = heldKind;
+            notice = "";
+            noticeUntilTick = 0;
+            noticeUntilNanos = 0;
+        }
         if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)
-                || ToolItems.kind(held) == ToolItems.Kind.POINT))return;
+                || heldKind == ToolItems.Kind.POINT))return;
         String state=status(mc,held);
         GuiGraphics gg=graphics;
         int available=gg.guiWidth()-MARGIN*2,availableHeight=gg.guiHeight()-MARGIN*2;
@@ -137,6 +157,8 @@ public final class ToolHud {
         gg.fill(left,top,left+width,bottom,OUTLINE);
         gg.fill(left+1,top+1,left+width-1,bottom-1,tint(color));
         gg.fill(left+1,top+1,left+width-1,top+2,color);
+        UiKit.fillA(gg, left + 2, bottom - 2, 2, 1, UiTheme.copper, 120);
+        UiKit.fillA(gg, left + width - 4, bottom - 2, 2, 1, UiTheme.copper, 120);
         int stateY=bottom-13;
         gg.drawString(mc.font,first,(gg.guiWidth()-mc.font.width(first))/2,stateY,color,false);
         if(!second.isEmpty())gg.drawString(mc.font,second,(gg.guiWidth()-mc.font.width(second))/2,stateY-13,TEXT,false);

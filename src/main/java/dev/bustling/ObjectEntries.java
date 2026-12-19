@@ -8,6 +8,7 @@ import java.util.UUID;
 
 /** Separate rows can refer to the same model while retaining their own weight and group. */
 final class ObjectEntries {
+    static volatile java.util.function.Consumer<String> clientDropGroup = id -> {};
     private static final int LIMIT = 512;
 
     private ObjectEntries() {}
@@ -44,7 +45,7 @@ final class ObjectEntries {
     }
 
     static boolean append(CrowdData.Emitter row, String id, String nbt, String name) {
-        if (row == null || id == null || AppearanceModes.isWhite(row)
+        if (row == null || id == null || CrowdRoster.isWhiteAppearance(row)
                 || id.equals("bustling:steve") || id.equals("bustling:alex")) return false;
         if (row.mobs == null) row.mobs = new ArrayList<>();
         row.mobs.removeIf(mob -> mob == null || mob.id.equals("bustling:steve") || mob.id.equals("bustling:alex"));
@@ -110,7 +111,7 @@ final class ObjectEntries {
     }
 
     private static void save(CrowdData.Emitter row) {
-        MobMotion.dropGroup(row.id);
+        clientDropGroup.accept(row.id);
         CrowdData.save();
     }
 }

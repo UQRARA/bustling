@@ -39,8 +39,14 @@ public final class WorldSystem {
     public static int navigationBudget = 1;
     public static boolean footsteps = false;
     public static boolean showEquipment = true;
+    public static boolean ragdollCombat = false;
+    public static boolean ragdollDismember;
+    static boolean mayManageRagdolls;
+    static boolean localWorld;
+    private static boolean localRagdolls;
     static final EnumSet<CrowdSettings.Field> copyFields = CrowdSettings.copyOptions();
     public static double standingFraction = .35;
+    static int detailRange = 32; // Zero preserves full detail throughout the visible range.
     public static final double DEFAULT_STANDING_FRACTION = .35;
     public static final int MAX_ACTIVE_RADIUS = 96;
     private static final int CIRCULAR_ACTIVE_RADIUS = 64;
@@ -52,6 +58,16 @@ public final class WorldSystem {
 
     /** Installed by client init; item/registry classes stay safe on dedicated servers. */
     public static Runnable onRuntimeReset;
+    public static Runnable onRagdollDisabled;
+    public static java.util.function.Consumer<Boolean> onRagdollCombatToggled;
+    public static volatile boolean serverComputeActive;
+
+    static {
+        PathBranches.clientSignature = CrowdFlow::signature;
+        PathBranches.clientRevision = WorldSystem::allocationRevision;
+        CrowdRoster.clientCompatDisabled = WorldSystem::isCompatDisabled;
+    }
+    private static final java.util.Set<String> DISABLED_COMPAT = new java.util.HashSet<>();
     private static boolean loaded;
     private static boolean appliedEnabled = enabled;
     private static final EnvironmentPopulation ENVIRONMENT = new EnvironmentPopulation();
@@ -70,12 +86,12 @@ public final class WorldSystem {
 
     private record Preferences(boolean enabled, boolean useEmitterCounts, boolean shadows, boolean activeEnabled,
                                boolean environmentEnabled, boolean avoidBlocks, boolean avoidPlayers, boolean footsteps,
-                               int maxTotal, int activeRadius, int visibleRadius, int navigationBudget, double standingFraction) {
+                               int maxTotal, int activeRadius, int visibleRadius, int navigationBudget, double standingFraction, int detailRange) {
         static Preferences capture() {
             return new Preferences(WorldSystem.enabled, WorldSystem.useEmitterCounts, WorldSystem.shadows,
                     WorldSystem.activeEnabled, WorldSystem.environmentEnabled, WorldSystem.avoidBlocks, WorldSystem.avoidPlayers,
                     WorldSystem.footsteps, WorldSystem.maxTotal, WorldSystem.activeRadius, WorldSystem.visibleRadius,
-                    WorldSystem.navigationBudget, WorldSystem.standingFraction);
+                    WorldSystem.navigationBudget, WorldSystem.standingFraction, WorldSystem.detailRange);
         }
 
         void apply() {
@@ -92,6 +108,7 @@ public final class WorldSystem {
             WorldSystem.visibleRadius = visibleRadius;
             WorldSystem.navigationBudget = navigationBudget;
             WorldSystem.standingFraction = standingFraction;
+            WorldSystem.detailRange = detailRange;
         }
     }
 
@@ -134,7 +151,7 @@ public final class WorldSystem {
         }
         preset = next;
         new Preferences(true, false, next.shadows, true, true, true, true, next.footsteps,
-                next.count, next.radius, next.visibleRadius, next.budget, next.standing).apply();
+                next.count, next.radius, next.visibleRadius, next.budget, next.standing, next.detailRange).apply();
     }
 
     private static boolean bool(Properties p, String name, boolean fallback) {
@@ -160,6 +177,7 @@ public final class WorldSystem {
             try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
                 p.load(reader);
                 enabled = bool(p, "enabled", enabled);
+                localRagdolls = bool(p, "localRagdolls", false);
                 useEmitterCounts = bool(p, "useEmitterCounts", useEmitterCounts);
                 shadows = bool(p, "shadows", shadows);
                 activeEnabled = bool(p, "activeEnabled", activeEnabled);
@@ -170,6 +188,7 @@ public final class WorldSystem {
                 String fullSeats = p.getProperty("worldSystem.fullHeightSeatBlocks");
                 String halfSeats = p.getProperty("worldSystem.halfHeightSeatBlocks");
                 CrowdSeat.load(p.getProperty("worldSystem.seatBlocks", ""), fullSeats, halfSeats, integer(p, "seatChance", 20));
+                UmbrellaStyle.load(integer(p, "umbrellaChance", UmbrellaStyle.DEFAULT_PERCENT), p.getProperty("worldSystem.umbrella.standard.colors"));
                 migrateSeats = fullSeats == null && halfSeats == null;
                 avoidBlocks = bool(p, "avoidBlocks", avoidBlocks);
                 avoidPlayers = bool(p, "avoidPlayers", avoidPlayers);
@@ -182,9 +201,15 @@ public final class WorldSystem {
                 showEquipment = bool(p, "showEquipment", true);
                 var disabled = java.util.Arrays.asList(p.getProperty("copyTool.disabledFields", "").split(","));
                 copyFields.removeIf(field -> disabled.contains(field.name()));
+                DISABLED_COMPAT.clear();
+                for (String token : p.getProperty("worldSystem.disabledCompat", "").split(",")) {
+                    String trimmed = token.trim();
+                    if (!trimmed.isEmpty()) DISABLED_COMPAT.add(trimmed);
+                }
                 LayoutFilter.load(p.getProperty("tool.hiddenLayoutTypes", ""));
                 try { standingFraction = Double.parseDouble(p.getProperty("worldSystem.standingFraction", Double.toString(standingFraction))); }
                 catch (NumberFormatException bad) { standingFraction = .35; }
+                detailRange = switch (integer(p, "detailRange", 32)) { case 0 -> 0; case 16 -> 16; default -> 32; };
                 var storedPreset = PerformancePreset.read(p.getProperty("worldSystem.performancePreset", ""));
                 if (storedPreset != null) applyPreset(storedPreset);
             } catch (IOException | IllegalArgumentException bad) {
@@ -199,7 +224,6 @@ public final class WorldSystem {
     }
 
     public static void setEnabled(boolean value) {
-        if (preset != null) return;
         enabled = value;
         save();
     }
@@ -215,6 +239,48 @@ public final class WorldSystem {
         if (useEmitterCounts || preset != null) return;
         standingFraction = value;
         save();
+    }
+
+    public static void setRagdollCombat(boolean value) {
+        if (localWorld) {
+            localRagdolls = value;
+            applyCombat(value);
+            save();
+        } else if (serverComputeActive && mayManageRagdolls && onRagdollCombatToggled != null) {
+            onRagdollCombatToggled.accept(value);
+        }
+    }
+
+    static void applyRagdollState(boolean value, boolean mayManage) {
+        if (localWorld) return;
+        mayManageRagdolls = serverComputeActive && mayManage;
+        applyCombat(serverComputeActive && value);
+    }
+
+    static void setLocalWorld(boolean local) {
+        if (localWorld == local) return;
+        localWorld = local;
+        serverComputeActive = false;
+        mayManageRagdolls = false;
+        applyCombat(local && localRagdolls);
+    }
+
+    private static void applyCombat(boolean active) {
+        boolean disabling = ragdollCombat && !active;
+        ragdollDismember = ragdollCombat = active;
+        if (disabling && onRagdollDisabled != null) onRagdollDisabled.run();
+    }
+
+    public static boolean isCompatDisabled(String modId) {
+        return modId != null && DISABLED_COMPAT.contains(modId);
+    }
+
+    public static boolean toggleCompat(String modId) {
+        if (modId == null || modId.isBlank()) return true;
+        if (DISABLED_COMPAT.contains(modId)) DISABLED_COMPAT.remove(modId);
+        else DISABLED_COMPAT.add(modId);
+        save();
+        return !DISABLED_COMPAT.contains(modId);
     }
 
     /** Original mode has no per-emitter standing setting, so it uses the neutral default. */
@@ -233,6 +299,7 @@ public final class WorldSystem {
     /** Restore and persist local defaults in one transaction. */
     public static void resetDefaults() {
         preset = null;
+        detailRange = 32;
         custom = null;
         enabled = true;
         useEmitterCounts = true;
@@ -247,9 +314,13 @@ public final class WorldSystem {
         navigationBudget = 1;
         footsteps = false;
         showEquipment = true;
+        localRagdolls = false;
+        if (localWorld) applyCombat(false);
+        DISABLED_COMPAT.clear();
         standingFraction = DEFAULT_STANDING_FRACTION;
         ENVIRONMENT_PERCENT.clear();
         CrowdSeat.load("", "", "", 20);
+        UmbrellaStyle.load(UmbrellaStyle.DEFAULT_PERCENT, null);
         LayoutFilter.reset();
         save();
     }
@@ -264,21 +335,23 @@ public final class WorldSystem {
         String text = "# Bustling client-local world panel; restart the client after editing this file.\n"
                 + "# These preferences are never sent to the server.\n"
                 + "# Values below are the retained custom settings. A preset overrides them while selected.\n"
+                + "worldSystem.detailRange=" + stored.detailRange + "\n"
                 + "worldSystem.performancePreset=" + (preset == null ? "custom" : preset.key()) + "\n"
                 + "worldSystem.enabled=" + stored.enabled + "\n"
                 + "# Original-count mode locks global maxTotal and standingFraction overrides.\n"
                 + "worldSystem.useEmitterCounts=" + stored.useEmitterCounts + "\n"
                 + "# maxTotal applies only when useEmitterCounts=false; 0 hides all crowds.\n"
                 + "worldSystem.maxTotal=" + stored.maxTotal + "\n"
-                + "# Active simulation: 1..64 blocks around the player, 65..96 blocks forward from the camera.\n"
+                + "# Active simulation radius: 1..64 blocks, measured from the local player.\n"
                 + "worldSystem.activeEnabled=" + stored.activeEnabled + "\n"
                 + "worldSystem.activeRadius=" + stored.activeRadius + "\n"
-                + "# Crowd view radius: 64..512 blocks.\n"
                 + "worldSystem.visibleRadius=" + stored.visibleRadius + "\n"
                 + "# Local collision budget multiplier: 1..4. Higher settings use more CPU.\n"
                 + "worldSystem.navigationBudget=" + stored.navigationBudget + "\n"
                 + "worldSystem.footsteps=" + stored.footsteps + "\n"
+                + "worldSystem.localRagdolls=" + localRagdolls + "\n"
                 + "worldSystem.showEquipment=" + showEquipment + "\n"
+                + "worldSystem.disabledCompat=" + String.join(",", DISABLED_COMPAT) + "\n"
                 + "tool.hiddenLayoutTypes=" + LayoutFilter.hidden() + "\n"
                 + "copyTool.disabledFields=" + disabledCopyFields().stream().map(Enum::name)
                         .collect(Collectors.joining(",")) + "\n"
@@ -290,6 +363,8 @@ public final class WorldSystem {
                 + "# Comma-separated block IDs for full-height and half-height seats. Half-height takes priority for duplicate IDs.\n"
                 + "worldSystem.fullHeightSeatBlocks=" + CrowdSeat.blockIds(CrowdSeat.Height.FULL) + "\n"
                 + "worldSystem.halfHeightSeatBlocks=" + CrowdSeat.blockIds(CrowdSeat.Height.HALF) + "\n"
+                + "worldSystem.umbrellaChance=" + UmbrellaStyle.percent + "\n"
+                + "worldSystem.umbrella.standard.colors=" + UmbrellaStyle.palette() + "\n"
                 + "worldSystem.seatChance=" + CrowdSeat.chance() + "\n"
                 + "# Shadows are off by default. Shader packs control their final appearance.\n"
                 + "worldSystem.shadows=" + stored.shadows + "\n"
@@ -347,19 +422,8 @@ public final class WorldSystem {
         return dx * dx + dy * dy + dz * dz <= (double) radius * radius;
     }
 
-    private static long mix(long n) {
-        n = (n ^ (n >>> 30)) * -4658895280553007687L;
-        n = (n ^ (n >>> 27)) * -7723592293110705685L;
-        return n ^ (n >>> 31);
-    }
-
     public static boolean standing(CrowdData.Emitter emitter, int index) {
-        double fraction = effectiveStandingFraction();
-        if (fraction <= 0) return false;
-        if (fraction >= 1) return true;
-        long seed = (long) (emitter.id == null ? 0 : emitter.id.hashCode()) * 7919L
-                + (long) index * 104729L + 0x62DB43A19L;
-        return (mix(seed) >>> 11) * 0x1.0p-53 < fraction;
+        return BehaviorRules.standing(emitter, index, effectiveStandingFraction());
     }
 
     private record Share(CrowdData.Emitter emitter, int count, long remainder) {
@@ -432,6 +496,7 @@ public final class WorldSystem {
     public static long totalPlanned() {
         ClientLevel level = Minecraft.getInstance().level;
         if (!enabled || level == null) return 0;
+        if (serverComputeActive) return CrowdNavigation.serverAllocatedTotal();
         updateAllocation(level);
         return plannedTotal;
     }
@@ -441,6 +506,7 @@ public final class WorldSystem {
         if (!enabled || emitter == null || !emitter.enabled || CrowdRoster.requested(emitter) <= 0) return 0;
         ClientLevel level = Minecraft.getInstance().level;
         if (level == null) return 0;
+        if (serverComputeActive) return CrowdNavigation.serverAllocatedCount(emitter);
         updateAllocation(level);
         return ALLOCATION.getOrDefault(emitter, 0);
     }
@@ -455,7 +521,7 @@ public final class WorldSystem {
             GROUPS.clear();
             String dimension = level.dimension().location().toString();
             for (CrowdData.Emitter e : CrowdData.EMITTERS) {
-                if (e == null || !e.enabled || NodeGeometry.openBoundary(e)) continue;
+                if (e == null || !e.enabled || NodeGeometry.openBoundary(e) || NodeGeometry.inverted(e)) continue;
                 int requested = CrowdRoster.requested(e);
                 if (requested == 0) continue;
                 if (e.subLevel != null && !DiffuserData.isDiffuser(e)) continue;

@@ -24,7 +24,7 @@ final class UiRing {
     }
 
     private static double angle(int x, int y) {
-        double turn = Math.atan2(x, -y) / (Math.PI * 2);
+        double turn = Math.atan2(x, -y) / (Math.PI * 2.0);
         return turn < 0 ? turn + 1 : turn;
     }
 }

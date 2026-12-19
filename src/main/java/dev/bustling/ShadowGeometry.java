@@ -12,14 +12,19 @@ import net.minecraft.world.phys.Vec3;
 public final class ShadowGeometry {
     private ShadowGeometry() {}
 
-    static void render(CrowdSampler.Ghost ghost, boolean white, Entity entity, PoseStack pose,
+    static void render(CrowdData.Emitter row, CrowdSampler.Ghost ghost, boolean white, Entity entity, PoseStack pose,
                        MultiBufferSource buffers, float partial, Vec3 camera, SablePlots.Frame space) {
         pose.pushPose();
         try {
             CrowdRenderSpace.translate(pose, ghost.x() - camera.x, ghost.y() - camera.y, ghost.z() - camera.z, space);
             if (entity != null && !white) {
                 pose.mulPose(Axis.YP.rotation(ghost.yaw()));
-                RenderPolicy.render(Minecraft.getInstance().getEntityRenderDispatcher(), entity, 0, 0, 0, 0, partial, pose, buffers, 15728880);
+                if (entity instanceof net.minecraft.world.entity.LivingEntity living) {
+                    CrowdEquipmentRender.renderWithHeadPose(Minecraft.getInstance().getEntityRenderDispatcher(),
+                            living, 0, 0, 0, 0, partial, pose, buffers, 15728880, row, ghost);
+                } else {
+                    RenderPolicy.render(Minecraft.getInstance().getEntityRenderDispatcher(), entity, 0, 0, 0, 0, partial, pose, buffers, 15728880);
+                }
                 return;
             }
             boolean slim = (ghost.idx() & 1) != 0;
@@ -39,7 +44,7 @@ public final class ShadowGeometry {
             pose.scale(scale, scale, scale);
             pose.translate(0, -1.501, 0);
             var vertices = buffers.getBuffer(CrowdRenderer.casterType(white, slim));
-            CrowdPlayerAnimation.renderPlayer(model, pose, vertices, 15728880, OverlayTexture.NO_OVERLAY, -1, false, ghost);
+            CrowdPlayerAnimation.renderPlayer(model, pose, vertices, 15728880, OverlayTexture.NO_OVERLAY, -1, false, ghost, row, buffers, true);
         } finally {
             pose.popPose();
         }
