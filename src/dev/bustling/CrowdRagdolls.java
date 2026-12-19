@@ -486,14 +486,7 @@ public final class CrowdRagdolls {
                 DEAD_SITES.computeIfAbsent(r.emitter, ignored -> new HashMap<>())
                         .put(r.actorIndex, new DeathSite(r.x[N_PELVIS], r.y[N_PELVIS], r.z[N_PELVIS]));
             }
-            boolean recover = !r.fatal && r.attachedMask == ALL_PARTS && r.age >= KNOCKDOWN_RECOVERY_TICKS && getHp(r.emitter, r.actorIndex) > 0f;
-            if (recover) {
-                unmarkRagdollKey(r.emitter, r.actorIndex);
-                float standY = findStandFloor(mc.level, r.x[N_PELVIS], r.y[N_PELVIS], r.z[N_PELVIS]);
-                CrowdNavigation.restoreFromRagdoll(r.emitter, r.actorIndex, r.x[N_PELVIS], standY, r.z[N_PELVIS], r.attackerId, r.groupAggro);
-                it.remove();
-                continue;
-            }
+            // Only fatal deaths spawn ragdolls; no non-fatal knockdown/recovery transition.
             if (r.age >= RAGDOLL_LIFETIME || (r.attachedMask == 0 && r.age >= RAGDOLL_LIFETIME - 20)) {
                 unmarkRagdollKey(r.emitter, r.actorIndex);
                 it.remove();
@@ -509,14 +502,7 @@ public final class CrowdRagdolls {
                 DEAD_SITES.computeIfAbsent(p.emitter, ignored -> new HashMap<>())
                         .put(p.actorIndex, new DeathSite(p.x, p.y, p.z));
             }
-            boolean recover = !p.fatal && p.age >= KNOCKDOWN_RECOVERY_TICKS && getHp(p.emitter, p.actorIndex) > 0f;
-            if (recover) {
-                unmarkRagdollKey(p.emitter, p.actorIndex);
-                float standY = findStandFloor(mc.level, p.x, p.y + 0.35f, p.z);
-                CrowdNavigation.restoreFromRagdoll(p.emitter, p.actorIndex, p.x, standY, p.z, p.attackerId, p.groupAggro);
-                it.remove();
-                continue;
-            }
+            // Only fatal deaths spawn proxy corpses; no non-fatal knockdown/recovery transition.
             if (p.age >= RAGDOLL_LIFETIME) {
                 unmarkRagdollKey(p.emitter, p.actorIndex);
                 it.remove();
@@ -1337,18 +1323,11 @@ public final class CrowdRagdolls {
         HitCandidate candidate = findTargetForSync(mc.level, emitter, msg.actorIndex(), part,
                 new Vec3(msg.hitX(), msg.hitY(), msg.hitZ()));
         if (msg.damage() == 0 && !msg.fatal() && msg.attackerEntityId() < 0) {
-            // Contact uses the existing impulse message, with no health, part, blood or hurt effects.
+            // Non-fatal contact bump only shoves the live walker; never triggers a ragdoll.
             if (candidate == null || candidate.actor() == null) return;
             var actor = candidate.actor();
-            if (msg.kbFactor() < 1.3f || !ragdollPhysicsActive()) {
-                CrowdNavigation.applyImpactShove(emitter, actor.index(), dir.x, dir.z, .28 + msg.kbFactor() * .22);
-                return;
-            }
-            Vec3 impulse = dir.scale(1 + msg.kbFactor() * 2.4).add(0, .75, 0);
-            var entry = CrowdRoster.pick(emitter, actor.index());
-            if (entry != null && !AppearanceModes.isWhite(emitter) && ClientSkinPacks.selectSkin(emitter, actor.index()) == null
-                    && spawnProxyCorpse(actor, entry, YsmClientModels.isModelRow(entry.id), false, impulse, dir) != null) return;
-            applyRagdollImpulse(spawnRagdoll(actor, false), PartType.TORSO, impulse);
+            double shoveDist = Math.clamp(0.28 + msg.kbFactor() * 0.22, 0.25, 0.85);
+            CrowdNavigation.applyImpactShove(emitter, actor.index(), dir.x, dir.z, shoveDist);
             return;
         }
         if (candidate == null) {
@@ -1508,25 +1487,13 @@ public final class CrowdRagdolls {
 
         boolean spawnRagdollFx = ragdollPhysicsActive();
 
-        // 3. YSM model hit -> use real HP pool (20.0f); heavy non-fatal hits knock down & recover, fatal hits stay down
+        // 3. YSM model hit -> only fatal hits spawn a corpse ragdoll; non-fatal hits only shove/hurt the live actor
         if (isYsm) {
             float curHp = getHp(emitter, idx);
             float nextHp = hasOverrideHp ? overrideHp : Math.max(0f, curHp - (float) damage);
             setHp(emitter, idx, nextHp);
             boolean fatal = hasOverrideHp ? overrideFatal : (nextHp <= 0.001f);
             if (!fatal) {
-                boolean heavyKnock = damage >= 8.0 || explosive || kbFactor >= 1.3;
-                if (heavyKnock && spawnRagdollFx) {
-                    ProxyCorpse p = spawnProxyCorpse(actor, entry, true, false, impulse, dir);
-                    if (p != null) {
-                        p.attackerId = attackerId;
-                        p.groupAggro = groupAggro;
-                        spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
-                        mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
-                                SoundEvents.PLAYER_HURT, SoundSource.PLAYERS, 0.74f, 0.88f + RNG.nextFloat() * 0.25f, false);
-                        return;
-                    }
-                }
                 double shoveDist = Math.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
                 CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
                 spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
@@ -1581,7 +1548,8 @@ public final class CrowdRagdolls {
                     SoundSource.PLAYERS, fatal ? 0.80f : 0.72f, 0.88f + RNG.nextFloat() * 0.25f, false);
             return;
         }
-        if (!fatal && !partOverflow && damage < 6.0 && !explosive && kbFactor < 1.3) {
+        // Non-fatal hits NEVER trigger a ragdoll; only fatal death spawns a physics ragdoll.
+        if (!fatal) {
             double shoveDist = Math.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
             CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
             spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
@@ -1590,7 +1558,7 @@ public final class CrowdRagdolls {
             return;
         }
 
-        // Heavy knockdown (if !fatal) or lethal death collapse/launch (if fatal)
+        // Lethal death ragdoll collapse/launch
         boolean isPlayerAppearance = AppearanceModes.isWhite(emitter)
                 || ClientSkinPacks.selectSkin(emitter, idx) != null
                 || entry == null;

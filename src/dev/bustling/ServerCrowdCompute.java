@@ -1969,10 +1969,6 @@ public final class ServerCrowdCompute {
                         dir = dir.lengthSqr() < 1e-5 ? sp.getForward() : dir.normalize();
                         // A bump only displaces the walker. It must never enter the damage or retaliation path.
                         float push = (float) Math.clamp(0.7 + pSpeed * 2.0, 0.7, 2.0);
-                        if (push >= 1.3f) {
-                            a.recoverAt = serverTick + 50;
-                            a.speed = 0;
-                        }
                         broadcastImpact(g, a, -1, 1, 0, push, g.hp.getOrDefault(a.index, MAX_HP), false,
                                 false, false, false, (byte)0, sp.position().add(0, 1, 0), dir, players);
                         break;
@@ -3241,10 +3237,6 @@ public final class ServerCrowdCompute {
             g.deadSites.put(a.index, new DeathPos(a.x, a.y, a.z));
         } else {
             a.hurtUntil = serverTick + 6;
-            if (damage >= 6 || kbFactor >= 1.3f || explosive) {
-                a.recoverAt = serverTick + 50;
-                a.speed = 0;
-            }
         }
 
         boolean groupAggro = false;
