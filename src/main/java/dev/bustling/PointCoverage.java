@@ -45,5 +45,6 @@ final class PointCoverage {
         return null;
     }
 
+    static void clearServer() { SERVER_OWNERS.clear(); serverRevision = Long.MIN_VALUE; }
     static void clear() { OWNERS.clear(); }
 }

@@ -176,7 +176,7 @@ public final class ClientSkinPacks {
 
     static SkinLibrary.Skin previewSkin(String rowId) {
         var pack = find(rowId);
-        return pack == null || pack.skins().isEmpty() ? null : ForgeJdk.first(pack.skins()).skin();
+        return pack == null || pack.skins().isEmpty() ? null : pack.skins().get(0).skin();
     }
 
     public static SkinLibrary.Skin pickSkin(CrowdData.Emitter.MobWeight row, String group, int index) {
@@ -217,17 +217,13 @@ public final class ClientSkinPacks {
 
     public static void renderPlayer(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
                                     int light, int overlay, int color, boolean layered) {
-        float a = ((color >>> 24) & 0xFF) / 255.0F;
-        float r = ((color >>> 16) & 0xFF) / 255.0F;
-        float g = ((color >>> 8) & 0xFF) / 255.0F;
-        float b = (color & 0xFF) / 255.0F;
         if (!layered) {
-            model.renderToBuffer(pose, vertices, light, overlay, r, g, b, a);
+            model.renderToBuffer(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
             return;
         }
         setLayers(model, true);
         try {
-            model.renderToBuffer(pose, vertices, light, overlay, r, g, b, a);
+            model.renderToBuffer(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
         } finally {
             setLayers(model, false);
         }

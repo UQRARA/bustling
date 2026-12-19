@@ -23,9 +23,11 @@ final class PathBranches {
     private static final Map<CrowdData.Emitter, Network> NETWORKS = new IdentityHashMap<>();
     private static long revision = Long.MIN_VALUE;
     static volatile java.util.function.LongSupplier clientRevision = () -> 0L;
+    static volatile java.util.function.ToLongFunction<CrowdData.Emitter> clientSignature = PathBranches::serverRoadSignature;
     private static final ThreadLocal<List<CrowdData.Emitter>> SERVER_EMITTERS = new ThreadLocal<>();
     private static final Map<CrowdData.Emitter, CrowdData.Emitter> SERVER_OWNERS = new IdentityHashMap<>();
     private static final Map<CrowdData.Emitter, Network> SERVER_NETWORKS = new IdentityHashMap<>();
+    private static List<CrowdData.Emitter> lastServerRows;
     private static long serverRevision = Long.MIN_VALUE;
 
     static boolean inServerScope() { return SERVER_EMITTERS.get() != null; }
@@ -41,12 +43,23 @@ final class PathBranches {
 
     static void enterServerScope(List<CrowdData.Emitter> rows, long rev) {
         SERVER_EMITTERS.set(rows == null ? List.of() : rows);
-        if (serverRevision != rev) {
+        if (serverRevision != rev || rows != lastServerRows) {
+            lastServerRows = rows;
+            SpawnPoints.clearServerPlans();
             serverRevision = rev;
             SERVER_OWNERS.clear();
             SERVER_NETWORKS.clear();
             refreshInto(rows == null ? List.of() : rows, SERVER_OWNERS, SERVER_NETWORKS);
         }
+    }
+
+    static void clearServer() {
+        SERVER_EMITTERS.remove();
+        SERVER_OWNERS.clear();
+        SERVER_NETWORKS.clear();
+        lastServerRows = null;
+        serverRevision = Long.MIN_VALUE;
+        SpawnPoints.clearServerPlans();
     }
 
     static void exitServerScope() { SERVER_EMITTERS.remove(); }
@@ -433,7 +446,7 @@ final class PathBranches {
         }
     }
 
-    private record Near(Road road, double x, double z, double distance) {}
+    private record Near(Road road, double x, double y, double z, double distance) {}
 
     private static final class Network {
         final List<CrowdData.Emitter> rows;
@@ -464,7 +477,7 @@ final class PathBranches {
             long hash = 0;
             boolean server = inServerScope();
             for (Road road : roads) {
-                hash = hash * 31 + (server ? serverRoadSignature(road.row) : CrowdFlow.signature(road.row));
+                hash = hash * 31 + (server ? serverRoadSignature(road.row) : clientSignature.applyAsLong(road.row));
                 if (road == main) continue;
                 hash = hash * 31 + road.row.branchAt.hashCode();
                 connect(junctions, lanes, road, road.row.branchAt, parent(anchors, road.row), 0, ForgeJdk.first(road.points));
@@ -520,7 +533,7 @@ final class PathBranches {
                     double px = a[0] + dx * t, pz = a[2] + dz * t;
                     double dy = Double.isFinite(y) ? y - (a[1] + (b[1] - a[1]) * t) : 0;
                     double distance = (px - x) * (px - x) + (pz - z) * (pz - z) + dy * dy;
-                    if (result == null || distance < result.distance) result = new Near(road, px, pz, distance);
+                    if (result == null || distance < result.distance) result = new Near(road, px, a[1] + (b[1] - a[1]) * t, pz, distance);
                 }
             }
             return result;
@@ -555,6 +568,70 @@ final class PathBranches {
         }
     }
 
+    /** Server navigation keeps its own distance cursor, but uses the same exits
+     * and branching weights as local navigation. No client flow state is needed. */
+    static final class Crossing {
+        private Route route;
+        private int approachDirection;
+        private double recentProgress;
+
+        record Turn(int index, double progress, int direction) {}
+
+        Turn advance(CrowdData.Emitter row, int index, double progress, int direction,
+                     double x, double z, int seed) {
+            Network net = network(row);
+            if (net == null || index >= net.roads.size()) { route = null; return null; }
+            Road current = net.roads.get(index);
+            if (route == null || route.network != net || route.road != current)
+                route = new Route(net, current, seed);
+            // A wide lane may be several metres from the hub while crossing it.
+            // Use longitudinal progress to avoid re-rolling the exit on each tick.
+            if (route.recent != null && (current.until(recentProgress, progress, direction)
+                    > Math.min(LEAVE_RADIUS, current.length * .45) || approachDirection != direction))
+                route.recent = null;
+            if (approachDirection != direction) {
+                route.pending = null;
+                route.chosen = null;
+            }
+            approachDirection = direction;
+            if (route.pending == null) {
+                double nearest = 1.35;
+                for (Link link : current.links) {
+                    double gap = current.until(progress, link.progress, direction);
+                    if (link.hub != route.recent && gap >= -.25 && gap <= nearest) {
+                        route.pending = link;
+                        nearest = gap;
+                    }
+                }
+                if (route.pending == null) return null;
+                route.chosen = choose(route, direction, route.pending.hub);
+                if (route.chosen == null || route.chosen.road == current) {
+                    route.recent = route.pending.hub;
+                    recentProgress = route.pending.progress;
+                    route.pending = null;
+                    return null;
+                }
+            }
+            Link link = route.pending;
+            if (current.until(progress, link.progress, direction) > .45
+                    || distance(link.hub, x, z) > Math.max(.55, current.row.width * .5)) return null;
+            Exit exit = route.chosen;
+            route.road = exit.road;
+            route.recent = link.hub;
+            recentProgress = exit.progress;
+            approachDirection = exit.direction;
+            route.pending = null;
+            route.chosen = null;
+            return new Turn(net.roads.indexOf(exit.road), exit.progress, exit.direction);
+        }
+
+        double approach(double progress, int direction, double look) {
+            if (route == null || route.pending == null) return look;
+            return ForgeJdk.clamp(route.road.until(progress, route.pending.progress, direction), 0, look);
+        }
+        boolean turning() { return route != null && route.pending != null; }
+    }
+
     private static long hash(long seed) {
         seed = (seed ^ seed >>> 30) * -4658895280553007687L;
         seed = (seed ^ seed >>> 27) * -7723592293110705685L;
@@ -563,7 +640,7 @@ final class PathBranches {
 
     static long signature(CrowdData.Emitter row) {
         var network = network(row);
-        return network == null ? CrowdFlow.signature(row) : network.signature;
+        return network == null ? (inServerScope() ? serverRoadSignature(row) : clientSignature.applyAsLong(row)) : network.signature;
     }
 
     static double formationLength(CrowdData.Emitter row) {
@@ -824,6 +901,28 @@ final class PathBranches {
         if (network.inside(x, z, radius)) return new double[]{x, z};
         Near nearest = network.nearest(x, z);
         return nearest == null ? null : CrowdBounds.project(nearest.road.row, x, z, radius);
+    }
+
+    // Keep the intended deck at stacked intersections, including offset formation slots.
+    static double spawnReference(CrowdData.Emitter row, double x, double y, double z) {
+        if (row == null || DiffuserData.isDiffuser(row)) return y;
+        var network = network(row);
+        Near near = network == null ? null : network.nearest(x, y, z);
+        if (near != null) return near.y;
+        if (!row.isLine()) return LayoutSurface.height(row, x, z);
+        // At crossings of a single folded path the nearest XZ segment alone can be a bridge.
+        var points = NodeGeometry.path(row);
+        double best = Double.POSITIVE_INFINITY, height = y;
+        for (int i=1; i<points.size(); i++) {
+            var a = points.get(i-1);
+            var b = points.get(i);
+            double dx = b[0]-a[0], dz = b[2]-a[2], length = dx*dx + dz*dz;
+            double t = length < 1e-9 ? 0 : ForgeJdk.clamp(((x-a[0])*dx+(z-a[2])*dz)/length,0,1);
+            double py = a[1]+(b[1]-a[1])*t, ox = x-a[0]-dx*t, oz = z-a[2]-dz*t;
+            double distance = ox*ox+oz*oz+(py-y)*(py-y);
+            if (distance < best) { height = py; best = distance; }
+        }
+        return height;
     }
 
     static List<double[]> nearestLine(CrowdData.Emitter row, double x, double z) {

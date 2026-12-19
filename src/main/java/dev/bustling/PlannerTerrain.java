@@ -139,10 +139,8 @@ final class PlannerTerrain {
             bake(visible.get(i), revision);
         }
         dispatchOfflineChunkReads(centerX, centerZ);
-        var tileIt = tiles.entrySet().iterator();
-        while (tiles.size() > MAX_CACHED_TILES && tileIt.hasNext()) {
-            var eldest = tileIt.next();
-            tileIt.remove();
+        while (tiles.size() > MAX_CACHED_TILES) {
+            var eldestIt = tiles.entrySet().iterator(); var eldest = eldestIt.hasNext() ? eldestIt.next() : null; if (eldest != null) eldestIt.remove();
             minecraft.getTextureManager().release(eldest.getValue().texture);
         }
     }

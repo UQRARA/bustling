@@ -27,13 +27,13 @@ final class ModPerfHud {
 
     private static long windowStartNs;
     private static long cpuTickAccumNs;
-    private static long gpuRenderAccumNs;
+    private static long renderAccumNs;
     private static int tickSamples;
     private static int frameSamples;
 
     private static double cpuPercent;
     private static double cpuMsPerTick;
-    private static double gpuMsPerFrame;
+    private static double renderMsPerFrame;
     private static int fpsCurrent;
     private static int fpsAvg;
     private static int fpsLow;
@@ -57,7 +57,7 @@ final class ModPerfHud {
             frameIdx = 0;
             frameFilled = 0;
             cpuTickAccumNs = 0;
-            gpuRenderAccumNs = 0;
+            renderAccumNs = 0;
             tickSamples = 0;
             frameSamples = 0;
             sampleMetrics(now);
@@ -71,12 +71,12 @@ final class ModPerfHud {
         frameIdx = 0;
         frameFilled = 0;
         cpuTickAccumNs = 0;
-        gpuRenderAccumNs = 0;
+        renderAccumNs = 0;
         tickSamples = 0;
         frameSamples = 0;
         cpuPercent = 0;
         cpuMsPerTick = 0;
-        gpuMsPerFrame = 0;
+        renderMsPerFrame = 0;
     }
 
     static void clearAll() {
@@ -91,21 +91,22 @@ final class ModPerfHud {
         tickSamples++;
     }
 
-    static void addGpuRenderNs(long ns) {
+    static void addRenderNs(long ns) {
         if (!visible || ns <= 0) return;
-        gpuRenderAccumNs += ns;
-        frameSamples++;
+        renderAccumNs += ns;
     }
 
     static void onRenderGui(RenderGuiEvent.Post event) {
         if (!visible) return;
         long now = System.nanoTime();
+        // Several render passes can contribute time to the same displayed frame.
+        frameSamples++;
         recordFrame(now);
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen == null && !mc.options.hideGui) {
             GuiGraphics gg = event.getGuiGraphics();
-            int boxW = computeWidth(mc.font);
-            int x = Math.max(6, gg.guiWidth() - boxW - 8);
+            int boxW = Math.min(computeWidth(mc.font), Math.max(80, gg.guiWidth() - 2 * UiMetrics.OUTER_MARGIN));
+            int x = Math.max(UiMetrics.OUTER_MARGIN, gg.guiWidth() - boxW - 8);
             drawPanel(gg, mc.font, x, 8, boxW);
         }
     }
@@ -128,14 +129,14 @@ final class ModPerfHud {
 
     private static void sampleMetrics(long now) {
         long elapsedNs = Math.max(1_000_000L, now - windowStartNs);
-        long totalBustlingNs = cpuTickAccumNs + gpuRenderAccumNs;
+        long totalBustlingNs = cpuTickAccumNs + renderAccumNs;
         cpuPercent = ForgeJdk.clamp((totalBustlingNs / (double) elapsedNs) * 100.0, 0.0, 100.0);
         cpuMsPerTick = tickSamples > 0 ? (cpuTickAccumNs / 1_000_000.0) / tickSamples : 0.0;
-        gpuMsPerFrame = frameSamples > 0 ? (gpuRenderAccumNs / 1_000_000.0) / frameSamples : 0.0;
+        renderMsPerFrame = frameSamples > 0 ? (renderAccumNs / 1_000_000.0) / frameSamples : 0.0;
 
         windowStartNs = now;
         cpuTickAccumNs = 0;
-        gpuRenderAccumNs = 0;
+        renderAccumNs = 0;
         tickSamples = 0;
         frameSamples = 0;
 
@@ -184,7 +185,7 @@ final class ModPerfHud {
 
         int calcActive = CrowdNavigation.activeCalculatedCount();
         int calcTotal = CrowdNavigation.totalSpawnedCount();
-        boolean ragdoll = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        boolean ragdoll = WorldSystem.ragdollCombat;
         if (WorldSystem.enabled && (calcTotal > 0 || tickSamples > 0 || frameFilled >= 8)) {
             ModeSnap snap = new ModeSnap(calcActive, calcTotal, cpuPercent, cpuMsPerTick, fpsAvg, fpsLow);
             if (ragdoll) lastRagdollSnap = snap;
@@ -205,7 +206,7 @@ final class ModPerfHud {
     }
 
     private static void drawPanel(GuiGraphics gg, Font font, int x, int y, int w) {
-        boolean ragdoll = WorldSystem.ragdollCombat || WorldSystem.serverComputeActive;
+        boolean ragdoll = WorldSystem.ragdollCombat;
         ModeSnap otherSnap = ragdoll ? lastStandardSnap : lastRagdollSnap;
         int rowH = 12;
         int pad = 6;
@@ -217,6 +218,8 @@ final class ModPerfHud {
         gg.fill(x, y, x + w, y + h, 0xec182028);
         gg.fill(x, y, x + w, y + 2, accent);
         gg.fill(x, y + 15, x + w, y + 16, 0xff2a3342);
+        UiKit.fillA(gg, x + 2, y + h - 2, 3, 1, UiTheme.copper, 100);
+        UiKit.fillA(gg, x + w - 5, y + h - 2, 3, 1, UiTheme.copper, 100);
 
         String title = Texts.tr("perf.title");
         String modeStr = Texts.tr(ragdoll ? "perf.mode_ragdoll" : "perf.mode_standard");
@@ -252,7 +255,7 @@ final class ModPerfHud {
         ry += rowH;
 
         drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.gpu"),
-                String.format(Locale.ROOT, "~%.1f MB (%.2fms)", modGpuMb, gpuMsPerFrame),
+                String.format(Locale.ROOT, "~%.1f MB (%.2fms)", modGpuMb, renderMsPerFrame),
                 0xffc8d3e3, 0xffd2b3ff);
         ry += rowH;
 

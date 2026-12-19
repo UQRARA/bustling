@@ -96,8 +96,8 @@ record StructureLayoutProfile(int version, List<CrowdData.Emitter> layouts, Stri
     }
 
     private static double[] firstPoint(CrowdData.Emitter row) {
-        return row.isLine() && row.path != null && !row.path.isEmpty() ? row.path.get(0)
-                : row.polygon != null && !row.polygon.isEmpty() ? row.polygon.get(0) : row.a;
+        return row.isLine() && row.path != null && !row.path.isEmpty() ? ForgeJdk.first(row.path)
+                : row.polygon != null && !row.polygon.isEmpty() ? ForgeJdk.first(row.polygon) : row.a;
     }
 
     private static BlockPos anchor(CrowdData.Emitter row, Vec3 point) {
@@ -154,7 +154,7 @@ record StructureLayoutProfile(int version, List<CrowdData.Emitter> layouts, Stri
             row.id = "structure-" + key;
             if (row.polygon != null && !row.polygon.isEmpty()) LayoutSurface.bounds(row);
             if (row.isLine() && row.path != null && row.path.size() >= 2) {
-                row.a = row.path.get(0).clone();
+                row.a = ForgeJdk.first(row.path).clone();
                 row.b = ForgeJdk.last(row.path).clone();
             }
         }

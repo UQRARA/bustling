@@ -559,8 +559,7 @@ final class MapPlannerScreen extends UiScreen {
         updateControls();
         g.fill(mapX - 1, mapY - 1, mapX + mapW + 1, mapY + mapH + 1, 0xff1b2127);
         g.fill(mapX, mapY, mapX + mapW, mapY + mapH, 0xff263645);
-        g.enableScissor(mapX, mapY, mapX + mapW, mapY + mapH);
-        try {
+        try (var clip = UiScissor.push(g, mapX, mapY, mapW, mapH)) {
             terrain.draw(g, centerX, centerZ, zoom, mapX, mapY, mapW, mapH, ceiling);
             grid(g);
             for (var row : CrowdData.EMITTERS) {
@@ -585,8 +584,6 @@ final class MapPlannerScreen extends UiScreen {
             if (boxing) drawBox(g);
             marker(g, new double[]{minecraft.player.getX(), 0, minecraft.player.getZ()}, 0xffa4ead7, 3);
             drawPoints(g, mx, my);
-        } finally {
-            g.disableScissor();
         }
         drawSidebar(g);
         drawStatus(g, mx, my);
@@ -595,7 +592,7 @@ final class MapPlannerScreen extends UiScreen {
     private String sliceLabel() { return ceiling == topY() ? tr("planner.surface") : tr("planner.cut_y", ceiling); }
 
     private void drawSidebar(GuiGraphics g) {
-        g.fill(sideX, py(49), sideX + sideW, py(panelH - 19), 0xff233141);
+        g.fill(sideX, py(49), sideX + sideW, py(panelH - 19), UiStyle.orbit() ? 0xff000000 | UiTheme.list : 0xff233141);
         int x = sideX + 4;
         UiKit.text(g, sliceSlider.getMessage().getString(), x, py(51), UiTheme.text);
         inspector.draw(g);
@@ -705,7 +702,7 @@ final class MapPlannerScreen extends UiScreen {
         for (int[] triangle : fill.triangles) {
             for (int i = 0; i < 4; i++) {
                 double[] point = fill.contour.get(triangle[Math.min(i, 2)]);
-                vertices.vertex(matrix, sx(point[0]), sy(point[2]), 0).color(color).endVertex();
+                vertices.vertex(matrix, sx(point[0]), sy(point[2]), 0).color((color >> 16) & 255, (color >> 8) & 255, color & 255, (color >>> 24) & 255).endVertex();
             }
         }
         if (NodeGeometry.inverted(row)) {
@@ -825,10 +822,10 @@ final class MapPlannerScreen extends UiScreen {
 
     private void nodeRing(GuiGraphics g, double[] point) {
         int x = sx(point[0]), y = sy(point[2]);
-        double radius = 9 + 1.5 * Math.sin(PlannerDashes.phase((2.0 * Math.PI), 5));
+        double radius = 9 + 1.5 * Math.sin(PlannerDashes.phase((Math.PI * 2.0), 5));
         int prevX = x + (int)Math.round(radius), prevY = y;
         for (int i = 1; i <= 24; i++) {
-            double angle = (2.0 * Math.PI) * i / 24;
+            double angle = (Math.PI * 2.0) * i / 24;
             int nextX = x + (int)Math.round(radius * Math.cos(angle));
             int nextY = y + (int)Math.round(radius * Math.sin(angle));
             line(g, prevX, prevY, nextX, nextY, 1, 0xfffafafa);

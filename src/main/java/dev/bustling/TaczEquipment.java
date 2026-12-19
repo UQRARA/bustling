@@ -38,8 +38,7 @@ final class TaczEquipment {
     private static boolean ysmSyncChecked;
     private static YsmSyncApi ysmSyncApi;
 
-    record GunSpec(int rpmTicks, float damage, int bullets, float knockback, float speed,
-                   int magSize, int reloadTicks, ResourceLocation gunId, ResourceLocation ammoId,
+    record GunSpec(float speed, ResourceLocation gunId, ResourceLocation ammoId,
                    ResourceLocation displayId, ResourceLocation muzzleTexture, float muzzleScale,
                    float[] tracerColor, Object display, Object gunData) {}
 
@@ -64,29 +63,10 @@ final class TaczEquipment {
             Object idx = oi.get();
             Object gunData = combat.indexGetGunData.invoke(idx);
             Object bulletData = combat.gunGetBulletData.invoke(gunData);
-            int rpm = Math.max(30, ((Number) combat.gunGetRpm.invoke(gunData)).intValue());
-            int rpmTicks = ForgeJdk.clamp((int) Math.round(1200.0 / rpm), 2, 30);
-            float dmg = ((Number) combat.bulletGetDamage.invoke(bulletData)).floatValue();
-            int bullets = Math.max(1, ((Number) combat.bulletGetAmount.invoke(bulletData)).intValue());
-            float kb = ((Number) combat.bulletGetKnockback.invoke(bulletData)).floatValue();
             float speed = ((Number) combat.bulletGetSpeed.invoke(bulletData)).floatValue();
-            int magSize = ForgeJdk.clamp(((Number) combat.gunGetAmmoAmount.invoke(gunData)).intValue(), 6, 40);
             ResourceLocation ammoId = combat.gunGetAmmoId.invoke(gunData) instanceof ResourceLocation aid ? aid : null;
             ResourceLocation displayId = bridge.displayId.invoke(stack.getItem(), stack) instanceof ResourceLocation did
                     ? did : new ResourceLocation("tacz", "default");
-
-            int reloadTicks = 50;
-            try {
-                Object relData = combat.gunGetReloadData.invoke(gunData);
-                if (relData != null) {
-                    Object feed = combat.reloadGetFeed.invoke(relData);
-                    float sec = feed != null ? ((Number) combat.reloadTimeGetEmpty.invoke(feed)).floatValue() : 0f;
-                    Object cd = combat.reloadGetCooldown.invoke(relData);
-                    float cdSec = cd != null ? ((Number) combat.reloadTimeGetEmpty.invoke(cd)).floatValue() : 0f;
-                    float totalSec = Math.max(sec, cdSec);
-                    if (totalSec > 0.05f) reloadTicks = ForgeJdk.clamp(Math.round(totalSec * 20f), 36, 90);
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {}
 
             Object display = null;
             float[] tracerColor = null;
@@ -103,7 +83,7 @@ final class TaczEquipment {
                     muzzleScale = Math.max(0.15f, ((Number) combat.muzzleGetScale.invoke(mf)).floatValue());
                 }
             }
-            return new GunSpec(rpmTicks, dmg, bullets, kb, speed, magSize, reloadTicks,
+            return new GunSpec(speed,
                     gunId, ammoId, displayId, muzzleTex, muzzleScale, tracerColor, display, gunData);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
             return null;
@@ -333,10 +313,9 @@ final class TaczEquipment {
     }
 
     private record CombatApi(Method getCommonGunIndex, Method getGunDisplay,
-                             Method indexGetGunData, Method gunGetRpm, Method gunGetBulletData,
-                             Method gunGetAmmoAmount, Method gunGetAmmoId, Method gunGetReloadData,
-                             Method reloadGetFeed, Method reloadGetCooldown, Method reloadTimeGetEmpty,
-                             Method bulletGetDamage, Method bulletGetAmount, Method bulletGetKnockback, Method bulletGetSpeed,
+                             Method indexGetGunData, Method gunGetBulletData,
+                             Method gunGetAmmoId,
+                             Method bulletGetSpeed,
                              Method displayTracerColor, Method displayMuzzleFlash,
                              Method muzzleGetTexture, Method muzzleGetScale,
                              Method playShootSound, Method playReloadSound,
@@ -347,8 +326,6 @@ final class TaczEquipment {
             Class<?> timeless = Class.forName("com.tacz.guns.api.TimelessAPI");
             Class<?> commonIdx = Class.forName("com.tacz.guns.resource.index.CommonGunIndex");
             Class<?> gunDataCls = Class.forName("com.tacz.guns.resource.pojo.data.gun.GunData");
-            Class<?> reloadDataCls = Class.forName("com.tacz.guns.resource.pojo.data.gun.GunReloadData");
-            Class<?> reloadTimeCls = Class.forName("com.tacz.guns.resource.pojo.data.gun.GunReloadTime");
             Class<?> bulletDataCls = Class.forName("com.tacz.guns.resource.pojo.data.gun.BulletData");
             Class<?> displayCls = Class.forName("com.tacz.guns.client.resource.GunDisplayInstance");
             Class<?> muzzleCls = Class.forName("com.tacz.guns.client.resource.pojo.display.gun.MuzzleFlash");
@@ -371,17 +348,8 @@ final class TaczEquipment {
                     timeless.getMethod("getCommonGunIndex", ResourceLocation.class),
                     timeless.getMethod("getGunDisplay", ItemStack.class),
                     commonIdx.getMethod("getGunData"),
-                    gunDataCls.getMethod("getRoundsPerMinute"),
                     gunDataCls.getMethod("getBulletData"),
-                    gunDataCls.getMethod("getAmmoAmount"),
                     gunDataCls.getMethod("getAmmoId"),
-                    gunDataCls.getMethod("getReloadData"),
-                    reloadDataCls.getMethod("getFeed"),
-                    reloadDataCls.getMethod("getCooldown"),
-                    reloadTimeCls.getMethod("getEmptyTime"),
-                    bulletDataCls.getMethod("getDamageAmount"),
-                    bulletDataCls.getMethod("getBulletAmount"),
-                    bulletDataCls.getMethod("getKnockback"),
                     bulletDataCls.getMethod("getSpeed"),
                     displayCls.getMethod("getTracerColor"),
                     displayCls.getMethod("getMuzzleFlash"),

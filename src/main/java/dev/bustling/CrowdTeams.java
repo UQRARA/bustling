@@ -426,7 +426,7 @@ final class CrowdTeams {
 
     static double cadence(long seed) { return .94 + .12 * unit(seed); }
 
-    static double gaitOffset(long seed) { return (2.0 * Math.PI) * unit(seed ^ 0x9e3779b97f4a7c15L); }
+    static double gaitOffset(long seed) { return (Math.PI * 2.0) * unit(seed ^ 0x9e3779b97f4a7c15L); }
 
     private static double unit(long seed) {
         seed = (seed ^ seed >>> 30) * 0xbf58476d1ce4e5b9L;

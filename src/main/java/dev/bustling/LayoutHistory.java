@@ -90,7 +90,7 @@ final class LayoutHistory {
         var source = forward ? steps.redo : steps.undo;
         if (source.isEmpty()) return new Result(Status.EMPTY, null);
         var target = forward ? steps.undo : steps.redo;
-        Entry entry = source.getLast();
+        Entry entry = ForgeJdk.last(source);
         Cursor resultingCursor = forward ? entry.after : entry.before;
         Map<CrowdEdits.Key, CrowdData.Emitter> live = new LinkedHashMap<>();
         for (var row : CrowdData.EMITTERS) live.put(CrowdEdits.key(row), row);

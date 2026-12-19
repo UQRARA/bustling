@@ -23,20 +23,20 @@ final class SableObstacles {
     private static final double EPSILON = 1e-6;
     private static final double MOTION_THRESHOLD = .045;
     private static final Matrix3dc IDENTITY = new Matrix3d();
-    private static final Map<Long, List<SablePlots.Structure>> SECTIONS = new HashMap<>();
-    private static final Map<AABB, List<AABB>> SHAPES = new HashMap<>();
-    private static final Map<UUID, SablePlots.Structure> NEARBY = new LinkedHashMap<>();
-    private static Level level;
-    private static SablePlots.Structure blocker;
+    private final Map<Long, List<SablePlots.Structure>> SECTIONS = new HashMap<>();
+    private final Map<AABB, List<AABB>> SHAPES = new HashMap<>();
+    private final Map<UUID, SablePlots.Structure> NEARBY = new LinkedHashMap<>();
+    private Level level;
+    private SablePlots.Structure blocker;
 
-    private SableObstacles() {}
+    static final SableObstacles CLIENT = new SableObstacles();
 
-    static void begin(Level world) {
+    void begin(Level world) {
         clear();
         if (SablePlots.collisionAvailable()) level = world;
     }
 
-    static void clear() {
+    void clear() {
         level = null;
         SECTIONS.clear();
         SHAPES.clear();
@@ -44,15 +44,15 @@ final class SableObstacles {
         blocker = null;
     }
 
-    static boolean enabled() { return level != null; }
-    static void startSweep() { blocker = null; }
-    static SablePlots.Structure blocker() { return blocker; }
+    boolean enabled() { return level != null; }
+    void startSweep() { blocker = null; }
+    SablePlots.Structure blocker() { return blocker; }
 
-    static boolean nearby(UUID owner, SablePlots.Frame space, AABB local) {
+    boolean nearby(UUID owner, SablePlots.Frame space, AABB local) {
         return level != null && collect(owner, space == null ? local : space.worldBounds(local));
     }
 
-    static boolean blocks(UUID owner, SablePlots.Frame space, AABB body, double dx, double dy, double dz) {
+    boolean blocks(UUID owner, SablePlots.Frame space, AABB body, double dx, double dy, double dz) {
         if (level == null) return false;
         AABB sweep = body.expandTowards(dx, dy, dz);
         AABB search = space == null ? sweep : space.worldBounds(sweep);
@@ -65,7 +65,7 @@ final class SableObstacles {
             AABB probe = frame.plotBounds(search);
             AABB cells = new AABB(Mth.floor(probe.minX), Mth.floor(probe.minY), Mth.floor(probe.minZ),
                     Math.ceil(probe.maxX), Math.ceil(probe.maxY), Math.ceil(probe.maxZ));
-            for (AABB shape : SHAPES.computeIfAbsent(cells, SableObstacles::readShapes)) {
+            for (AABB shape : SHAPES.computeIfAbsent(cells, this::readShapes)) {
                 if (shape.intersects(probe) && collides(moving, motion, new Box(shape, frame))) {
                     blocker = obstacle;
                     return true;
@@ -75,13 +75,13 @@ final class SableObstacles {
         return false;
     }
 
-    static SablePlots.Structure find(UUID id, UUID owner, SablePlots.Frame space, AABB around) {
+    SablePlots.Structure find(UUID id, UUID owner, SablePlots.Frame space, AABB around) {
         return nearby(owner, space, around) ? NEARBY.get(id) : null;
     }
 
     record CollisionHit(SablePlots.Structure obstacle, Vec3 impactVelocity, double speedPerTick) {}
 
-    static CollisionHit highSpeedHit(UUID owner, SablePlots.Frame space, AABB actorBox, double minSpeedPerTick) {
+    CollisionHit highSpeedHit(UUID owner, SablePlots.Frame space, AABB actorBox, double minSpeedPerTick) {
         if (level == null || actorBox == null) return null;
         AABB search = space == null ? actorBox.inflate(1.1) : space.worldBounds(actorBox.inflate(1.1));
         if (!collect(owner, search)) return null;
@@ -94,7 +94,7 @@ final class SableObstacles {
             AABB cells = new AABB(Mth.floor(probe.minX), Mth.floor(probe.minY), Mth.floor(probe.minZ),
                     Math.ceil(probe.maxX), Math.ceil(probe.maxY), Math.ceil(probe.maxZ));
             Vec3 motion = obstacle.motion();
-            for (AABB shape : SHAPES.computeIfAbsent(cells, SableObstacles::readShapes)) {
+            for (AABB shape : SHAPES.computeIfAbsent(cells, this::readShapes)) {
                 if (!shape.intersects(probe)) continue;
                 var part = new Box(shape, frame);
                 if (collides(body, motion.scale(-1.0), part) || shape.intersects(frame.plotBounds(actorBox.inflate(0.12)))) {
@@ -124,7 +124,7 @@ final class SableObstacles {
         return obstacle.motion().length() + obstacle.edgeSpeed();
     }
 
-    static Approach approaching(AABB body) {
+    Approach approaching(AABB body) {
         if (level == null || !collect(null, body.inflate(15, 9, 15))) return null;
         Approach closest = null;
         for (var obstacle : NEARBY.values()) {
@@ -152,7 +152,7 @@ final class SableObstacles {
         return new Approach(obstacle, heading, urgency);
     }
 
-    private static boolean visibleFrom(AABB body, SablePlots.Structure obstacle) {
+    private boolean visibleFrom(AABB body, SablePlots.Structure obstacle) {
         Vec3 eye = new Vec3(body.getCenter().x, Mth.lerp(.84, body.minY, body.maxY), body.getCenter().z);
         AABB box = obstacle.bounds();
         Vec3 near = new Vec3(ForgeJdk.clamp(eye.x, box.minX, box.maxX), ForgeJdk.clamp(eye.y, box.minY, box.maxY),
@@ -161,7 +161,7 @@ final class SableObstacles {
                 || visibleRay(eye, box.getCenter(), obstacle.id());
     }
 
-    private static boolean visibleRay(Vec3 eye, Vec3 target, UUID obstacle) {
+    private boolean visibleRay(Vec3 eye, Vec3 target, UUID obstacle) {
         var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, (net.minecraft.world.entity.Entity) null));
         if (hit.getType() == HitResult.Type.MISS) return true;
         Vec3 location = hit.getLocation();
@@ -194,13 +194,13 @@ final class SableObstacles {
         double side(double px, double pz) { return z * px - x * pz; }
     }
 
-    private static boolean collect(UUID owner, AABB search) {
+    private boolean collect(UUID owner, AABB search) {
         NEARBY.clear();
         for (int x = Mth.floor(search.minX) >> 4; x <= Mth.floor(search.maxX) >> 4; x++) {
             for (int y = Mth.floor(search.minY) >> 4; y <= Mth.floor(search.maxY) >> 4; y++) {
                 for (int z = Mth.floor(search.minZ) >> 4; z <= Mth.floor(search.maxZ) >> 4; z++) {
                     long section = SectionPos.asLong(x, y, z);
-                    for (var candidate : SECTIONS.computeIfAbsent(section, SableObstacles::readSection)) {
+                    for (var candidate : SECTIONS.computeIfAbsent(section, this::readSection)) {
                         if (!candidate.id().equals(owner) && candidate.bounds().intersects(search)) {
                             NEARBY.putIfAbsent(candidate.id(), candidate);
                         }
@@ -211,14 +211,14 @@ final class SableObstacles {
         return !NEARBY.isEmpty();
     }
 
-    private static List<SablePlots.Structure> readSection(long key) {
+    private List<SablePlots.Structure> readSection(long key) {
         var section = SectionPos.of(key);
         var bounds = new AABB(section.minBlockX(), section.minBlockY(), section.minBlockZ(),
                 section.maxBlockX() + 1, section.maxBlockY() + 1, section.maxBlockZ() + 1);
         return SablePlots.intersecting(level, bounds);
     }
 
-    private static List<AABB> readShapes(AABB cells) {
+    private List<AABB> readShapes(AABB cells) {
         var boxes = new ArrayList<AABB>();
         for (var shape : level.getBlockCollisions(null, cells)) boxes.addAll(shape.toAabbs());
         return boxes;

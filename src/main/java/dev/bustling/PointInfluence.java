@@ -3,18 +3,24 @@ package dev.bustling;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 
 final class PointInfluence {
     record Aim(CrowdData.Emitter point, double x, double z) {}
-    private static final HashMap<Long, List<CrowdData.Emitter>> SECTIONS = new HashMap<>();
+    private static final class Index {
+        final java.util.IdentityHashMap<CrowdData.Emitter,HashMap<Long,List<CrowdData.Emitter>>> byOwner = new java.util.IdentityHashMap<>();
+        Level level;
+        long revision = Long.MIN_VALUE, epoch;
+        void clear() { byOwner.clear(); level = null; revision = Long.MIN_VALUE; epoch++; }
+    }
+    private static final Index CLIENT = new Index(), SERVER = new Index();
+    private static Index index() { return PathBranches.inServerScope() ? SERVER : CLIENT; }
     private static final double VERTICAL_REACH = 2.5;
     private static final double[] INTEREST_RING = {1, .60, .25, 0};
     private static final double[] GUIDE_END = {.6, 0, -.6, -1.2, -2};
-    private static ClientLevel level;
-    private static long revision;
+
 
     static final class Visit {
         Aim aim;
@@ -24,6 +30,7 @@ final class PointInfluence {
         private boolean drewStanding;
 
         boolean refresh() {
+            long revision = index().epoch;
             if (epoch == revision) return false;
             epoch = revision;
             clear();
@@ -65,38 +72,43 @@ final class PointInfluence {
 
     private PointInfluence() {}
 
-    static void clear() { SECTIONS.clear(); level = null; }
+    static void clear() { CLIENT.clear(); }
+    static void clearServer() { SERVER.clear(); }
 
-    static void refresh(ClientLevel world, long nextRevision) {
-        if (level == world && revision == nextRevision) return;
-        clear();
-        level = world;
-        revision = nextRevision;
-        String dimension = world.dimension().location().toString();
-        for (var row : CrowdData.EMITTERS) {
-            if (!InfoPoints.isPoint(row) || !row.enabled || !dimension.equals(row.dim)
+    // Server rows are indexed once across dimensions. Each owner belongs to exactly one dimension.
+    static void refresh(Level world, long nextRevision) {
+        Index index = index();
+        if (index.level == world && index.revision == nextRevision) return;
+        index.clear();
+        index.level = world;
+        index.revision = nextRevision;
+        String dimension = world == null ? null : world.dimension().location().toString();
+        for (var row : PathBranches.activeEmitters()) {
+            if (!InfoPoints.isPoint(row) || !row.enabled || dimension != null && !dimension.equals(row.dim)
                     || InfoPoints.weight(row) == 0 || !PointCoverage.reachable(row)) continue;
             var type = InfoPoints.type(row);
             if (type == InfoPoints.Type.SPAWN || type == InfoPoints.Type.WAYPOINT) continue;
+            var owner = PathBranches.owner(PointCoverage.owner(row));
+            var sections = index.byOwner.computeIfAbsent(owner, k -> new HashMap<>());
             double radius = InfoPoints.radius(row) + 5;
             for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
                 for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
-                    SECTIONS.computeIfAbsent(ChunkPos.asLong(x, z), k -> new ArrayList<>()).add(row);
+                    sections.computeIfAbsent(ChunkPos.asLong(x, z), k -> new ArrayList<>()).add(row);
                 }
             }
         }
     }
 
+    static boolean hasPoints(CrowdData.Emitter layout) {
+        var owners = index().byOwner;
+        return !owners.isEmpty() && owners.containsKey(PathBranches.owner(layout));
+    }
+
     private static List<CrowdData.Emitter> local(CrowdData.Emitter layout, double x, double z) {
-        if (layout == null || layout.subLevel != null || SECTIONS.isEmpty()) return List.of();
-        var points = SECTIONS.get(ChunkPos.asLong(chunk(x), chunk(z)));
-        if (points == null || points.isEmpty()) return List.of();
-        CrowdData.Emitter owner = PathBranches.owner(layout);
-        var filtered = new ArrayList<CrowdData.Emitter>(points.size());
-        for (var point : points) {
-            if (PointCoverage.owner(point) == owner) filtered.add(point);
-        }
-        return filtered;
+        var owners = index().byOwner;
+        if (layout == null || layout.subLevel != null || owners.isEmpty()) return List.of();
+        var sections = owners.get(PathBranches.owner(layout));
+        return sections == null ? List.of() : sections.getOrDefault(ChunkPos.asLong(chunk(x), chunk(z)), List.of());
     }
 
     static CrowdData.Emitter aversionAt(CrowdData.Emitter group, double x, double y, double z) {
@@ -123,7 +135,7 @@ final class PointInfluence {
 
     static double outwardHeading(CrowdData.Emitter point, double x, double z, int index) {
         double dx = x - point.a[0], dz = z - point.a[2];
-        return Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : index * 2.3999632297 % (2.0 * Math.PI);
+        return Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : index * 2.3999632297 % (Math.PI * 2.0);
     }
 
     /** Test the route segment against the circle, allowing a walker caught inside to leave. */

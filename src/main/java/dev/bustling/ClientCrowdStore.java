@@ -19,10 +19,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
+import net.minecraftforge.event.TickEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.storage.LevelResource;
-import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.loading.FMLPaths;
+import dev.bustling.ForgePackets;
 
 /** Local metadata cache. Device deletion waits for the server's authoritative snapshot. */
 public final class ClientCrowdStore {
@@ -83,15 +84,6 @@ public final class ClientCrowdStore {
         }
     }
 
-    static boolean isReplaySession(Minecraft mc) {
-        if (mc == null) return false;
-        if (ServerCrowdCompute.isReplayServer(mc.getSingleplayerServer())) return true;
-        var conn = mc.getConnection();
-        if (conn != null && conn.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("replay")) return true;
-        var cam = mc.getCameraEntity();
-        return cam != null && cam.getClass().getName().toLowerCase(java.util.Locale.ROOT).contains("cameraentity");
-    }
-
     static void applyPart(LayoutTransfer.Part part) {
         String json = SYNC.append(part, System.nanoTime(), LayoutTransfer.SYNC_BYTES);
         if (json == null) return;
@@ -105,7 +97,7 @@ public final class ClientCrowdStore {
             for (var key : delta.removals()) {
                 if (!CrowdEdits.validKey(key) || !removals.add(key) || upserts.containsKey(key)) return;
             }
-            boolean inReplay = isReplaySession(Minecraft.getInstance());
+            boolean inReplay = ServerCrowdCompute.isReplayServer(Minecraft.getInstance().getSingleplayerServer());
             if (delta.full()) {
                 if (!removals.isEmpty() || !inReplay && delta.revision() < serverRevision) return;
                 SERVER_ROWS.clear();
@@ -223,7 +215,7 @@ public final class ClientCrowdStore {
     }
 
     private static void recover(String key) {
-        if (isReplaySession(Minecraft.getInstance())) return;
+        if (ServerCrowdCompute.isReplayServer(Minecraft.getInstance().getSingleplayerServer())) return;
         PENDING_EDITS.clear();
         reconcile(0, true, null);
         syncNotice = key;
@@ -240,7 +232,7 @@ public final class ClientCrowdStore {
         }
     }
 
-    static void tick(TickEvent.ClientTickEvent event) {
+    static void tick(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != null && mc.player != null && mc.screen == null) {

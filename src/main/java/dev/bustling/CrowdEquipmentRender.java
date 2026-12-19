@@ -53,26 +53,17 @@ final class CrowdEquipmentRender {
 
     /** Returns true when this walker carries a TaCZ firearm in MAINHAND. */
     static boolean hasTaczGun(CrowdData.Emitter row, int member) {
-        if (row == null || !WorldSystem.showEquipment || WorldSystem.isCompatDisabled("tacz")) return false;
-        var group = CrowdRoster.equipment(row, member);
-        if (row.equipment == null && group == null) return false;
-        var choices = CrowdLoadouts.row(group, CrowdLoadouts.Slot.MAINHAND);
-        if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, CrowdLoadouts.Slot.MAINHAND);
-        var choice = CrowdLoadouts.pick(choices, row.id, member, CrowdLoadouts.Slot.MAINHAND);
+        if (row == null || WorldSystem.isCompatDisabled("tacz")) return false;
+        var choice = TaczProfile.choice(row, member);
         if (choice == null || choice.empty()) return false;
         if (choice.gun() != null || choice.item().startsWith("tacz:")) return true;
-        var stack = item(choice);
-        return stack != null && TaczEquipment.isGunItem(stack);
+        return TaczEquipment.isGunItem(item(choice));
     }
 
-    /** Returns the rebuilt ItemStack in MAINHAND for a walker, or EMPTY. */
+    /** Simulation and audio must not depend on a viewer's cosmetic equipment toggle. */
     static ItemStack mainHandStack(CrowdData.Emitter row, int member) {
-        if (row == null || !WorldSystem.showEquipment) return ItemStack.EMPTY;
-        var group = CrowdRoster.equipment(row, member);
-        if (row.equipment == null && group == null) return ItemStack.EMPTY;
-        var choices = CrowdLoadouts.row(group, CrowdLoadouts.Slot.MAINHAND);
-        if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, CrowdLoadouts.Slot.MAINHAND);
-        var choice = CrowdLoadouts.pick(choices, row.id, member, CrowdLoadouts.Slot.MAINHAND);
+        if (row == null) return ItemStack.EMPTY;
+        var choice = TaczProfile.choice(row, member);
         if (choice == null || choice.empty()) return ItemStack.EMPTY;
         var stack = item(choice);
         return stack == null ? ItemStack.EMPTY : stack;
@@ -125,9 +116,10 @@ final class CrowdEquipmentRender {
     }
 
     private static boolean equip(LivingEntity entity, CrowdData.Emitter row, CrowdLoadouts.Profile group,
-                                 int member, ItemStack[] previous) {
+                                 int member, ItemStack[] previous, boolean umbrella) {
         boolean changed = false;
         for (var slot : SLOTS) {
+            if (umbrella && slot == CrowdLoadouts.Slot.OFFHAND) continue;
             var choices = CrowdLoadouts.row(group, slot);
             if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, slot);
             var choice = CrowdLoadouts.pick(choices, row.id, member, slot);
@@ -142,6 +134,51 @@ final class CrowdEquipmentRender {
             changed = true;
         }
         return changed;
+    }
+
+    /** Freeze the six resolved choices, including explicit empty slots, before the actor retires. */
+    static ItemStack[] snapshot(CrowdData.Emitter row, int index) {
+        var group = CrowdRoster.equipment(row, index);
+        if (row.equipment == null && group == null) return null;
+        ItemStack[] slots = new ItemStack[SLOTS.length];
+        for (var slot : SLOTS) {
+            var choices = CrowdLoadouts.row(group, slot);
+            if (choices.isEmpty()) choices = CrowdLoadouts.row(row.equipment, slot);
+            var choice = CrowdLoadouts.pick(choices, row.id, index, slot);
+            if (choice == null) continue;
+            var stack = item(choice);
+            if (stack != null && (stack.isEmpty() || fits(slot, naturalSlot(stack.getItem()))))
+                slots[slot.ordinal()] = stack.copy();
+        }
+        return slots;
+    }
+
+    static void corpse(LivingEntity living, ItemStack[] slots, Runnable render) {
+        if (living == null || slots == null && WorldSystem.showEquipment) {
+            render.run();
+            return;
+        }
+        var previous = takeScratch();
+        try {
+            if (!WorldSystem.showEquipment) conceal(living,previous);
+            else for (int i = 0; i < slots.length; i++) {
+                if (slots[i] == null) continue;
+                previous[i] = living.getItemBySlot(ENTITY_SLOTS[i]);
+                living.setItemSlot(ENTITY_SLOTS[i],slots[i]);
+            }
+            render.run();
+        } finally { restore(living,previous); }
+    }
+
+    @SuppressWarnings("unchecked")
+    static void fallen(PlayerModel<?> model, PoseStack pose, MultiBufferSource buffers, int light, ItemStack[] slots) {
+        var minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !WorldSystem.showEquipment || slots == null) return;
+        if (equipmentProxy == null || equipmentProxy.level() != minecraft.level)
+            equipmentProxy = new ArmorStand(EntityType.ARMOR_STAND, minecraft.level);
+        if (playerLayers == null) playerLayers = new PlayerLayers(minecraft);
+        playerLayers.model = (PlayerModel<LivingEntity>)model;
+        corpse(equipmentProxy,slots,() -> playerLayers.draw(equipmentProxy,pose,buffers,light,true));
     }
 
     private static void conceal(LivingEntity entity, ItemStack[] previous) {
@@ -207,7 +244,7 @@ final class CrowdEquipmentRender {
         boolean keepEquipped = show && YsmClientModels.isCrowdPlayer(living);
         try {
             if (previous != null) {
-                if (show) equip(living, row, group, ghost.idx(), previous);
+                if (show) equip(living, row, group, ghost.idx(), previous, false);
                 else conceal(living, previous);
             }
             // YSM evaluates held-item poses and slot conditions on its own living model.
@@ -252,7 +289,10 @@ final class CrowdEquipmentRender {
                 pose.translate(0, .20 * sleep, 0);
                 pose.mulPose(Axis.XP.rotation((float)(-Math.PI / 2 * sleep)));
             }
-            RenderPolicy.render(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light);
+            CrowdUmbrellas.beginProxy(living, row, ghost);
+            try {
+                RenderPolicy.render(dispatcher, living, x, y, z, yaw, partial, pose, buffers, light);
+            } finally { CrowdUmbrellas.finishProxy(); }
         } finally {
             pose.popPose();
             living.yHeadRot = prevHead;
@@ -264,7 +304,7 @@ final class CrowdEquipmentRender {
 
     @SuppressWarnings("unchecked")
     static void player(PlayerModel<?> model, PoseStack pose, MultiBufferSource buffers, int light,
-                       CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
+                       CrowdData.Emitter row, CrowdSampler.Ghost ghost, boolean umbrella) {
         if (!WorldSystem.showEquipment) return;
         var group = CrowdRoster.equipment(row, ghost.idx());
         if (row.equipment == null && group == null) return;
@@ -276,10 +316,10 @@ final class CrowdEquipmentRender {
         var proxy = equipmentProxy;
         var previous = takeScratch();
         try {
-            if (!equip(proxy, row, group, ghost.idx(), previous)) return;
+            if (!equip(proxy, row, group, ghost.idx(), previous, umbrella)) return;
             if (playerLayers == null) playerLayers = new PlayerLayers(minecraft);
             playerLayers.model = (PlayerModel<LivingEntity>)model;
-            playerLayers.draw(proxy, pose, buffers, light);
+            playerLayers.draw(proxy, pose, buffers, light, false);
         } finally { restore(proxy, previous); }
     }
 
@@ -305,10 +345,14 @@ final class CrowdEquipmentRender {
             return new ResourceLocation("minecraft", "textures/entity/player/wide/steve.png");
         }
 
-        void draw(ArmorStand proxy, PoseStack pose, MultiBufferSource buffers, int light) {
+        void draw(ArmorStand proxy, PoseStack pose, MultiBufferSource buffers, int light, boolean fallen) {
             hands.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
             armor.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
-            wings.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
+            if (fallen) pose.pushPose();
+            try {
+                if (fallen) model.body.translateAndRotate(pose);
+                wings.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
+            } finally { if (fallen) pose.popPose(); }
             head.render(pose, buffers, light, proxy, 0, 0, 0, 0, 0, 0);
         }
     }

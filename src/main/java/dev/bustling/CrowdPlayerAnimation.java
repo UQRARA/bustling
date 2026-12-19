@@ -16,6 +16,8 @@ final class CrowdPlayerAnimation {
         return transition == null ? (ghost.move() == CrowdSeat.SLEEPING ? 1 : 0) : transition.sleep;
     }
 
+    private static final HeadPose REST = new HeadPose(0,0,0);
+
     static HeadPose headPose(CrowdData.Emitter row, CrowdSampler.Ghost ghost) {
         float movement = ghost.move();
         boolean sitting = movement == CrowdSeat.SITTING;
@@ -60,6 +62,12 @@ final class CrowdPlayerAnimation {
         float roll = ((float)Math.cos(gait) * (child ? .054f : large ? .020f : .028f) * walk - turn * .06f * walk
                 + swayIdle * (child ? .072f : large ? .022f : .032f) * idleScale * (1 - walk))
                 * land * (1 - sleep);
+        if (transition != null && transition.panic > .01f) {
+            float alarm = transition.panic * land;
+            // Keep the gaze steady in cover. Runners can glance around their travel axis.
+            yaw *= 1 - alarm * transition.crouch;
+            pitch += alarm * .06f;
+        }
         return new HeadPose(pitch, yaw, roll);
     }
 
@@ -71,6 +79,12 @@ final class CrowdPlayerAnimation {
     static void renderPlayer(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
                              int light, int overlay, int color, boolean layered, CrowdSampler.Ghost ghost,
                              CrowdData.Emitter row, MultiBufferSource buffers) {
+        renderPlayer(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers, false);
+    }
+
+    static void renderPlayer(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
+                             int light, int overlay, int color, boolean layered, CrowdSampler.Ghost ghost,
+                             CrowdData.Emitter row, MultiBufferSource buffers, boolean shadow) {
         var mount = row == null ? null : CrowdRoster.mount(row, ghost.idx());
         net.minecraft.world.phys.Vec3 rideOffset = mount == null || buffers == null ? null
                 : CrowdMounts.playerMountOffset(row, ghost, mount);
@@ -100,7 +114,8 @@ final class CrowdPlayerAnimation {
         float land = Math.max(0, 1 - seat - water - sleep);
         float onFoot = Math.max(0, land - ride);
         float breastStroke = -1.7f * swim;
-        boolean active = row == null || CrowdNavigation.activeAnimation(ghost.x(), ghost.y(), ghost.z(), row, ghost);
+        boolean simplified = row != null && CrowdRenderRange.distant(ghost.x(), ghost.y(), ghost.z());
+        boolean active = !simplified && (row == null || CrowdNavigation.activeAnimation(ghost.x(), ghost.y(), ghost.z(), row, ghost));
         boolean inFormation = row != null && CrowdNavigation.inFormation(row, ghost.idx());
         float idleScale = inFormation ? .14f : child ? 1.32f : large ? .45f : .60f;
         double time = active ? CrowdNavigation.animationTime() : 0;
@@ -164,13 +179,16 @@ final class CrowdPlayerAnimation {
         model.rightLeg.zRot = .079f * legSeat + Math.max(0, swayIdle) * .028f * idleScale * idleWeight;
         model.leftLeg.zRot = -.079f * legSeat + Math.min(0, swayIdle) * .028f * idleScale * idleWeight;
 
+        var umbrella = buffers == null ? null : CrowdUmbrellas.sample(row, ghost);
+        if (umbrella != null) CrowdUmbrellas.raise(model.leftArm, umbrella.blend);
+
         float originalHeadX = model.head.xRot;
         float originalHeadY = model.head.yRot;
         float originalHeadZ = model.head.zRot;
         float originalHatX = model.hat.xRot;
         float originalHatY = model.hat.yRot;
         float originalHatZ = model.hat.zRot;
-        HeadPose head = headPose(row, ghost);
+        HeadPose head = simplified && (transition == null || transition.panic < .01f) ? REST : headPose(row, ghost);
         model.head.xRot = originalHeadX + head.pitch();
         model.head.yRot = head.yaw();
         model.head.zRot = originalHeadZ + head.roll();
@@ -181,6 +199,19 @@ final class CrowdPlayerAnimation {
         float roll = (-.11f * turn * (.25f + .75f * walk) + (large ? .018f : .028f) * walk * sway + swayIdle * (child ? .050f : .024f) * idleScale * (1 - walk)) * onFoot;
         double pivot = 1.501 - .751 * water;
 
+        float crouch = transition == null ? 0 : smooth(transition.crouch) * onFoot;
+        float oldBody = model.body.xRot, oldY = model.body.y, oldHead = model.head.y;
+        float oldLeft = model.leftArm.y, oldRight = model.rightArm.y;
+        float oldLZ = model.leftLeg.z, oldRZ = model.rightLeg.z;
+        if (crouch > .001f) {
+            model.body.xRot += .5f * crouch;
+            model.head.y += 4.2f * crouch;
+            model.body.y += 3.2f * crouch;
+            model.leftArm.y += 3.2f * crouch;
+            model.rightArm.y += 3.2f * crouch;
+            model.leftLeg.z += 4f * crouch;
+            model.rightLeg.z += 4f * crouch;
+        }
         pose.pushPose();
         try {
             if (mounted) {
@@ -196,8 +227,17 @@ final class CrowdPlayerAnimation {
             pose.mulPose(Axis.XP.rotation(pitch));
             pose.mulPose(Axis.ZP.rotation(roll));
             pose.translate(0, -pivot, 0);
-            draw(model, pose, vertices, light, overlay, color, layered, ghost, row, buffers);
+            ClientSkinPacks.renderPlayer(model, pose, vertices, light, overlay, color, layered);
+            if (!shadow && row != null) CrowdEquipmentRender.player(model, pose, buffers, light, row, ghost, umbrella != null);
+            if (umbrella != null) CrowdUmbrellas.draw(model, pose, buffers, light, umbrella);
         } finally {
+            model.body.xRot = oldBody;
+            model.body.y = oldY;
+            model.head.y = oldHead;
+            model.leftArm.y = oldLeft;
+            model.rightArm.y = oldRight;
+            model.leftLeg.z = oldLZ;
+            model.rightLeg.z = oldRZ;
             model.head.xRot = originalHeadX;
             model.head.yRot = originalHeadY;
             model.head.zRot = originalHeadZ;
@@ -209,17 +249,10 @@ final class CrowdPlayerAnimation {
             pose.popPose();
         }
         // Render mount after the player's VertexConsumer finishes so BufferSource doesn't flush it early.
-        if (mounted) CrowdMounts.renderPlayerMount(pose, buffers, light, row, ghost, mount);
+        if (mounted && !shadow) CrowdMounts.renderPlayerMount(pose, buffers, light, row, ghost, mount);
     }
 
     private static float smooth(float amount) {
         return amount * amount * (3 - 2 * amount);
-    }
-
-    private static void draw(PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
-                             int light, int overlay, int color, boolean layered, CrowdSampler.Ghost ghost,
-                             CrowdData.Emitter row, MultiBufferSource buffers) {
-        ClientSkinPacks.renderPlayer(model, pose, vertices, light, overlay, color, layered);
-        if (row != null) CrowdEquipmentRender.player(model, pose, buffers, light, row, ghost);
     }
 }

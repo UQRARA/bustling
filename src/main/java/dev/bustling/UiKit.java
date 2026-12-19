@@ -94,6 +94,7 @@ public final class UiKit {
     }
 
     public static void panel(GuiGraphics gg, int x, int y, int w, int h) {
+        if (UiStyle.orbit()) { UiStyle.frame(gg,x,y,w,h); return; }
         for (int i = 0; i < PANEL_BANDS; i++) {
             double t = i / 9.0d;
             int color = t < 0.5d ? UiTheme.lighten(UiTheme.panel, 0.05d * (1.0d - t))
@@ -111,6 +112,11 @@ public final class UiKit {
         fillA(gg, x + 2, y + 2, 1, 3, UiTheme.copper, 150);
         fillA(gg, x + w - 5, y + 2, 3, 1, UiTheme.copper, 110);
         fillA(gg, x + w - 3, y + 2, 1, 3, UiTheme.copper, 110);
+        // Subtle bottom copper corner ticks balancing the top industrial brackets
+        fillA(gg, x + 2, y + h - 3, 3, 1, UiTheme.copper, 80);
+        fillA(gg, x + 2, y + h - 5, 1, 3, UiTheme.copper, 80);
+        fillA(gg, x + w - 5, y + h - 3, 3, 1, UiTheme.copper, 80);
+        fillA(gg, x + w - 3, y + h - 5, 1, 3, UiTheme.copper, 80);
     }
 
     public static void border(GuiGraphics gg, int x, int y, int w, int h, int rgb, int inset) {
@@ -128,6 +134,7 @@ public final class UiKit {
     }
 
     public static void banner(GuiGraphics gg, int x, int y, int w, int accent) {
+        if (UiStyle.orbit()) { UiStyle.banner(gg,x,y,w); return; }
         int tint = lightPanel() ? UiTheme.mix(accent, UiTheme.panel, 0.86d)
                 : UiTheme.mix(UiTheme.darken(accent, 0.34d), UiTheme.panel, 0.28d);
         int u = 0, v = 0, s = 8;
@@ -149,7 +156,11 @@ public final class UiKit {
 
     static void tab(GuiGraphics gg, int x, int y, int w, int h, boolean selected, boolean hovered,
                     int accent, int icon, String label, boolean locked) {
-        if (selected) {
+        if (UiStyle.orbit()) {
+            fill(gg,x,y,w,h,selected ? UiStyle.SELECTED : hovered ? UiStyle.HOVERED : 0xff000000 | UiTheme.list);
+            fill(gg,x,y+h-2,w,2,selected ? 0xffd85220 : 0xffa3afb2);
+            if (selected) fill(gg,x,y,3,h-2,0xff203344);
+        } else if (selected) {
             fill(gg, x, y, w, h, 0xff000000 | UiTheme.card);
             fillA(gg, x, y, w, 1, UiTheme.bevel, 210);
             fillA(gg, x, y, 1, h, UiTheme.bevel, 110);
@@ -186,20 +197,23 @@ public final class UiKit {
 
     static void button(GuiGraphics gg, int x, int y, int w, int h, BtnState state, int accent,
                        int icon, String label, boolean iconOnly, int rightReserve) {
-        int bg = switch (state) {
-            case HOVER -> UiTheme.lighten(UiTheme.button, 0.18d);
-            case DISABLED -> lightPanel() ? UiTheme.mix(UiTheme.button, UiTheme.panel, 0.6d)
-                    : UiTheme.darken(UiTheme.button, 0.25d);
-            case ACTIVE -> UiTheme.lighten(UiTheme.button, 0.06d);
-            case NORMAL -> UiTheme.button;
-        };
-        nine(gg, TEX_PANEL, 32, 0, 12, 4, x, y, w, h, bg);
-        if (state == BtnState.HOVER) {
-            fillA(gg, x + 3, y + 1, w - 6, 1, UiTheme.lighten(bg, 0.5d), 120);
-        }
-        if (state == BtnState.ACTIVE) {
-            fillA(gg, x + 2, y + 2, w - 4, h - 4, accent, 52);
-            fillA(gg, x + 3, y + h - 3, w - 6, 1, accent, 170);
+        if (UiStyle.orbit()) UiStyle.key(gg,x,y,w,h,state);
+        else {
+            int bg = switch (state) {
+                case HOVER -> UiTheme.lighten(UiTheme.button, 0.18d);
+                case DISABLED -> lightPanel() ? UiTheme.mix(UiTheme.button, UiTheme.panel, 0.6d)
+                        : UiTheme.darken(UiTheme.button, 0.25d);
+                case ACTIVE -> UiTheme.lighten(UiTheme.button, 0.06d);
+                case NORMAL -> UiTheme.button;
+            };
+            nine(gg, TEX_PANEL, 32, 0, 12, 4, x, y, w, h, bg);
+            if (state == BtnState.HOVER) {
+                fillA(gg, x + 3, y + 1, w - 6, 1, UiTheme.lighten(bg, 0.5d), 120);
+            }
+            if (state == BtnState.ACTIVE) {
+                fillA(gg, x + 2, y + 2, w - 4, h - 4, accent, 52);
+                fillA(gg, x + 3, y + h - 3, w - 6, 1, accent, 170);
+            }
         }
         int textColor = state == BtnState.DISABLED ? UiTheme.dim : UiTheme.text;
         int iconColor = state == BtnState.DISABLED ? UiTheme.dim : (state == BtnState.ACTIVE ? accent : UiTheme.text);
@@ -265,6 +279,7 @@ public final class UiKit {
     }
 
     public static void field(GuiGraphics gg, int x, int y, int w, int h, int rgb) {
+        if (UiStyle.orbit()) { UiStyle.field(gg,x,y,w,h,rgb); return; }
         nine(gg, TEX_PANEL, 72, 0, 12, 4, x, y, w, h, rgb);
         fillA(gg, x + 2, y + 1, w - 4, 1, 0, 46);
         fillA(gg, x + 1, y + 2, 1, h - 4, 0, 34);
@@ -283,11 +298,72 @@ public final class UiKit {
     }
 
     public static void rule(GuiGraphics gg, int x, int y, int w) {
+        if (w <= 4) return;
         fillA(gg, x + 2, y, w - 4, 1, UiTheme.copper, 150);
         fillA(gg, x + 2, y + 1, w - 4, 1, UiTheme.shade, 120);
+        // Crisp 1px copper rivet dots at rule ends
+        fillA(gg, x, y, 1, 1, UiTheme.copper, 110);
+        fillA(gg, x + w - 1, y, 1, 1, UiTheme.copper, 110);
+    }
+
+    /** Recessed dark-slate grouping card with subtle bevel and optional left accent rail. */
+    public static void sectionCard(GuiGraphics gg, UiRect rect, int accent) {
+        if (rect == null || rect.isEmpty()) return;
+        int x = rect.x(), y = rect.y(), w = rect.w(), h = rect.h();
+        fillA(gg, x, y, w, h, UiTheme.card, 110);
+        fillA(gg, x, y, w, 1, UiTheme.bevel, 65);
+        fillA(gg, x, y + h - 1, w, 1, UiTheme.shade, 150);
+        fillA(gg, x, y, 1, h, UiTheme.bevel, 45);
+        fillA(gg, x + w - 1, y, 1, h, UiTheme.shade, 120);
+        if (accent >= 0 && h > 4) {
+            fillA(gg, x + 1, y + 2, 2, h - 4, accent, 175);
+        }
+    }
+
+    /**
+     * Draws a safe-width left label (optional 12x12 icon + truncated text) paired with a right-aligned control.
+     * Automatically drops the icon when tight so text never collides with the control.
+     */
+    public static void labeledRow(GuiGraphics gg, Font font, UiRect row, int controlW, int gap,
+                                  int icon, String label, int iconColor, int textColor) {
+        if (row == null || row.isEmpty() || label == null || label.isEmpty()) return;
+        UiRect labelArea = row.trimRight(controlW, gap);
+        if (labelArea.w() <= 4) return;
+        try (var clip = UiScissor.push(gg, labelArea)) {
+            int tx = labelArea.x();
+            int avail = labelArea.w();
+            if (icon >= 0 && font.width(label) + ICON_ADVANCE + 1 <= avail) {
+                icon(gg, icon, tx, labelArea.y() + (labelArea.h() - ICON_SIZE) / 2, iconColor);
+                tx += ICON_ADVANCE + 1;
+                avail -= ICON_ADVANCE + 1;
+            }
+            String fitted = ellipsis(font, label, avail);
+            if (!fitted.isEmpty()) {
+                text(gg, fitted, tx, labelArea.y() + (labelArea.h() - FONT_H) / 2, textColor);
+            }
+        }
+    }
+
+    /** Draws a compact right-aligned status pill badge. Returns the drawn width. */
+    public static int badge(GuiGraphics gg, Font font, int rightX, int y, String label, int accent) {
+        if (label == null || label.isEmpty()) return 0;
+        int tw = font.width(label);
+        int bw = tw + 8;
+        int bx = rightX - bw;
+        fillA(gg, bx, y, bw, 11, UiTheme.field, 210);
+        fillA(gg, bx, y, bw, 11, accent, 42);
+        gg.renderOutline(bx, y, bw, 11, UiTheme.alpha(accent, 155));
+        text(gg, label, bx + 4, y + 2, accent);
+        return bw;
     }
 
     public static void led(GuiGraphics gg, int x, int y, boolean on, int accent) {
+        if (UiStyle.orbit()) {
+            fill(gg,x-1,y,8,6,0xff304653);
+            fill(gg,x,y+1,6,4,on ? 0xff309286 : 0xffa5b0af);
+            fill(gg,x+(on?3:0),y+1,3,4,0xff000000 | UiTheme.bevel);
+            return;
+        }
         blit(gg, TEX_PANEL, x, y, on ? 174 : 184, 0, 6, 6, on ? accent : UiTheme.dim);
     }
 
@@ -319,6 +395,13 @@ public final class UiKit {
     public static void icon(GuiGraphics gg, int index, int x, int y, int rgb) {
         if (index < 0) return;
         int[] uv = UiIcons.uv(index);
+        if (UiStyle.orbit()) {
+            // The day atlas already has its own ink and signal colors. Applying a second tint
+            // would collapse its highlights and strokes into one dark silhouette.
+            int bank = rgb == UiTheme.dim ? 64 : 0;
+            blit(gg, UiStyle.ICONS, x, y, uv[0], uv[1] + bank, ICON_SIZE, ICON_SIZE);
+            return;
+        }
         blit(gg, TEX_ICONS, x, y, uv[0], uv[1], ICON_SIZE, ICON_SIZE, rgb);
     }
 

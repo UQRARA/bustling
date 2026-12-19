@@ -15,17 +15,27 @@ final class CrowdRenderRange {
         return WorldSystem.visibleRadius;
     }
 
+    private static net.minecraft.world.phys.Vec3 camera;
+    static boolean distant(double x, double y, double z) {
+        int range = WorldSystem.detailRange;
+        return range > 0 && camera != null && CrowdRenderSpace.camera(camera).distanceToSqr(x,y,z) > range*range;
+    }
+
     static void draw(RenderLevelStageEvent event) {
         if (!WorldSystem.enabled || event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+        long start = System.nanoTime();
         VoxyCrowdDepth.merge();
         float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
         RenderSystem.setShaderFogStart(WorldSystem.visibleRadius);
         RenderSystem.setShaderFogEnd(WorldSystem.visibleRadius + 12);
         try {
-            CrowdRenderer.onRenderLevel(event);
+            camera = event.getCamera().getPosition();
+            try { CrowdRenderer.onRenderLevel(event); }
+            finally { camera = null; UmbrellaMesh.flush(); }
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
+            ModPerfHud.addRenderNs(System.nanoTime() - start);
         }
     }
 

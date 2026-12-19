@@ -8,8 +8,6 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
@@ -154,9 +152,9 @@ public final class EditScreen extends UiScreen {
     private static String groundName(String id) {
         try {
             ResourceLocation rl = new ResourceLocation(id);
-            Optional<Holder.Reference<Block>> holder = BuiltInRegistries.BLOCK.getHolder(ResourceKey.create(Registries.BLOCK, rl));
+            Optional<Block> holder = BuiltInRegistries.BLOCK.getOptional(rl);
             if (holder.isPresent()) {
-                Item item = holder.get().value().asItem();
+                Item item = holder.get().asItem();
                 if (item != Items.AIR) {
                     return new ItemStack(item).getHoverName().getString();
                 }
@@ -609,7 +607,7 @@ public final class EditScreen extends UiScreen {
     }
 
     private static double weight(ObjectRow row, CrowdTeams.Team team) {
-        return Math.max(0, team == null ? row.object().weight : team.share(team.objects().indexOf(ForgeJdk.first(row.keys())), row.object().weight));
+        return Math.max(0, team == null ? row.object().weight : team.share(team.objects().indexOf(row.keys().get(0)), row.object().weight));
     }
 
     private static double relativeShare(List<ObjectRow> scope, ObjectRow target, CrowdTeams.Team team) {
@@ -629,7 +627,7 @@ public final class EditScreen extends UiScreen {
         for (var row : scope) {
             double ratio = row == target ? fraction : (1 - fraction) * (others > 0 ? weight(row, team) / others : 1d / (scope.size() - 1));
             if (shares == null) row.object().weight = ratio;
-            else shares.set(team.objects().indexOf(ForgeJdk.first(row.keys())), ForgeJdk.clamp(ratio, 0, 1));
+            else shares.set(team.objects().indexOf(row.keys().get(0)), ForgeJdk.clamp(ratio, 0, 1));
         }
         if (team == null) CrowdData.save();
         else updateTeam(team, team.withShares(shares));
@@ -853,9 +851,12 @@ public final class EditScreen extends UiScreen {
     private void showGroupMenu(List<GroupAction> actions, int x, int y) {
         groupMenu = actions;
         menuWidth = menuWidth();
-        menuX = ForgeJdk.clamp(x, 4, width - menuWidth - 4);
-        int bottom = Math.min(height - 4, py(ruleY) - 3);
-        menuY = ForgeJdk.clamp(y, 4, Math.max(4, bottom - menuHeight()));
+        UiRect safe = UiRect.fromBounds(UiMetrics.OVERLAY_MARGIN, UiMetrics.OVERLAY_MARGIN,
+                Math.max(UiMetrics.OVERLAY_MARGIN, width - UiMetrics.OVERLAY_MARGIN),
+                Math.max(UiMetrics.OVERLAY_MARGIN, Math.min(height - UiMetrics.OVERLAY_MARGIN, py(ruleY) - 3)));
+        UiRect placed = UiRect.placeNearCursor(x, y, menuWidth, menuHeight(), 0, safe);
+        menuX = placed.x();
+        menuY = placed.y();
     }
 
     private int menuWidth() { return Math.min(120, width - 8); }
@@ -865,7 +866,7 @@ public final class EditScreen extends UiScreen {
     private int mobRowGrabRight(ObjectRow row) {
         if (row == null || row.object() == null) return px(LIST_X);
         int lx = px(LIST_X);
-        Integer number = duplicateNumbers.get(ForgeJdk.first(row.keys()));
+        Integer number = duplicateNumbers.get(row.keys().get(0));
         String suffix = number == null ? "" : " #" + number;
         String label = UiKit.ellipsis(font, mobName(row.object()), listWidth - 74 - font.width(suffix)) + suffix;
         int labelEnd = lx + 24 + font.width(label) + 14;
@@ -1154,10 +1155,12 @@ public final class EditScreen extends UiScreen {
         }
 
         hoverRow = -1;
-        if (page == 0) {
-            drawMobRows(gg, emitter, mouseX, mouseY);
-        } else {
-            drawGroundRows(gg, emitter, mouseX, mouseY);
+        try (var clip = UiScissor.push(gg, listX + 1, listY + 1, Math.max(0, listWidth - 2), Math.max(0, listHeight - 2))) {
+            if (page == 0) {
+                drawMobRows(gg, emitter, mouseX, mouseY);
+            } else {
+                drawGroundRows(gg, emitter, mouseX, mouseY);
+            }
         }
         drawScrollbar(gg);
         drawPreviewPane(gg, emitter);
@@ -1205,7 +1208,7 @@ public final class EditScreen extends UiScreen {
                 boolean overBadge = hover && mouseX >= lx + 3 && mouseX < lx + 19;
                 if (overBadge) UiKit.fillA(gg, lx + 4, rowY, 14, 14, tier.tint, 55);
                 UiKit.icon(gg, tier.icon, lx + 5, rowY + 1, tier.tint);
-                Integer number = duplicateNumbers.get(ForgeJdk.first(item.keys()));
+                Integer number = duplicateNumbers.get(item.keys().get(0));
                 String suffix = number == null ? "" : " #" + number;
                 String label = UiKit.ellipsis(font, mobName(item.object()), listWidth - 74 - font.width(suffix)) + suffix;
                 UiKit.text(gg, label, lx + 20, rowY + 3, openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
@@ -1271,10 +1274,10 @@ public final class EditScreen extends UiScreen {
                 gg.pose().pushPose();
                 try {
                     gg.pose().translate(0, 0, 400);
-                    gg.fill(bx, by, bx + bw, by + 14, 0xec222730);
+                    gg.fill(bx, by, bx + bw, by + 14, UiStyle.orbit() ? 0xff000000 | UiTheme.card : 0xec222730);
                     gg.renderOutline(bx, by, bw, 14, UiTheme.alpha(borderColor, hasTarget ? 235 : 185));
                     UiKit.text(gg, UiKit.ellipsis(font, badge, bw - 8), bx + 4, by + 3,
-                            hasTarget ? GROUP_LIST_ACCENT : UiTheme.text);
+                            hasTarget ? (UiStyle.orbit() ? 0x775013 : GROUP_LIST_ACCENT) : UiTheme.text);
                     gg.flush();
                 } finally {
                     gg.pose().popPose();
@@ -1291,7 +1294,7 @@ public final class EditScreen extends UiScreen {
         gg.pose().pushPose();
         try {
             gg.pose().translate(0, 0, 400);
-            gg.fill(menuX, menuY, menuX + menuWidth, menuY + menuHeight(), 0xff202630);
+            gg.fill(menuX, menuY, menuX + menuWidth, menuY + menuHeight(), UiStyle.orbit() ? 0xff000000 | UiTheme.card : 0xff202630);
             int highlight = listAccent();
             gg.renderOutline(menuX, menuY, menuWidth, menuHeight(), UiTheme.alpha(highlight, 185));
             for (int i = 0; i < groupMenu.size(); i++) {
@@ -1301,7 +1304,7 @@ public final class EditScreen extends UiScreen {
                 if (hovered || item.selected()) UiKit.fillA(gg, menuX + 2, y, menuWidth - 4, MENU_ROW_H, highlight, hovered ? 65 : 40);
                 if (item.selected()) UiKit.fillA(gg, menuX + 5, y + 5, 3, 3, highlight, 230);
                 UiKit.text(gg, UiKit.ellipsis(font, item.label(), menuWidth - 18), menuX + 12, y + 3,
-                        openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
+                        openTeam == null || UiStyle.orbit() ? UiTheme.text : GROUP_LIST_TEXT);
             }
             gg.flush();
         } finally {
@@ -1397,7 +1400,7 @@ public final class EditScreen extends UiScreen {
             UiKit.textCenter(gg, modeLabel(g.mode()), x + previewWidth / 2, y + 38, UiTheme.muted);
             if (g.mount() != null) {
                 UiKit.textCenter(gg, UiKit.ellipsis(font, tr("mount.badge", CrowdMounts.displayName(g.mount())),
-                        previewWidth - 8), x + previewWidth / 2, y + 51, GROUP_LIST_ACCENT);
+                        previewWidth - 8), x + previewWidth / 2, y + 51, UiStyle.orbit() ? 0x775013 : GROUP_LIST_ACCENT);
             }
             return;
         }

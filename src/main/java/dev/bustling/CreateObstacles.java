@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
@@ -16,32 +16,36 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraftforge.fml.ModList;
 
-/** Optional collision for Create contraptions and carriage entities in the client world. */
+/** Optional collision for Create contraptions and carriage entities on either logical side. */
 final class CreateObstacles {
     private record Footprint(AABB bounds, Vec3 corner) {}
     private record Sample(Footprint footprint, long tick) {}
     private record Obstacle(AABB solid, AABB approaching, Map<BlockPos, Boolean> sight) {}
-    private static final Map<Integer, Sample> previous = new HashMap<>();
-    private static final List<Obstacle> active = new ArrayList<>();
-    private static Boolean installed;
-    private static Class<?> contraptionType;
-    private static ClientLevel level;
+    private final Map<Integer, Sample> previous = new HashMap<>();
+    private final List<Obstacle> active = new ArrayList<>();
+    private Boolean installed;
+    private Class<?> contraptionType;
+    private Level level;
     private record Geometry(Method contraption, Field bounds, Method global) {}
-    private static Geometry geometry;
+    private Geometry geometry;
 
-    private CreateObstacles() {}
+    static final CreateObstacles CLIENT = new CreateObstacles();
 
-    static void clear() { previous.clear(); active.clear(); level = null; }
-    static boolean hasNearbyStructures() { return !active.isEmpty(); }
+    void clear() { previous.clear(); active.clear(); level = null; }
+    boolean hasNearbyStructures() { return !active.isEmpty(); }
 
-    private static boolean isContraption(Entity entity) {
+    private boolean isContraption(Entity entity) {
         return contraptionType != null && contraptionType.isInstance(entity);
     }
 
-    static void begin(ClientLevel level, Vec3 camera, long tick) {
+    void begin(Level level, Vec3 camera, long tick, double radius, boolean disabled) {
         active.clear();
-        if (WorldSystem.isCompatDisabled("create")) {
-            CreateObstacles.level = null;
+        scan(level,camera,tick,radius,disabled);
+    }
+
+    void scan(Level level, Vec3 camera, long tick, double radius, boolean disabled) {
+        if (disabled) {
+            this.level = null;
             return;
         }
         if (installed == null) {
@@ -58,12 +62,14 @@ final class CreateObstacles {
             }
         }
         if (contraptionType == null) return;
-        CreateObstacles.level = level;
-        double reach = WorldSystem.activeRadius + 30;
+        this.level = level;
+        double reach = radius + 30;
         var window = new AABB(camera.x - reach, camera.y - reach, camera.z - reach,
                 camera.x + reach, camera.y + reach, camera.z + reach);
-        for (var entity : level.getEntities((Entity)null, window, CreateObstacles::isContraption)) {
+        for (var entity : level.getEntities((Entity)null, window, this::isContraption)) {
             if (entity.isRemoved()) continue;
+            var seen = previous.get(entity.getId());
+            if (seen != null && seen.tick == tick && PathBranches.inServerScope()) continue;
             var footprint = footprint(entity);
             var bounds = footprint.bounds;
             if (bounds.getXsize() <= .01 || bounds.getYsize() <= .01 || bounds.getZsize() <= .01) continue;
@@ -84,7 +90,7 @@ final class CreateObstacles {
         previous.values().removeIf(sample -> tick - sample.tick > 2);
     }
 
-    private static Footprint footprint(Entity entity) {
+    private Footprint footprint(Entity entity) {
         var bridge = geometry;
         if (bridge != null) try {
             var contraption = bridge.contraption.invoke(entity);
@@ -108,12 +114,12 @@ final class CreateObstacles {
         return new Footprint(box, new Vec3(box.minX, box.minY, box.minZ));
     }
 
-    static boolean nearby(AABB body) {
+    boolean nearby(AABB body) {
         for (var obstacle : active) if (obstacle.solid.intersects(body)) return true;
         return false;
     }
 
-    static AABB threat(AABB body) {
+    AABB threat(AABB body) {
         for (var obstacle : active) if (obstacle.solid.intersects(body)) return obstacle.solid;
         for (var obstacle : active) {
             if (obstacle.approaching != null && obstacle.approaching.intersects(body) && visible(body, obstacle)) return obstacle.approaching;
@@ -121,7 +127,7 @@ final class CreateObstacles {
         return null;
     }
 
-    private static boolean visible(AABB body, Obstacle obstacle) {
+    private boolean visible(AABB body, Obstacle obstacle) {
         Vec3 eye = new Vec3(body.getCenter().x, body.minY + body.getYsize() * .84, body.getCenter().z);
         return obstacle.sight.computeIfAbsent(BlockPos.containing(eye.scale(2)), key -> {
             var box = obstacle.solid;
@@ -132,12 +138,12 @@ final class CreateObstacles {
         });
     }
 
-    private static boolean visibleRay(Vec3 eye, Vec3 target) {
+    private boolean visibleRay(Vec3 eye, Vec3 target) {
         var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, (net.minecraft.world.entity.Entity) null));
         return hit.getType() == HitResult.Type.MISS || eye.distanceToSqr(hit.getLocation()) >= eye.distanceToSqr(target) - .01;
     }
 
-    static boolean blocks(AABB body, double dx, double dy, double dz) {
+    boolean blocks(AABB body, double dx, double dy, double dz) {
         if (active.isEmpty()) return false;
         AABB sweep = body.expandTowards(dx, dy, dz);
         AABB destination = body.move(dx, dy, dz);
@@ -156,7 +162,7 @@ final class CreateObstacles {
         return false;
     }
 
-    private static boolean movesOutward(Vec3 start, Vec3 end, AABB shape) {
+    private boolean movesOutward(Vec3 start, Vec3 end, AABB shape) {
         var center = shape.getCenter();
         return Math.abs(end.x - center.x) > Math.abs(start.x - center.x) + 1e-6
                 || Math.abs(end.z - center.z) > Math.abs(start.z - center.z) + 1e-6;

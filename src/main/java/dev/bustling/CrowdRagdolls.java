@@ -84,7 +84,6 @@ public final class CrowdRagdolls {
     private static final float LIMB_OVERFLOW_THRESHOLD = 8.0f;
     private static final float CORE_OVERFLOW_THRESHOLD = 22.0f;
     private static final double SABLE_HIT_SPEED_THRESHOLD = 0.20; // blocks/tick (~4.0 m/s)
-    private static final double FEAR_RADIUS = 12.0;
     private static final int MAX_RAGDOLLS = 64;
     private static final int MAX_PROXIES = 64;
     private static final int MAX_SHARDS = 160;
@@ -137,6 +136,7 @@ public final class CrowdRagdolls {
         final CrowdData.Emitter emitter;
         final int actorIndex;
         final Appearance appearance;
+        final ItemStack[] equipment;
         final float scale;
         final float[] x = new float[NODE_COUNT], y = new float[NODE_COUNT], z = new float[NODE_COUNT];
         final float[] ox = new float[NODE_COUNT], oy = new float[NODE_COUNT], oz = new float[NODE_COUNT];
@@ -155,6 +155,7 @@ public final class CrowdRagdolls {
                 double baseX, double baseY, double baseZ, double vx, double vz, float yaw, boolean fatal) {
             this.emitter = emitter;
             this.actorIndex = actorIndex;
+            this.equipment = CrowdEquipmentRender.snapshot(emitter,actorIndex);
             this.appearance = appearance;
             this.scale = scale;
             this.fatal = fatal;
@@ -197,6 +198,7 @@ public final class CrowdRagdolls {
         final CrowdData.Emitter emitter;
         final int actorIndex;
         final Entity entity;
+        final ItemStack[] equipment;
         final float scale;
         final float height;
         final float radius;
@@ -216,6 +218,7 @@ public final class CrowdRagdolls {
                     double vx, double vy, double vz, float yaw, Vec3 impactDir) {
             this.emitter = emitter;
             this.actorIndex = actorIndex;
+            this.equipment = CrowdEquipmentRender.snapshot(emitter,actorIndex);
             this.entity = entity;
             this.scale = scale;
             this.height = height;
@@ -279,7 +282,15 @@ public final class CrowdRagdolls {
 
     private record DeathSite(double x, double y, double z) {}
     private record BulletTrace(Vec3 pos, int seenTicks, Set<Object> hitTargets) {}
-    private record PendingShot(Vec3 eye, Vec3 dir, long gameTime, boolean explosive) {}
+    private static final class PendingShot {
+        final Vec3 eye, dir;
+        final long gameTime;
+        boolean checked, resolved;
+        PendingShot(Vec3 eye, Vec3 dir, long gameTime) {
+            this.eye = eye; this.dir = dir; this.gameTime = gameTime;
+        }
+    }
+    private static final Object ALREADY_RESOLVED = new Object();
     private record MuzzleFlashFx(double x, double y, double z, ResourceLocation texture, float scale, float rotDeg, long expiresMs) {}
 
     private static final List<Ragdoll> RAGDOLLS = new ArrayList<>();
@@ -320,7 +331,7 @@ public final class CrowdRagdolls {
         CrowdNavigation.gunFireHook = CrowdRagdolls::onWalkerGunFire;
         CrowdNavigation.gunReloadHook = CrowdRagdolls::onWalkerGunReload;
         CrowdNavigation.lineOfSightHook = CrowdRagdolls::hasTargetLineOfSight;
-        WorldSystem.onRagdollDisabled = CrowdRagdolls::clear;
+        WorldSystem.onRagdollDisabled = CrowdRagdolls::onRagdollDisabled;
     }
 
     static void onLoadComplete(FMLLoadCompleteEvent event) {
@@ -331,7 +342,23 @@ public final class CrowdRagdolls {
     }
 
     static boolean combatActive() {
-        return WorldSystem.enabled && (WorldSystem.ragdollCombat || WorldSystem.serverComputeActive);
+        return WorldSystem.enabled && WorldSystem.ragdollCombat;
+    }
+
+    private static boolean ragdollPhysicsActive() {
+        return WorldSystem.enabled && WorldSystem.ragdollCombat;
+    }
+
+    private static void onRagdollDisabled() {
+        clear();
+    }
+
+    private static void clearPhysicsOnly() {
+        RAGDOLLS.clear();
+        PROXIES.clear();
+        SHARDS.clear();
+        RAGDOLLED_KEYS.clear();
+        PART_DAMAGE.clear();
     }
 
     static boolean isRagdolled(CrowdData.Emitter emitter, int index) {
@@ -409,7 +436,8 @@ public final class CrowdRagdolls {
         Minecraft mc = Minecraft.getInstance();
         if (!combatActive() || mc.level == null || mc.player == null) {
             if (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty()
-                    || !DEAD_DAY.isEmpty() || !HEALTH.isEmpty() || !DEAD_SITES.isEmpty()) {
+                    || !DEAD_DAY.isEmpty() || !HEALTH.isEmpty() || !DEAD_SITES.isEmpty()
+                    || !PENDING_SHOTS.isEmpty() || !BULLETS.isEmpty()) {
                 clear();
             }
             return;
@@ -419,6 +447,9 @@ public final class CrowdRagdolls {
             activeWorld = mc.level;
         }
         if (mc.isPaused()) return;
+        if (!ragdollPhysicsActive() && (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty())) {
+            clearPhysicsOnly();
+        }
         long perfStart = System.nanoTime();
 
         // Next-day respawn: reset any deaths recorded on a previous Minecraft day
@@ -432,13 +463,16 @@ public final class CrowdRagdolls {
 
         if (!WorldSystem.isCompatDisabled("tacz")) {
             sweepTaczBullets(mc);
-            flushPendingCloseShots(mc);
+            flushPendingShots(mc);
+        } else {
+            BULLETS.clear();
+            PENDING_SHOTS.clear();
         }
         if (!WorldSystem.isCompatDisabled("sable")) {
             sweepSableCollisions(mc);
         }
         refreshHostiles(mc);
-        if (mc.getSingleplayerServer() != null) {
+        if (mc.getSingleplayerServer() != null && !WorldSystem.serverComputeActive) {
             sweepHostileMobAttacks(mc);
             sweepHostileArrowImpacts(mc);
             steerHostileMobsTowardCrowds(mc);
@@ -532,42 +566,20 @@ public final class CrowdRagdolls {
         }
     }
 
-    private static boolean computeFear(CrowdData.Emitter emitter, double x, double y, double z, double[] outDxDz) {
+    private static boolean computeFear(CrowdData.Emitter emitter, double x, double y, double z, CrowdFear.Field field) {
+        field.reset();
         if (!combatActive() || emitter == null) return false;
         Map<Integer, DeathSite> sites = DEAD_SITES.get(emitter);
         if (sites == null || sites.isEmpty()) return false;
         Map<Integer, Long> days = DEAD_DAY.get(emitter);
-        double fx = 0, fz = 0;
-        double minDistSq = FEAR_RADIUS * FEAR_RADIUS;
-        boolean found = false;
+        if (days == null) return false;
         for (var entry : sites.entrySet()) {
-            if (days == null || !Long.valueOf(activeDay).equals(days.get(entry.getKey()))) continue;
-            DeathSite s = entry.getValue();
-            if (Math.abs(y - s.y()) >= 4.0) continue;
-            double dx = x - s.x();
-            double dz = z - s.z();
-            double d2 = dx * dx + dz * dz;
-            if (d2 >= FEAR_RADIUS * FEAR_RADIUS) continue;
-            found = true;
-            if (d2 < minDistSq) minDistSq = d2;
-            double dist = Math.max(0.35, Math.sqrt(d2));
-            double weight = (FEAR_RADIUS - dist) / (FEAR_RADIUS * dist);
-            if (d2 < 1e-4) {
-                double ang = (entry.getKey() * 2.3999632297);
-                fx += Math.sin(ang) * weight;
-                fz += Math.cos(ang) * weight;
-            } else {
-                fx += dx * weight;
-                fz += dz * weight;
-            }
+            Long day = days.get(entry.getKey());
+            if (day == null || day != activeDay) continue;
+            DeathSite site = entry.getValue();
+            field.add(x - site.x(), y - site.y(), z - site.z());
         }
-        if (!found) return false;
-        double len = Math.hypot(fx, fz);
-        if (len < 1e-6) return false;
-        outDxDz[0] = fx / len;
-        outDxDz[1] = fz / len;
-        outDxDz[2] = ForgeJdk.clamp(1.0 - Math.sqrt(minDistSq) / FEAR_RADIUS, 0.20, 1.0);
-        return true;
+        return field.strength > 0;
     }
 
     private static float[] partPool(CrowdData.Emitter emitter, int index) {
@@ -577,8 +589,8 @@ public final class CrowdRagdolls {
 
     private static void sweepSableCollisions(Minecraft mc) {
         if (mc.level == null) return;
-        if (!SableObstacles.enabled()) SableObstacles.begin(mc.level);
-        if (!SableObstacles.enabled()) return;
+        if (!SableObstacles.CLIENT.enabled()) SableObstacles.CLIENT.begin(mc.level);
+        if (!SableObstacles.CLIENT.enabled()) return;
         long now = mc.level.getGameTime();
         SABLE_COOLDOWN.entrySet().removeIf(e -> now - e.getValue() >= 12);
 
@@ -591,7 +603,7 @@ public final class CrowdRagdolls {
             double r = a.radius() + 0.12;
             AABB box = new AABB(a.x() - r, a.y(), a.z() - r, a.x() + r, a.y() + a.height(), a.z() + r);
             SablePlots.Frame space = a.emitter().subLevel == null ? null : SablePlots.frame(mc.level, a.emitter(), false);
-            SableObstacles.CollisionHit col = SableObstacles.highSpeedHit(a.emitter().subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
+            SableObstacles.CollisionHit col = SableObstacles.CLIENT.highSpeedHit(a.emitter().subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
             if (col == null) continue;
             SABLE_COOLDOWN.put(key, now);
             double speedBps = col.speedPerTick() * 20.0;
@@ -621,7 +633,7 @@ public final class CrowdRagdolls {
             AABB box = new AABB(r.x[N_CHEST] - 0.35, r.y[N_PELVIS] - 0.2, r.z[N_CHEST] - 0.35,
                     r.x[N_CHEST] + 0.35, r.y[N_CHEST] + 0.45, r.z[N_CHEST] + 0.35);
             SablePlots.Frame space = r.emitter.subLevel == null ? null : SablePlots.frame(mc.level, r.emitter, false);
-            SableObstacles.CollisionHit col = SableObstacles.highSpeedHit(r.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
+            SableObstacles.CollisionHit col = SableObstacles.CLIENT.highSpeedHit(r.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
             if (col == null) continue;
             SABLE_COOLDOWN.put(key, now);
             double speedBps = col.speedPerTick() * 20.0;
@@ -643,7 +655,7 @@ public final class CrowdRagdolls {
             if (prevTick != null && now - prevTick < 12) continue;
             AABB box = new AABB(p.x - p.radius, p.y, p.z - p.radius, p.x + p.radius, p.y + Math.max(0.6f, p.height * 0.6f), p.z + p.radius);
             SablePlots.Frame space = p.emitter.subLevel == null ? null : SablePlots.frame(mc.level, p.emitter, false);
-            SableObstacles.CollisionHit col = SableObstacles.highSpeedHit(p.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
+            SableObstacles.CollisionHit col = SableObstacles.CLIENT.highSpeedHit(p.emitter.subLevel, space, box, SABLE_HIT_SPEED_THRESHOLD);
             if (col == null) continue;
             SABLE_COOLDOWN.put(key, now);
             double speedBps = col.speedPerTick() * 20.0;
@@ -847,7 +859,7 @@ public final class CrowdRagdolls {
 
     /** Drives nearby Enemy mobs to actively recognize, path toward, aim, and attack Ragdoll Crowd walkers. */
     private static void steerHostileMobsTowardCrowds(Minecraft mc) {
-        if (!WorldSystem.ragdollCombat || WorldSystem.serverComputeActive || mc.level == null || FRAME_HOSTILES.isEmpty()) return;
+        if (!WorldSystem.ragdollCombat || mc.level == null || FRAME_HOSTILES.isEmpty()) return;
         if ((mc.level.getGameTime() & 3L) != 0L) return;
         var server = mc.getSingleplayerServer();
         if (server == null) return;
@@ -951,6 +963,8 @@ public final class CrowdRagdolls {
         if (mc.level == null) return -1;
         Entity target = mc.level.getEntity(targetEntityId);
         if (!(target instanceof LivingEntity living) || !living.isAlive()) return -1;
+        Component groupName = CrowdAttribution.group(row, actorIndex);
+        if (groupName == null) return -1;
         Vec3 muzzle = new Vec3(srcX, srcY, srcZ);
         Vec3 targetCenter = new Vec3(living.getX(), living.getY() + living.getBbHeight() * 0.72, living.getZ());
         if (!hasTargetLineOfSight(srcX, srcY, srcZ, targetEntityId)) return -1;
@@ -958,16 +972,21 @@ public final class CrowdRagdolls {
         boolean isPlayerTarget = target instanceof Player;
         ItemStack gunStack = CrowdEquipmentRender.mainHandStack(row, actorIndex);
         TaczEquipment.GunSpec spec = TaczEquipment.queryCombatSpec(gunStack);
-        int rpmTicks = spec != null ? spec.rpmTicks() : 10;
-        float baseDamage = isPlayerTarget
-                ? (spec != null ? ForgeJdk.clamp(spec.damage() * 0.55f, 1.5f, 3.8f) : 2.5f)
-                : (spec != null ? ForgeJdk.clamp(spec.damage() * 0.85f, 3.0f, 8.0f) : 5.0f);
-        int pellets = spec != null ? Math.min(6, spec.bullets()) : 1;
-        float kb = spec != null ? ForgeJdk.clamp(spec.knockback() * 0.18f, 0.01f, 0.06f) : 0.03f;
-        float accuracy = isPlayerTarget ? 0.30f : 0.55f;
-        if (outMagMeta != null && outMagMeta.length >= 2) {
-            outMagMeta[0] = spec != null ? spec.magSize() : 24;
-            outMagMeta[1] = spec != null ? spec.reloadTicks() : 50;
+        TaczProfile profile = TaczProfile.lookup(row, actorIndex);
+        if (profile == null) return -1;
+        int rpmTicks = Math.max(1, Math.round(1200f / profile.rpm()));
+        float baseDamage = isPlayerTarget ? ForgeJdk.clamp(profile.damage() * .55f, 1.5f, 3.8f)
+                : ForgeJdk.clamp(profile.damage() * .85f, 3f, 8f);
+        int pellets = Math.min(6, profile.pellets());
+        float kb = ForgeJdk.clamp(profile.impulse() * .045f, 0f, .018f);
+        double range = targetCenter.distanceTo(muzzle);
+        double hitChance = (isPlayerTarget ? .17 : .36) * ForgeJdk.clamp(1.12 - range * .029, .3, 1);
+        // One probability per attack, so extra visual pellets do not multiply the hit chance.
+        boolean accurate = RNG.nextDouble() < hitChance;
+        if (outMagMeta != null && outMagMeta.length >= 3) {
+            outMagMeta[0] = profile.capacity();
+            outMagMeta[1] = profile.reloadTicks();
+            outMagMeta[2] = profile.rpm();
         }
 
         TaczEquipment.playShootSound(mc.level, muzzle.x, muzzle.y, muzzle.z, spec);
@@ -991,7 +1010,7 @@ public final class CrowdRagdolls {
         Vec3 lastEnd = targetCenter;
         BlockHitResult lastBlockHit = null;
         for (int pIdx = 0; pIdx < pellets; pIdx++) {
-            boolean directHit = RNG.nextFloat() < accuracy;
+            boolean directHit = accurate && (pIdx == 0 || RNG.nextBoolean());
             Vec3 endPos;
             if (directHit) {
                 endPos = targetCenter.add(
@@ -1023,7 +1042,7 @@ public final class CrowdRagdolls {
             TaczEquipment.spawnVisualBullet(mc.level, muzzle.x, muzzle.y, muzzle.z, velPerTick, travelTicks + 1, spec);
         }
 
-        if (mc.getSingleplayerServer() == null && LayoutPayloads.canSendGunFx() && row != null) {
+        if (mc.getSingleplayerServer() == null && LayoutPayloads.canSendGunFx(mc) && row != null) {
             LayoutPayloads.sendWalkerGunFx(row.dim, row.id, actorIndex, muzzle, lastEnd, lastBlockHit);
         }
 
@@ -1032,11 +1051,8 @@ public final class CrowdRagdolls {
                 ? (pellets > 1 ? ForgeJdk.clamp((baseDamage / pellets) * hitsLanded * 1.4f, 1.5f, 3.8f) : baseDamage)
                 : (pellets > 1 ? ForgeJdk.clamp((baseDamage / pellets) * hitsLanded * 1.6f, 3.0f, 8.0f) : baseDamage);
         if (target instanceof Player p) {
-            p.push(aimDir.x * kb, 0.0, aimDir.z * kb);
-            p.hurtMarked = true;
-            p.animateHurt(0f);
             if (!p.isCreative() && !p.isSpectator()) {
-                if (LayoutPayloads.canSendStrike() && row != null) {
+                if (LayoutPayloads.canSendStrike(mc) && row != null) {
                     LayoutPayloads.sendWalkerStrike(row.dim, row.id, actorIndex, targetEntityId,
                             totalDmg, (float) (aimDir.x * kb), 0f, (float) (aimDir.z * kb),
                             true, muzzle.x, muzzle.y, muzzle.z);
@@ -1046,14 +1062,14 @@ public final class CrowdRagdolls {
                     server.execute(() -> {
                         var sp = server.getPlayerList().getPlayer(pid);
                         if (sp != null && sp.isAlive() && !sp.isCreative() && !sp.isSpectator()) {
-                            sp.hurt(sp.damageSources().generic(), totalDmg);
+                            if (sp.hurt(CrowdAttribution.named(sp.damageSources().generic(),groupName), totalDmg)) profile.apply(sp);
                         }
                     });
                 }
             }
             return rpmTicks;
         }
-        if (LayoutPayloads.canSendStrike() && row != null) {
+        if (LayoutPayloads.canSendStrike(mc) && row != null) {
             LayoutPayloads.sendWalkerStrike(row.dim, row.id, actorIndex, targetEntityId,
                     totalDmg, (float) (aimDir.x * kb), 0f, (float) (aimDir.z * kb),
                     true, muzzle.x, muzzle.y, muzzle.z);
@@ -1066,7 +1082,7 @@ public final class CrowdRagdolls {
                         Entity srv = lvl.getEntity(uid);
                         if (srv instanceof LivingEntity le && le.isAlive()) {
                             if (le.invulnerableTime > 12) le.invulnerableTime = 12;
-                            le.hurt(le.damageSources().generic(), totalDmg);
+                            if (le.hurt(CrowdAttribution.named(le.damageSources().generic(),groupName), totalDmg)) profile.apply(le);
                             le.push(aimDir.x * kb, 0.0, aimDir.z * kb);
                             le.hurtMarked = true;
                             break;
@@ -1108,11 +1124,13 @@ public final class CrowdRagdolls {
         }
     }
 
-    private static void onAggroStrike(int targetEntityId, double dirX, double dirZ, float damage) {
+    private static void onAggroStrike(CrowdData.Emitter row, int actorIndex, int targetEntityId, double dirX, double dirZ, float damage) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Entity target = mc.level.getEntity(targetEntityId);
         if (target == null || !target.isAlive()) return;
+        Component groupName = CrowdAttribution.group(row, actorIndex);
+        if (groupName == null) return;
         if (target instanceof Player p) {
             p.push(dirX * 0.10, 0.04, dirZ * 0.10);
             p.hurtMarked = true;
@@ -1120,9 +1138,9 @@ public final class CrowdRagdolls {
             mc.level.playLocalSound(p.getX(), p.getY(), p.getZ(),
                     SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 0.72f, 0.9f + RNG.nextFloat() * 0.2f, false);
             if (!p.isCreative() && !p.isSpectator()) {
-                if (LayoutPayloads.canSendStrike()) {
+                if (LayoutPayloads.canSendStrike(mc)) {
                     String dim = mc.level.dimension().location().toString();
-                    LayoutPayloads.sendWalkerStrike(dim, "", -1, targetEntityId,
+                    LayoutPayloads.sendWalkerStrike(dim, row.id, actorIndex, targetEntityId,
                             damage, (float) (dirX * 0.10), 0.04f, (float) (dirZ * 0.10),
                             false, p.getX() - dirX, p.getY() + 1.0, p.getZ() - dirZ);
                 } else if (mc.getSingleplayerServer() != null) {
@@ -1131,7 +1149,7 @@ public final class CrowdRagdolls {
                     server.execute(() -> {
                         var sp = server.getPlayerList().getPlayer(pid);
                         if (sp != null && sp.isAlive() && !sp.isCreative() && !sp.isSpectator()) {
-                            sp.hurt(sp.damageSources().generic(), damage);
+                            sp.hurt(CrowdAttribution.named(sp.damageSources().generic(),groupName), damage);
                         }
                     });
                 }
@@ -1141,9 +1159,9 @@ public final class CrowdRagdolls {
         if (target instanceof Mob enemy) {
             mc.level.playLocalSound(enemy.getX(), enemy.getY(), enemy.getZ(),
                     SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.PLAYERS, 0.65f, 0.95f + RNG.nextFloat() * 0.2f, false);
-            if (LayoutPayloads.canSendStrike()) {
+            if (LayoutPayloads.canSendStrike(mc)) {
                 String dim = mc.level.dimension().location().toString();
-                LayoutPayloads.sendWalkerStrike(dim, "", -1, targetEntityId,
+                LayoutPayloads.sendWalkerStrike(dim, row.id, actorIndex, targetEntityId,
                         damage, (float) (dirX * 0.06), 0.02f, (float) (dirZ * 0.06),
                         false, enemy.getX() - dirX, enemy.getY() + 1.0, enemy.getZ() - dirZ);
             } else {
@@ -1155,7 +1173,7 @@ public final class CrowdRagdolls {
                             Entity srv = lvl.getEntity(uid);
                             if (srv instanceof LivingEntity le && le.isAlive()) {
                                 if (le.invulnerableTime > 12) le.invulnerableTime = 12;
-                                le.hurt(le.damageSources().generic(), damage);
+                                le.hurt(CrowdAttribution.named(le.damageSources().generic(),groupName), damage);
                                 le.push(dirX * 0.06, 0.02, dirZ * 0.06);
                                 le.hurtMarked = true;
                                 break;
@@ -1305,6 +1323,14 @@ public final class CrowdRagdolls {
 
         HitCandidate candidate = findTargetForSync(mc.level, emitter, msg.actorIndex(), part,
                 new Vec3(msg.hitX(), msg.hitY(), msg.hitZ()));
+        if (msg.damage() == 0 && !msg.fatal() && msg.attackerEntityId() < 0) {
+            // Non-fatal contact bump only shoves the live walker; never triggers a ragdoll.
+            if (candidate == null || candidate.actor() == null) return;
+            var actor = candidate.actor();
+            double shoveDist = ForgeJdk.clamp(0.28 + msg.kbFactor() * 0.22, 0.25, 0.85);
+            CrowdNavigation.applyImpactShove(emitter, actor.index(), dir.x, dir.z, shoveDist);
+            return;
+        }
         if (candidate == null) {
             if (msg.fatal()) {
                 markDeadToday(emitter, msg.actorIndex(), mc.level, msg.hitX(), msg.hitY(), msg.hitZ());
@@ -1321,8 +1347,11 @@ public final class CrowdRagdolls {
     }
 
     private static CrowdData.Emitter findEmitter(String dim, String id) {
+        String wantedDim = dim == null || dim.isBlank() ? "minecraft:overworld" : dim;
         for (CrowdData.Emitter row : CrowdData.EMITTERS) {
-            if (row != null && id.equals(row.id) && dim.equals(row.dim)) return row;
+            if (row == null || !id.equals(row.id)) continue;
+            String rowDim = row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim;
+            if (wantedDim.equals(rowDim)) return row;
         }
         return null;
     }
@@ -1358,7 +1387,7 @@ public final class CrowdRagdolls {
                                     double damage, double kbFactor, boolean allowDismember,
                                     boolean explosive, BloodKind bloodKind) {
         Vec3 dir = rawDir.lengthSqr() < 1e-6 ? new Vec3(0, 0, 1) : rawDir.normalize();
-        if (WorldSystem.serverComputeActive && LayoutPayloads.canSendHit()) {
+        if (WorldSystem.serverComputeActive && LayoutPayloads.canSendHit(mc)) {
             CrowdData.Emitter emitter = hit.ragdoll() != null ? hit.ragdoll().emitter
                     : hit.proxy() != null ? hit.proxy().emitter
                     : hit.actor() != null ? hit.actor().emitter() : null;
@@ -1366,13 +1395,14 @@ public final class CrowdRagdolls {
                     : hit.proxy() != null ? hit.proxy().actorIndex
                     : hit.actor() != null ? hit.actor().index() : -1;
             if (emitter != null && idx >= 0) {
-                LayoutPayloads.sendClientHit(emitter.dim, emitter.id, idx, hit.part().ordinal(),
+                String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
+                LayoutPayloads.sendClientHit(dim, emitter.id, idx, hit.part().ordinal(),
                         (float) damage, (float) kbFactor, allowDismember, explosive, (byte) bloodKind.ordinal(),
                         sourcePos, dir);
                 return;
             }
         }
-        int attackerId = mc.player != null ? mc.player.getId() : -1;
+        int attackerId = bloodKind != BloodKind.EXPLOSION && mc.player != null ? mc.player.getId() : -1;
         applyImpactLocal(mc, hit, sourcePos, dir, damage, kbFactor, allowDismember, explosive, bloodKind,
                 attackerId, false, Float.NaN, false);
     }
@@ -1456,6 +1486,8 @@ public final class CrowdRagdolls {
                 && entry != null
                 && YsmClientModels.isModelRow(entry.id);
 
+        boolean spawnRagdollFx = ragdollPhysicsActive();
+
         // 3. YSM model hit -> only fatal hits spawn a corpse ragdoll; non-fatal hits only shove/hurt the live actor
         if (isYsm) {
             float curHp = getHp(emitter, idx);
@@ -1471,10 +1503,12 @@ public final class CrowdRagdolls {
                 return;
             }
             markDeadToday(emitter, idx, mc.level, actor.x(), actor.y(), actor.z());
-            ProxyCorpse p = spawnProxyCorpse(actor, entry, true, true, impulse, dir);
-            if (p != null) {
-                p.attackerId = attackerId;
-                p.groupAggro = groupAggro;
+            if (spawnRagdollFx) {
+                ProxyCorpse p = spawnProxyCorpse(actor, entry, true, true, impulse, dir);
+                if (p != null) {
+                    p.attackerId = attackerId;
+                    p.groupAggro = groupAggro;
+                }
             }
             spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) Math.max(8.0, damage), bloodKind);
             mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
@@ -1498,6 +1532,23 @@ public final class CrowdRagdolls {
             markDeadToday(emitter, idx, mc.level, actor.x(), actor.y(), actor.z());
         }
 
+        // Check if this specific part overflowed (in case a weak hit pushed a limb over its pool threshold)
+        float partThresh = hit.part() == PartType.TORSO ? CORE_OVERFLOW_THRESHOLD
+                : (hit.part() == PartType.HEAD ? HEAD_OVERFLOW_THRESHOLD : LIMB_OVERFLOW_THRESHOLD);
+        boolean partOverflow = pool[hit.part().ordinal()] >= partThresh;
+
+        // Weak non-lethal hit without overflow, or physics ragdolls toggled OFF: shove or cleanly despawn without corpse physics
+        if (!spawnRagdollFx) {
+            if (!fatal) {
+                double shoveDist = ForgeJdk.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
+                CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
+            }
+            spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) Math.max(fatal ? 8.0 : 0.0, damage), bloodKind);
+            mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
+                    fatal ? SoundEvents.PLAYER_DEATH : SoundEvents.PLAYER_HURT,
+                    SoundSource.PLAYERS, fatal ? 0.80f : 0.72f, 0.88f + RNG.nextFloat() * 0.25f, false);
+            return;
+        }
         // Non-fatal hits NEVER trigger a ragdoll; only fatal death spawns a physics ragdoll.
         if (!fatal) {
             double shoveDist = ForgeJdk.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
@@ -2116,7 +2167,7 @@ public final class CrowdRagdolls {
             if (mc.screen == null && ToolAim.holdingTool() && RenderPolicy.allowToolRender()) {
                 long t0 = System.nanoTime();
                 renderRegionOverheadBadges(mc, pose, cam, buffers);
-                ModPerfHud.addGpuRenderNs(System.nanoTime() - t0);
+                ModPerfHud.addRenderNs(System.nanoTime() - t0);
             }
             return;
         }
@@ -2124,7 +2175,7 @@ public final class CrowdRagdolls {
         long t0 = System.nanoTime();
         try {
 
-        if (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty()) {
+        if (ragdollPhysicsActive() && (!RAGDOLLS.isEmpty() || !PROXIES.isEmpty() || !SHARDS.isEmpty())) {
             ensureModels(mc);
             if (wideModel != null && slimModel != null) {
                 float partial = event.getPartialTick();
@@ -2139,7 +2190,7 @@ public final class CrowdRagdolls {
                     usedTypes.add(rt);
                     VertexConsumer vertices = buffers.getBuffer(rt);
                     PlayerModel<?> model = r.appearance.slim() ? slimModel : wideModel;
-                    renderRagdoll(mc.level, model, pose, vertices, cam, r, partial, shrink, overlay, color);
+                    renderRagdoll(mc.level, model, pose, vertices, buffers, cam, r, partial, shrink, overlay, color);
                 }
 
                 for (SeveredPart s : SHARDS) {
@@ -2167,7 +2218,7 @@ public final class CrowdRagdolls {
         }
         renderMuzzleFlashes(mc, pose, cam, buffers);
         } finally {
-            ModPerfHud.addGpuRenderNs(System.nanoTime() - t0);
+            ModPerfHud.addRenderNs(System.nanoTime() - t0);
         }
     }
 
@@ -2262,15 +2313,17 @@ public final class CrowdRagdolls {
         VertexConsumer quadConsumer = buffers.getBuffer(quadLayer);
         for (OverheadLabel lbl : labels) {
             float hw = lbl.halfW() + 6.0f;
-            quadConsumer.vertex(lbl.pose(), -hw, -15f, -0.1f).color(lbl.accent()).endVertex();
-            quadConsumer.vertex(lbl.pose(), -hw, -13f, -0.1f).color(lbl.accent()).endVertex();
-            quadConsumer.vertex(lbl.pose(), hw, -13f, -0.1f).color(lbl.accent()).endVertex();
-            quadConsumer.vertex(lbl.pose(), hw, -15f, -0.1f).color(lbl.accent()).endVertex();
+            int ac = lbl.accent();
+            int ar = (ac >> 16) & 255, ag = (ac >> 8) & 255, ab = ac & 255, aa = (ac >>> 24) & 255;
+            quadConsumer.vertex(lbl.pose(), -hw, -15f, -0.1f).color(ar, ag, ab, aa).endVertex();
+            quadConsumer.vertex(lbl.pose(), -hw, -13f, -0.1f).color(ar, ag, ab, aa).endVertex();
+            quadConsumer.vertex(lbl.pose(), hw, -13f, -0.1f).color(ar, ag, ab, aa).endVertex();
+            quadConsumer.vertex(lbl.pose(), hw, -15f, -0.1f).color(ar, ag, ab, aa).endVertex();
 
-            quadConsumer.vertex(lbl.pose(), -hw, -13f, -0.1f).color(0xEE182028).endVertex();
-            quadConsumer.vertex(lbl.pose(), -hw, 20f, -0.1f).color(0xEE182028).endVertex();
-            quadConsumer.vertex(lbl.pose(), hw, 20f, -0.1f).color(0xEE182028).endVertex();
-            quadConsumer.vertex(lbl.pose(), hw, -13f, -0.1f).color(0xEE182028).endVertex();
+            quadConsumer.vertex(lbl.pose(), -hw, -13f, -0.1f).color((0xEE182028 >> 16) & 255, (0xEE182028 >> 8) & 255, 0xEE182028 & 255, (0xEE182028 >>> 24) & 255).endVertex();
+            quadConsumer.vertex(lbl.pose(), -hw, 20f, -0.1f).color((0xEE182028 >> 16) & 255, (0xEE182028 >> 8) & 255, 0xEE182028 & 255, (0xEE182028 >>> 24) & 255).endVertex();
+            quadConsumer.vertex(lbl.pose(), hw, 20f, -0.1f).color((0xEE182028 >> 16) & 255, (0xEE182028 >> 8) & 255, 0xEE182028 & 255, (0xEE182028 >>> 24) & 255).endVertex();
+            quadConsumer.vertex(lbl.pose(), hw, -13f, -0.1f).color((0xEE182028 >> 16) & 255, (0xEE182028 >> 8) & 255, 0xEE182028 & 255, (0xEE182028 >>> 24) & 255).endVertex();
         }
         buffers.endBatch(quadLayer);
 
@@ -2353,6 +2406,8 @@ public final class CrowdRagdolls {
         int prevHurt = 0;
         boolean prevOnGround = e.onGround();
         Pose prevPose = e.getPose();
+        boolean shifted = e.isShiftKeyDown();
+        if (shifted) e.setShiftKeyDown(false);
         if (living != null) {
             prevBody = living.yBodyRot; prevBodyO = living.yBodyRotO;
             prevHead = living.yHeadRot; prevHeadO = living.yHeadRotO;
@@ -2374,13 +2429,15 @@ public final class CrowdRagdolls {
             pose.mulPose(Axis.XP.rotation(pitch));
             pose.mulPose(Axis.ZP.rotation(roll));
             if (Math.abs(sc - 1f) > 1e-4f) pose.scale(sc, sc, sc);
-            RenderPolicy.render(dispatcher, e, 0, 0, 0, 0f, pt, pose, buffers, light);
+            CrowdEquipmentRender.corpse(living, p.equipment,
+                    () -> RenderPolicy.render(dispatcher, e, 0, 0, 0, 0f, pt, pose, buffers, light));
         } finally {
             pose.popPose();
             e.setYRot(prevYRot); e.yRotO = prevYRotO;
             e.setXRot(prevXRot); e.xRotO = prevXRotO;
             e.setOnGround(prevOnGround);
             e.setPose(prevPose);
+            if (shifted) e.setShiftKeyDown(true);
             if (living != null) {
                 living.yBodyRot = prevBody; living.yBodyRotO = prevBodyO;
                 living.yHeadRot = prevHead; living.yHeadRotO = prevHeadO;
@@ -2390,7 +2447,7 @@ public final class CrowdRagdolls {
     }
 
     private static void renderRagdoll(ClientLevel level, PlayerModel<?> model, PoseStack pose,
-                                      VertexConsumer vertices, Vec3 cam, Ragdoll r, float pt, float shrink, int overlay, int color) {
+                                      VertexConsumer vertices, MultiBufferSource buffers, Vec3 cam, Ragdoll r, float pt, float shrink, int overlay, int color) {
         Vector3f pelvis = interp(r, N_PELVIS, pt);
         Vector3f chest = interp(r, N_CHEST, pt);
         Vector3f head = interp(r, N_HEAD, pt);
@@ -2429,49 +2486,75 @@ public final class CrowdRagdolls {
         Vector3f rHip = new Vector3f(pelvis).fma(-0.12f * s, leftDir);
 
         hideAllParts(model);
+        Vector3f origin = WorldSystem.showEquipment && r.equipment != null ? torsoPos : null;
         boolean lay = r.appearance.layered();
         if ((r.attachedMask & BIT_TORSO) != 0) {
-            renderOrientedLimb(model.body, lay ? model.jacket : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.body, lay ? model.jacket : null, pose, vertices, cam,
                     torsoPos, spineUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_HEAD) != 0) {
             Vector3f headUp = new Vector3f(head).sub(chest);
             if (headUp.lengthSquared() < 1e-5f) headUp.set(spineUp);
             else headUp.normalize();
-            renderOrientedLimb(model.head, lay ? model.hat : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.head, lay ? model.hat : null, pose, vertices, cam,
                     torsoPos, headUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_LARM) != 0) {
             Vector3f armUp = new Vector3f(lShoulderRef).sub(lHand);
             if (armUp.lengthSquared() < 1e-5f) armUp.set(spineUp);
             else armUp.normalize();
-            renderOrientedLimb(model.leftArm, lay ? model.leftSleeve : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.leftArm, lay ? model.leftSleeve : null, pose, vertices, cam,
                     lShoulder, armUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_RARM) != 0) {
             Vector3f armUp = new Vector3f(rShoulderRef).sub(rHand);
             if (armUp.lengthSquared() < 1e-5f) armUp.set(spineUp);
             else armUp.normalize();
-            renderOrientedLimb(model.rightArm, lay ? model.rightSleeve : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.rightArm, lay ? model.rightSleeve : null, pose, vertices, cam,
                     rShoulder, armUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_LLEG) != 0) {
             Vector3f legUp = new Vector3f(lHipRef).sub(lFoot);
             if (legUp.lengthSquared() < 1e-5f) legUp.set(spineUp);
             else legUp.normalize();
-            renderOrientedLimb(model.leftLeg, lay ? model.leftPants : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.leftLeg, lay ? model.leftPants : null, pose, vertices, cam,
                     lHip, legUp, fwd, s, light, overlay, color);
         }
         if ((r.attachedMask & BIT_RLEG) != 0) {
             Vector3f legUp = new Vector3f(rHipRef).sub(rFoot);
             if (legUp.lengthSquared() < 1e-5f) legUp.set(spineUp);
             else legUp.normalize();
-            renderOrientedLimb(model.rightLeg, lay ? model.rightPants : null, pose, vertices, cam,
+            renderOrientedLimb(origin,model.rightLeg, lay ? model.rightPants : null, pose, vertices, cam,
                     rHip, legUp, fwd, s, light, overlay, color);
+        }
+        if (origin != null && s > 1e-5f) {
+            pose.pushPose();
+            try {
+                pose.translate(origin.x-cam.x,origin.y-cam.y,origin.z-cam.z);
+                pose.scale(s,s,s);
+                // Armor layers copy the parent bones but override part visibility.
+                // Hide missing bones on the armor model as well.
+                if (r.attachedMask != ALL_PARTS) {
+                    for (ModelPart bone : new ModelPart[]{model.head,model.body,model.leftArm,model.rightArm,model.leftLeg,model.rightLeg})
+                        if (!bone.visible) {
+                            bone.setPos(0,0,0);
+                            bone.xScale = bone.yScale = bone.zScale = .0001f;
+                        }
+                }
+                model.hat.copyFrom(model.head);
+                CrowdEquipmentRender.fallen(model,pose,buffers,light,r.equipment);
+            } finally {
+                if (r.attachedMask != ALL_PARTS) {
+                    for (ModelPart bone : new ModelPart[]{model.head,model.hat,model.body,model.leftArm,model.rightArm,model.leftLeg,model.rightLeg})
+                        bone.xScale = bone.yScale = bone.zScale = 1;
+                }
+                hideAllParts(model);
+                pose.popPose();
+            }
         }
     }
 
-    private static void renderOrientedLimb(ModelPart part, ModelPart layer, PoseStack pose, VertexConsumer vertices,
+    private static void renderOrientedLimb(Vector3f origin, ModelPart part, ModelPart layer, PoseStack pose, VertexConsumer vertices,
                                            Vec3 cam, Vector3f pivotWorld, Vector3f upWorld, Vector3f fwdRef,
                                            float scale, int light, int overlay, int color) {
         Vector3f boneY = new Vector3f(upWorld).normalize();
@@ -2500,19 +2583,22 @@ public final class CrowdRagdolls {
         part.visible = true;
         part.setPos(0, 0, 0);
         part.xRot = part.yRot = part.zRot = 0;
-        float ca = ((color >>> 24) & 0xFF) / 255.0F;
-        float cr = ((color >>> 16) & 0xFF) / 255.0F;
-        float cg = ((color >>> 8) & 0xFF) / 255.0F;
-        float cb = (color & 0xFF) / 255.0F;
-        part.render(pose, vertices, light, overlay, cr, cg, cb, ca);
+        part.render(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
         if (layer != null) {
             layer.visible = true;
             layer.copyFrom(part);
-            layer.render(pose, vertices, light, overlay, cr, cg, cb, ca);
+            layer.render(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
             layer.visible = false;
         }
-        part.visible = false;
+        part.visible = origin != null;
         pose.popPose();
+        if (origin != null && scale > 1e-5f) {
+            // Convert the exact skin transform to player-model units for one equipment pass.
+            float factor = 16 / scale;
+            part.setPos((pivotWorld.x-origin.x)*factor,(pivotWorld.y-origin.y)*factor,(pivotWorld.z-origin.z)*factor);
+            Vector3f angles = q.rotateZ((float)Math.PI).getEulerAnglesZYX(new Vector3f());
+            part.setRotation(angles.x,angles.y,angles.z);
+        }
     }
 
     private static void renderShard(ClientLevel level, PlayerModel<?> model, PoseStack pose, VertexConsumer vertices,
@@ -2554,15 +2640,11 @@ public final class CrowdRagdolls {
         part.visible = true;
         part.setPos(0, s.type.centerOffsetPx, 0);
         part.xRot = part.yRot = part.zRot = 0;
-        float ca = ((color >>> 24) & 0xFF) / 255.0F;
-        float cr = ((color >>> 16) & 0xFF) / 255.0F;
-        float cg = ((color >>> 8) & 0xFF) / 255.0F;
-        float cb = (color & 0xFF) / 255.0F;
-        part.render(pose, vertices, light, overlay, cr, cg, cb, ca);
+        part.render(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
         if (layer != null) {
             layer.visible = true;
             layer.copyFrom(part);
-            layer.render(pose, vertices, light, overlay, cr, cg, cb, ca);
+            layer.render(pose, vertices, light, overlay, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f, (color & 255) / 255f, ((color >>> 24) & 255) / 255f);
             layer.visible = false;
         }
         part.visible = false;
@@ -2669,8 +2751,8 @@ public final class CrowdRagdolls {
             if (shooter != mc.player) return;
             Vec3 eye = mc.player.getEyePosition();
             Vec3 dir = mc.player.getViewVector(1f).normalize();
-            PENDING_SHOTS.addLast(new PendingShot(eye, dir, mc.level.getGameTime(), false));
-            while (PENDING_SHOTS.size() > 16) PENDING_SHOTS.remove(0);
+            PENDING_SHOTS.addLast(new PendingShot(eye, dir, mc.level.getGameTime()));
+            while (PENDING_SHOTS.size() > 16) PENDING_SHOTS.removeFirst();
         } catch (ReflectiveOperationException | RuntimeException ignored) {}
     }
 
@@ -2684,11 +2766,15 @@ public final class CrowdRagdolls {
             Object ammo = taczApi.hitBlockAmmo.invoke(event);
             Object hitRes = taczApi.hitBlockResult.invoke(event);
             if (!(ammo instanceof Entity bullet) || !(hitRes instanceof BlockHitResult bhr)
-                    || TaczEquipment.isVisualBullet(bullet)) return;
+                    || !localProjectile(mc, bullet) || TaczEquipment.isVisualBullet(bullet)) return;
             Vec3 end = bhr.getLocation();
             BulletTrace trace = BULLETS.get(bullet.getId());
             Vec3 prev = trace != null ? trace.pos() : new Vec3(bullet.xo, bullet.yo, bullet.zo);
             Set<Object> hits = trace != null ? trace.hitTargets() : new HashSet<>();
+            if (trace == null) {
+                if (bullet.xo == 0 && bullet.yo == 0 && bullet.zo == 0) prev = bullet.position();
+                firstSegment(mc,bullet,prev,end,hits);
+            }
             sweepBulletSegment(mc, bullet, prev, end, hits);
             if (taczApi.bulletExplosion.getBoolean(bullet)) {
                 float rad = taczApi.bulletExplosionRadius.getFloat(bullet);
@@ -2699,12 +2785,17 @@ public final class CrowdRagdolls {
         } catch (ReflectiveOperationException | RuntimeException ignored) {}
     }
 
+    // Never submit another player's projectile under the observing client's identity.
+    private static boolean localProjectile(Minecraft mc, Entity e) {
+        return mc.player != null && e instanceof net.minecraft.world.entity.projectile.Projectile p
+                && p.getOwner() == mc.player;
+    }
+
     private static void sweepTaczBullets(Minecraft mc) {
         if (taczApi == null) return;
         Set<Integer> liveIds = new HashSet<>();
-        boolean sawNewLocalBullet = false;
         for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!taczApi.bulletClass.isInstance(entity) || !entity.isAlive()
+            if (!taczApi.bulletClass.isInstance(entity) || !entity.isAlive() || !localProjectile(mc, entity)
                     || TaczEquipment.isVisualBullet(entity)) continue;
             int id = entity.getId();
             liveIds.add(id);
@@ -2713,11 +2804,11 @@ public final class CrowdRagdolls {
             Vec3 prev;
             Set<Object> hits;
             if (existing == null) {
-                sawNewLocalBullet = true;
                 Vec3 start = entity.xo == 0 && entity.yo == 0 && entity.zo == 0
                         ? curr.subtract(entity.getDeltaMovement()) : new Vec3(entity.xo, entity.yo, entity.zo);
                 prev = start.distanceToSqr(curr) > 0.01 ? start : curr.subtract(entity.getDeltaMovement());
                 hits = new HashSet<>();
+                firstSegment(mc,entity,prev,curr,hits);
             } else {
                 prev = existing.pos();
                 hits = existing.hitTargets();
@@ -2727,30 +2818,57 @@ public final class CrowdRagdolls {
             }
             BULLETS.put(id, new BulletTrace(curr, existing == null ? 0 : existing.seenTicks() + 1, hits));
         }
-        if (sawNewLocalBullet) PENDING_SHOTS.clear();
         BULLETS.keySet().removeIf(id -> !liveIds.contains(id));
     }
 
-    private static void flushPendingCloseShots(Minecraft mc) {
+    // A local entity may first appear several ticks after its event. Match only its own
+    // pending contact, preserving the rest of the queue and the initial unobserved segment.
+    private static void firstSegment(Minecraft mc, Entity entity, Vec3 previous, Vec3 current, Set<Object> hits) {
         long now = mc.level.getGameTime();
-        while (!PENDING_SHOTS.isEmpty()) {
-            PendingShot shot = PENDING_SHOTS.peekFirst();
-            if (now - shot.gameTime() < 1) break;
-            PENDING_SHOTS.remove(0);
-            double range = 8.0;
-            Vec3 end = shot.eye().add(shot.dir().scale(range));
-            BlockHitResult blockHit = mc.level.clip(new ClipContext(shot.eye(), end,
-                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
+        for (var it = PENDING_SHOTS.iterator(); it.hasNext();) {
+            var pending = it.next();
+            long age = now - pending.gameTime;
+            if (age < 0 || age > 10) continue;
+            Vec3 delta = current.subtract(pending.eye);
+            if (delta.lengthSqr() > 1 && delta.normalize().dot(pending.dir) < .95) continue;
+            it.remove();
+            if (pending.resolved) hits.add(ALREADY_RESOLVED);
+            if (previous.distanceToSqr(pending.eye) > .25 && !pending.resolved)
+                sweepBulletSegment(mc,entity,pending.eye,previous,hits);
+            return;
+        }
+    }
+
+    private static void flushPendingShots(Minecraft mc) {
+        long now = mc.level.getGameTime();
+        for (var it = PENDING_SHOTS.iterator(); it.hasNext();) {
+            PendingShot shot = it.next();
+            long age = now - shot.gameTime;
+            if (age < 0 || age > 10) { it.remove(); continue; }
+            if (shot.checked || age < 3) continue;
+            shot.checked = true;
+            double range = Math.min(WorldSystem.visibleRadius, WorldSystem.serverComputeActive
+                    ? WorldSystem.MAX_ACTIVE_RADIUS : WorldSystem.activeRadius);
+            Vec3 end = shot.eye.add(shot.dir.scale(Math.max(8, range)));
+            BlockHitResult blockHit = mc.level.clip(new ClipContext(shot.eye,end,
+                    ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mc.player));
             if (blockHit.getType() != HitResult.Type.MISS) end = blockHit.getLocation();
-            HitCandidate hit = findClosestHit(mc.level, shot.eye(), end, 0.08);
-            if (hit != null) {
-                double closeDmg = hit.part() == PartType.HEAD ? 18.0 : 12.0;
-                applyImpact(mc, hit, shot.eye(), shot.dir(), closeDmg, 1.0, true, false, BloodKind.PROJECTILE);
+            // Respect real entities in front of virtual pedestrians as well as solid blocks.
+            var query = new AABB(shot.eye,end).inflate(.15);
+            for (Entity e : mc.level.getEntities(mc.player,query,e -> e.isPickable() && !e.isSpectator())) {
+                var intersection = e.getBoundingBox().clip(shot.eye,end);
+                if (intersection.isPresent()) end = intersection.get();
             }
+            HitCandidate hit = findClosestHit(mc.level,shot.eye,end,.08);
+            if (hit == null) continue;
+            shot.resolved = true;
+            double damage = hit.part() == PartType.HEAD ? 18.0 : 12.0;
+            applyImpact(mc,hit,shot.eye,shot.dir,damage,1.0,true,false,BloodKind.PROJECTILE);
         }
     }
 
     private static void sweepBulletSegment(Minecraft mc, Entity bullet, Vec3 prev, Vec3 curr, Set<Object> hitTargets) {
+        if (hitTargets.contains(ALREADY_RESOLVED)) return;
         Vec3 end = curr;
         BlockHitResult blockHit = mc.level.clip(new ClipContext(prev, curr,
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bullet));

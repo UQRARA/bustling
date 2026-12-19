@@ -1,11 +1,10 @@
 package dev.bustling;
 
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
-import net.minecraftforge.client.event.EntityRenderersEvent;
-import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.common.MinecraftForge;
 
 public final class WorldClient {
     private static boolean busRegistered;
@@ -18,13 +17,6 @@ public final class WorldClient {
             bus.addListener(ToolModels::wrapDeviceCarrier);
             bus.addListener(ToolModels::bakingCompleted);
             bus.addListener(CrowdRagdolls::onLoadComplete);
-            bus.addListener(WorldClient::registerEntityRenderers);
-        }
-    }
-
-    private static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
-        if (WorldItems.CROWD_NPC_TYPE != null) {
-            event.registerEntityRenderer(WorldItems.CROWD_NPC_TYPE.get(), CrowdNpcRenderer::new);
         }
     }
 
@@ -38,6 +30,7 @@ public final class WorldClient {
         WorldHooks.openDiffuser = DiffuserScreen::open;
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::scroll);
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.TickEvent.ClientTickEvent event) -> { if (event.phase == net.minecraftforge.event.TickEvent.Phase.START) refreshWorldMode(); });
         MinecraftForge.EVENT_BUS.addListener(ClientToolInput::tick);
         MinecraftForge.EVENT_BUS.addListener(WorldClient::onLogin);
         MinecraftForge.EVENT_BUS.addListener(WorldClient::onLogout);
@@ -54,6 +47,7 @@ public final class WorldClient {
         MinecraftForge.EVENT_BUS.addListener(PasteEffects::draw);
         MinecraftForge.EVENT_BUS.addListener(ToolParticles::tick);
         MinecraftForge.EVENT_BUS.addListener(CrowdNavigation::tick);
+        MinecraftForge.EVENT_BUS.addListener(CrowdUmbrellas::tick);
         MinecraftForge.EVENT_BUS.addListener(CrowdRagdolls::tick);
         MinecraftForge.EVENT_BUS.addListener(CrowdRagdolls::render);
         CrowdRagdolls.install();
@@ -69,16 +63,22 @@ public final class WorldClient {
         CrowdNavigation.perfTickHook = ModPerfHud::addCpuTickNs;
     }
 
+    static void refreshWorldMode() {
+        Minecraft mc = Minecraft.getInstance();
+        WorldSystem.setLocalWorld(mc.level != null && ServerCrowdCompute.localWorld(mc.getSingleplayerServer()));
+    }
+
     private static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
+        refreshWorldMode();
         ClientCrowdStore.resetSession();
         ClientCrowdStore.openWorld(Minecraft.getInstance());
         ClientSkinPacks.reload();
-        if (WorldSystem.ragdollCombat) {
-            LayoutPayloads.sendRagdollCombatMode(true);
-        }
     }
-
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        WorldSystem.setLocalWorld(false);
+        WorldSystem.serverComputeActive = false;
+        ClientBehavior.remote = null;
+        WorldSystem.applyRagdollState(false, false);
         CrowdNavigation.savePersistentState();
         NodeTool.clear();
         InfoPointTool.clear();
@@ -86,6 +86,7 @@ public final class WorldClient {
         PointCoverage.clear();
         PasteEffects.clear();
         CrowdRagdolls.clear();
+        CrowdUmbrellas.clear();
         ClientSkinPacks.clearRemote();
         YsmClientModels.clear();
         ClientCrowdStore.resetSession();
@@ -106,9 +107,11 @@ public final class WorldClient {
         ToolParticles.clear();
         CrowdNavigation.clear();
         CrowdEquipmentRender.clear();
+        CrowdUmbrellas.clear();
         PointInfluence.clear();
         InvertedZones.clear();
         CrowdFootsteps.clear();
+        CrowdRagdolls.clear();
         MobMotion.clear();
         YsmClientModels.clearProxies();
         RenderPolicy.clear();
