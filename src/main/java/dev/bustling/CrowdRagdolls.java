@@ -453,14 +453,7 @@ public final class CrowdRagdolls {
                 DEAD_SITES.computeIfAbsent(r.emitter, ignored -> new HashMap<>())
                         .put(r.actorIndex, new DeathSite(r.x[N_PELVIS], r.y[N_PELVIS], r.z[N_PELVIS]));
             }
-            boolean recover = !r.fatal && r.attachedMask == ALL_PARTS && r.age >= KNOCKDOWN_RECOVERY_TICKS && getHp(r.emitter, r.actorIndex) > 0f;
-            if (recover) {
-                unmarkRagdollKey(r.emitter, r.actorIndex);
-                float standY = findStandFloor(mc.level, r.x[N_PELVIS], r.y[N_PELVIS], r.z[N_PELVIS]);
-                CrowdNavigation.restoreFromRagdoll(r.emitter, r.actorIndex, r.x[N_PELVIS], standY, r.z[N_PELVIS], r.attackerId, r.groupAggro);
-                it.remove();
-                continue;
-            }
+            // Only fatal deaths spawn ragdolls; no non-fatal knockdown/recovery transition.
             if (r.age >= RAGDOLL_LIFETIME || (r.attachedMask == 0 && r.age >= RAGDOLL_LIFETIME - 20)) {
                 unmarkRagdollKey(r.emitter, r.actorIndex);
                 it.remove();
@@ -476,14 +469,7 @@ public final class CrowdRagdolls {
                 DEAD_SITES.computeIfAbsent(p.emitter, ignored -> new HashMap<>())
                         .put(p.actorIndex, new DeathSite(p.x, p.y, p.z));
             }
-            boolean recover = !p.fatal && p.age >= KNOCKDOWN_RECOVERY_TICKS && getHp(p.emitter, p.actorIndex) > 0f;
-            if (recover) {
-                unmarkRagdollKey(p.emitter, p.actorIndex);
-                float standY = findStandFloor(mc.level, p.x, p.y + 0.35f, p.z);
-                CrowdNavigation.restoreFromRagdoll(p.emitter, p.actorIndex, p.x, standY, p.z, p.attackerId, p.groupAggro);
-                it.remove();
-                continue;
-            }
+            // Only fatal deaths spawn proxy corpses; no non-fatal knockdown/recovery transition.
             if (p.age >= RAGDOLL_LIFETIME) {
                 unmarkRagdollKey(p.emitter, p.actorIndex);
                 it.remove();
@@ -1470,25 +1456,13 @@ public final class CrowdRagdolls {
                 && entry != null
                 && YsmClientModels.isModelRow(entry.id);
 
-        // 3. YSM model hit -> use real HP pool (20.0f); heavy non-fatal hits knock down & recover, fatal hits stay down
+        // 3. YSM model hit -> only fatal hits spawn a corpse ragdoll; non-fatal hits only shove/hurt the live actor
         if (isYsm) {
             float curHp = getHp(emitter, idx);
             float nextHp = hasOverrideHp ? overrideHp : Math.max(0f, curHp - (float) damage);
             setHp(emitter, idx, nextHp);
             boolean fatal = hasOverrideHp ? overrideFatal : (nextHp <= 0.001f);
             if (!fatal) {
-                boolean heavyKnock = damage >= 8.0 || explosive || kbFactor >= 1.3;
-                if (heavyKnock) {
-                    ProxyCorpse p = spawnProxyCorpse(actor, entry, true, false, impulse, dir);
-                    if (p != null) {
-                        p.attackerId = attackerId;
-                        p.groupAggro = groupAggro;
-                        spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
-                        mc.level.playLocalSound(hit.hitPos().x, hit.hitPos().y, hit.hitPos().z,
-                                SoundEvents.PLAYER_HURT, SoundSource.PLAYERS, 0.74f, 0.88f + RNG.nextFloat() * 0.25f, false);
-                        return;
-                    }
-                }
                 double shoveDist = ForgeJdk.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
                 CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
                 spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
@@ -1524,13 +1498,8 @@ public final class CrowdRagdolls {
             markDeadToday(emitter, idx, mc.level, actor.x(), actor.y(), actor.z());
         }
 
-        // Check if this specific part overflowed (in case a weak hit pushed a limb over its pool threshold)
-        float partThresh = hit.part() == PartType.TORSO ? CORE_OVERFLOW_THRESHOLD
-                : (hit.part() == PartType.HEAD ? HEAD_OVERFLOW_THRESHOLD : LIMB_OVERFLOW_THRESHOLD);
-        boolean partOverflow = pool[hit.part().ordinal()] >= partThresh;
-
-        // Weak non-lethal hit without overflow: shove walker without ragdolling them (group still retaliates!)
-        if (!fatal && !partOverflow && damage < 6.0 && !explosive && kbFactor < 1.3) {
+        // Non-fatal hits NEVER trigger a ragdoll; only fatal death spawns a physics ragdoll.
+        if (!fatal) {
             double shoveDist = ForgeJdk.clamp(0.28 + damage * 0.08 + kbFactor * 0.22, 0.25, 0.85);
             CrowdNavigation.applyImpactShove(emitter, idx, dir.x, dir.z, shoveDist);
             spawnBloodSpray(hit.hitPos(), hit.targetBox(), dir, (float) damage, bloodKind);
@@ -1539,7 +1508,7 @@ public final class CrowdRagdolls {
             return;
         }
 
-        // Heavy knockdown (if !fatal) or lethal death collapse/launch (if fatal)
+        // Lethal death ragdoll collapse/launch
         boolean isPlayerAppearance = AppearanceModes.isWhite(emitter)
                 || ClientSkinPacks.selectSkin(emitter, idx) != null
                 || entry == null;
