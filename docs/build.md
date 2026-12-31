@@ -1,40 +1,62 @@
-# 构建 Bustling
+# 从源码构建 Bustling
 
-[首页](../README.md) · [使用指南](guide.md)
+[首页](../README.md) · [安装发行包](../README.md#安装与版本) · [联机验证](server.md#首次联调)
 
-## 仓库目录
+下列命令均从对应分支的仓库根目录执行。若只想游玩，可以在[发行页](https://github.com/UQRARA/bustling/releases)选择已发布的版本。
 
-| 目录 | 内容 |
-| --- | --- |
-| [src/dev/bustling](../src/dev/bustling) | 布局编辑、人流模拟、网络同步与客户端界面 |
-| [resources](../resources) | 模组元数据、语言、界面贴图与内置皮肤包 |
-| [Blockbench](../Blockbench) | 工具模型工程与贴图 |
-| [examples](../examples) | 可直接放入配置目录的示例皮肤包 |
-| [tools](../tools) | 覆盖编译、资源校验与打包脚本 |
-| [tests](../tests) | 布局、寻路、数据与工具回归测试 |
+| 分支 | 构建环境 | 方式与输出 |
+| --- | --- | --- |
+| [main](https://github.com/UQRARA/bustling/tree/main)、[beta](https://github.com/UQRARA/bustling/tree/beta) | NeoForge 1.21.1 · JDK 21 · Python 3.10+ | 在指定基础 JAR 上增量构建，输出至 `build/` |
+| [forge-1.20.1](https://github.com/UQRARA/bustling/tree/forge-1.20.1) | Forge 47.3.0 · JDK 17 | Gradle Wrapper，输出至 `build/libs/` |
+| [fabric-1.20.1](https://github.com/UQRARA/bustling/tree/fabric-1.20.1) | Fabric Loader 0.15.11 · Fabric API 0.92.2+1.20.1 · JDK 17 | Fabric Loom，输出至 `build/libs/` |
 
-## NeoForge 1.21.1 构建步骤
+## Forge 与 Fabric 1.20.1
 
-当前源码以 **Bustling 0.1.0-beta.4** 的基础 JAR 提供历史类和资源。覆盖编译使用 Java 21、Python 3、NeoForge 21.1.x 客户端的 `libraries` 目录，以及 `ecj.jar`、`asm.jar`、`asm-tree.jar`。回归检查还需要 `gson.jar`。
+在对应分支设置 `JAVA_HOME` 指向 JDK 17。首次构建会下载依赖，已有完整缓存时可追加 `--offline`。在同一台机器上构建两个分支时依次执行。
 
-1. 从构建依赖 ZIP 解压基础 JAR，放到 `deps/`。该 JAR 的 SHA-256 为 `65cdc71988b4b0efb366c2f227e13dc39097a47d345c679689d32fc9ebd55bb3`。[构建依赖](https://files.catbox.moe/ylx3eg.zip)
-2. 将 JEI 公共 API 保存为构建工具目录中的 `jei-common-api.jar`。它只参与编译。游戏里安装 JEI 后才会显示工具条目。[JEI 19.25.1.334 公共 API](https://maven.blamejared.com/mezz/jei/jei-1.21.1-common-api/19.25.1.334/jei-1.21.1-common-api-19.25.1.334.jar)
-3. 在仓库根目录运行下列命令，替换客户端依赖和构建工具的路径。
+**Forge**
 
 ```sh
-python3 tools/compile_skin_packs.py deps/bustling-0.1.0-beta.4.jar /path/to/libraries /path/to/build-tools
-python3 tools/package_release.py deps/bustling-0.1.0-beta.4.jar
-version=$(sed -n 's/^mod_version=//p' gradle.properties)
-python3 tests/run.py classes "build/bustling-$version.jar" /path/to/build-tools
-python3 tools/export_bb_models.py validate
+git clone --branch forge-1.20.1 --single-branch https://github.com/UQRARA/bustling.git bustling-forge
+cd bustling-forge
+bash gradlew clean build --no-daemon
 ```
 
-发行版本号以 `gradle.properties` 为准。构建产物写入 `build/`。
-
-服务端分支的回归会使用上一步编译记录的游戏类路径，直接用 Minecraft 的缓冲区验证协议。请在同一台机器先编译，再运行回归。归档使用固定的条目时间；使用相同的基础 JAR、编译器、游戏依赖和压缩实现，可以比较两次构建的 SHA-256。
-
-Linux 环境可另外运行真实维度与服务端配额回归。将第一个参数指向已安装且已接受 EULA 的 NeoForge 21.1.x 服务端。脚本借用其 libraries，在临时世界内启动专用服并向测试 JAR 副本加入探针，结束后清理。
+**Fabric**（另开终端，从上级目录开始）
 
 ```sh
-python3 tests/run_dedicated.py /path/to/server build/bustling-0.2.0.jar /path/to/build-tools
+git clone --branch fabric-1.20.1 --single-branch https://github.com/UQRARA/bustling.git bustling-fabric
+cd bustling-fabric
+bash gradlew clean validateAccessWidener build --no-daemon
 ```
+
+在 Windows PowerShell 中把 `bash gradlew` 换成 `.\gradlew.bat`。版本号来自各分支的 `gradle.properties`。从 `build/libs/` 选可安装的成品 JAR，跳过源码和开发用 JAR。分支中的 `tests/` 另有独立回归用例，Gradle 构建成功只说明其本次执行的任务已完成。
+
+## NeoForge 1.21.1
+
+> [!IMPORTANT]
+> 当前 `0.3.0-beta.5` 构建依赖特定的 `anim2-soundv3-fix2` 基础 JAR。该文件未随仓库分发，GitHub Releases 中的 0.2.0 不能替代它。只有公开仓库的副本时，无法独立重建这份 NeoForge 成品。
+
+准备以下输入。
+
+- `bustling-neoforge-1.21.1-0.2.6-anim2-soundv3-fix2.jar`，SHA-256 必须为 `bc63954c085c1c84b945b9e19f7eea3229b8c24e097c3273222d2295d752b457`。
+- 具有 [neo-libs.txt](../tools/neo-libs.txt) 所列依赖的游戏根目录，包含 NeoForge 21.1.252。传入包含 `libraries/` 的上级目录，脚本只读这些依赖。
+- JDK 21 和 Python 3.10 或更新版本。运行下方可选的 JVM 回归时另需与 NeoForge 1.21.1 匹配的 YSM 2.6.5 JAR。
+
+将命令中的示意路径替换为本机路径。下面两条任选一条。
+
+```sh
+# 仅构建
+python tools/build_neo.py /path/to/fix2.jar /path/to/game --jdk /path/to/jdk-21
+
+# 构建并执行三个 JVM 测试套件
+python tools/build_neo.py /path/to/fix2.jar /path/to/game --jdk /path/to/jdk-21 --test-ysm /path/to/ysm.jar
+```
+
+[构建脚本](../tools/build_neo.py)只重新编译 `OWNERS` 中的 13 个源文件，合并资源与元数据，检查压缩包条目、双语键和光影覆层 Mixin。其余类沿用基础 JAR。修改清单外的 Java 文件时，先核对它是否被纳入构建。基础 JAR 已含历史字节码补丁，请勿重复应用。
+
+带 `--test-ysm` 时，脚本以 `-Xverify:all -ea` 运行 [SoundDeviceV3SelfTest](../tests/SoundDeviceV3SelfTest.java)、[CombatTacticsSuite](../tests/CombatTacticsSuite.java) 和 [VerifyBeta5NeoTest](../tests/VerifyBeta5NeoTest.java)。成功后会打印成品的 SHA-256 与文件路径。
+
+## 安装前验证
+
+用独立实例和空白世界测试。先完成[集市街教程](start.md)，再检查一次资源重载、存档重进、[日夜音轨](sound.md)和[近景人物动作](animations.md)。准备联机发布时，另用两名客户端验证[布局共享和位置同步](server.md#首次联调)。
