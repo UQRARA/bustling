@@ -2,6 +2,8 @@
 
 [返回首页](../README.md) · [皮肤包](../examples/README.md) · [结构与生成](structures.md)
 
+[集市街图解](https://github.com/UQRARA/bustling/blob/main/docs/start.md) · [辖区与编队](https://github.com/UQRARA/bustling/blob/main/docs/districts.md) · [声场装置](https://github.com/UQRARA/bustling/blob/main/docs/sound.md) · [动画排查](https://github.com/UQRARA/bustling/blob/main/docs/animations.md)
+
 ## 先选放置方式
 
 | 场景 | 工具 | 调整方式 |
@@ -22,7 +24,7 @@
 
 ## 让行人有目的地移动
 
-用点工具按住 `Alt` 滚动切换类型。左键放置，右键编辑。选中点后按住 `Ctrl` 移动视线可拖动，松开保存。
+用点工具按住 `Alt` 滚动切换类型。兴趣点、厌恶点和引导点用两次左键设置中心和半径，生成点和路径点用一次左键放置。右键编辑。选中点后按住 `Ctrl` 移动视线可拖动，松开保存。
 
 | 类型 | 作用 | 示例 |
 | --- | --- | --- |
