@@ -1,7 +1,7 @@
 Bustling 皮肤包示例 · Canal Market
 
 安装
-  将 canal_market 文件夹放进 config/bustling/skin-packs/。
+  先解压，再将 canal_market 文件夹放进 config/bustling/skin-packs/。
   游戏中对人流使用对象编辑器，切换到「实体模式」，点「皮肤包」。
   点「重载本地」可重新读取目录，再选「运河市集」加入当前人流。
   实体列表中的百分比表示这个包占整组人流的比例。
@@ -22,7 +22,7 @@ Bustling 皮肤包示例 · Canal Market
   使用 Minecraft 标准 64×64 PNG 皮肤，支持帽子、外套等第二层。
   model 为 wide（Steve 宽臂）或 slim（Alex 窄臂）。
   weight 为 1 到 10000 的相对权重。示例 5:3:2 表示长期约 50%:30%:20%；
-  小规模人群的实际比例会随抽样变化。每包最多 32 张皮肤。
+  小规模人群的实际比例会随抽样变化。当前 0.3.0 测试版每包最多 512 种外观。
 
 Install
   Copy canal_market into config/bustling/skin-packs/.
