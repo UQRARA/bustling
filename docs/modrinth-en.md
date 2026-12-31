@@ -1,3 +1,9 @@
+# Bustling · Forge 1.20.1
+
+[Illustrated guide](https://github.com/UQRARA/bustling/blob/main/docs/modrinth-en.md) · [Build notes](build.md)
+
+This branch contains `0.3.0-beta.6`. The linked 0.2.0 release predates these sources.
+
 Bustling adds decorative crowds to Minecraft. Use paths, polygonal areas, or redstone-controlled Diffusion Devices to place crowds in streets, stations, and plazas.
 
 ## Main features
@@ -10,7 +16,7 @@ Bustling adds decorative crowds to Minecraft. Use paths, polygonal areas, or red
 ## Getting started
 
 1. Find the tools in the **Bustling** tab of the Creative inventory.
-2. With the **Region Editor** in hand, hold Alt and scroll to switch modes. In Area or Path mode, left-click to place points and right-click to finish.
+2. With the **Region Editor** in hand, hold Alt and scroll to switch modes. In Zone or Path mode, left-click to place points and right-click to finish.
 3. Right-click a crowd with the **Object Editor** to configure its appearance. To edit a placed **Diffusion Device**, right-click the block with an empty hand.
 4. With the **Copy Tool**, left-click a layout or device to copy its settings and right-click another to paste them.
 5. Open **Map Planner** from **Client Settings** to edit layouts from above. Scroll to zoom, middle-drag to pan, or scroll over the sidebar to see more settings. Use the cutaway slider to work on lower levels.
@@ -21,4 +27,9 @@ This build targets **Minecraft Java Edition 1.20.1** with **Forge 47.3.0**. In m
 
 **Optional integration.** With a compatible version of **Yes Steve Model** installed, available YSM models can be selected from the skin pack picker in the Object Editor.
 
-[Download 0.2.0 for Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r2)
+[Download 0.2.0 for Forge 1.20.1](https://github.com/UQRARA/bustling/releases/tag/v0.2.0-forge-1.20.1-r5)
+
+
+## Districts and sound
+
+Use the District Tool to outline a district with three or more corners. Right-click to close it, then open its panel to set population limits or deploy a squad. Use Alt + scroll with a Sound Field Device to select a channel. Open the note icon in Client Settings to manage all devices on that channel.
