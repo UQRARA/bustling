@@ -61,28 +61,29 @@ final class CrowdEquipmentScreen extends UiScreen {
         int inventorySpace = Math.clamp(panelW - 160, 105, 177);
         cell = Math.clamp(Math.min(rowStride - 5, (panelW - gridX - inventorySpace) / COUNT - 2), 9, 20);
         slotStride = cell + 3;
-        sideX = gridX + COUNT * slotStride + 10;
-        sideW = panelW - sideX - 9;
-        sideY = 31;
+        sideX = gridX + COUNT * slotStride + UiMetrics.GAP;
+        sideW = panelW - sideX - UiMetrics.PAD;
+        sideY = UiMetrics.HEADER_H + UiMetrics.PAD;
         valueStride = Math.clamp((panelH - 82) / COUNT, 14, 21);
-        int inventoryWidth = (sideW - 14) / INVENTORY_COLUMNS;
+        int inventoryWidth = (sideW - UiMetrics.PAD_COMPACT * 2) / INVENTORY_COLUMNS;
         int inventoryHeight = (panelH - inventoryY() - 53) / 5;
         inventoryStride = Math.clamp(Math.min(inventoryWidth, inventoryHeight), 8, 18);
         values.clear();
         restore = clear = null;
         if (view == View.OVERVIEW) return;
-        addRenderableWidget(new UiButton(px(sideX + sideW - 19), py(sideY + 5), 13, 12, "", UiIcons.NAV_LEFT,
+        addRenderableWidget(new UiButton(px(sideX + sideW - UiMetrics.PAD_COMPACT - 13), py(sideY + UiMetrics.GAP_TIGHT), 13, 12, "", UiIcons.NAV_LEFT,
                 UiButton.Style.BUTTON, this::backView).tip(tr("common.back")));
+        int sideBtnY = py(panelH - UiMetrics.PAD - UiMetrics.PAD_COMPACT - UiMetrics.ROW_H_COMPACT);
         if (view == View.RATIOS) {
             for (int i = 0; i < COUNT; i++) {
                 int index = i;
                 values.add(addRenderableWidget(new UiValue(px(sideX + sideW - 53), py(ratioY(i)), 40, 14, 0, 100, 1,
                         () -> percent(index), number -> setPercent(index, (int)number), 0, true)));
             }
-            restore = addRenderableWidget(new UiButton(px(sideX + 7), py(panelH - 28), sideW - 14, 16,
+            restore = addRenderableWidget(new UiButton(px(sideX + UiMetrics.PAD_COMPACT), sideBtnY, sideW - UiMetrics.PAD_COMPACT * 2, UiMetrics.ROW_H_COMPACT,
                     tr(target == null ? "equipment.reset_row" : "equipment.inherit"), -1, UiButton.Style.BUTTON, () -> update(List.of())));
         } else {
-            clear = addRenderableWidget(new UiButton(px(sideX + 7), py(panelH - 28), sideW - 14, 15,
+            clear = addRenderableWidget(new UiButton(px(sideX + UiMetrics.PAD_COMPACT), sideBtnY, sideW - UiMetrics.PAD_COMPACT * 2, UiMetrics.ROW_H_COMPACT,
                     tr("equipment.remove"), -1, UiButton.Style.BUTTON, () -> choose(CrowdLoadouts.EMPTY)));
         }
     }
@@ -137,6 +138,7 @@ final class CrowdEquipmentScreen extends UiScreen {
             layout.teams = List.copyOf(teams);
         }
         CrowdData.save();
+        CrowdPresence.markInteractiveEdit();
         if (JurisdictionZones.isJurisdiction(layout) || parent instanceof JurisdictionScreen) WorldSystem.invalidate();
         refresh();
     }
@@ -247,8 +249,19 @@ final class CrowdEquipmentScreen extends UiScreen {
     }
 
     @Override public boolean keyPressed(int key, int scan, int modifiers) {
-        if (key == GLFW.GLFW_KEY_ESCAPE && view != View.OVERVIEW
-                && !(getFocused() instanceof UiValue value && value.editing())) {
+        boolean typing = getFocused() instanceof UiValue value && value.editing();
+        if (key == GLFW.GLFW_KEY_DELETE && !typing && ready()) {
+            if (view == View.INVENTORY) {
+                choose(CrowdLoadouts.EMPTY);
+                ToolSounds.deleted();
+                return true;
+            } else if (view == View.RATIOS) {
+                update(List.of());
+                ToolSounds.deleted();
+                return true;
+            }
+        }
+        if (key == GLFW.GLFW_KEY_ESCAPE && view != View.OVERVIEW && !typing) {
             backView();
             return true;
         }
@@ -258,7 +271,7 @@ final class CrowdEquipmentScreen extends UiScreen {
     @Override protected void drawContent(GuiGraphics graphics, int mouseX, int mouseY, float tick) {
         boolean editable = ready();
         UiKit.text(graphics, tr("equipment.slots"), px(11), py(28), UiTheme.muted);
-        UiKit.listBox(graphics, px(sideX), py(sideY), sideW, panelH - sideY - 9);
+        UiKit.listBox(graphics, px(sideX), py(sideY), sideW, panelH - sideY - UiMetrics.PAD);
         for (var slot : SLOTS) drawRow(graphics, slot, mouseX, mouseY);
         UiKit.text(graphics, UiKit.ellipsis(font, tr("equipment.grid_tip"), sideX - 15), px(11), py(panelH - 16), UiTheme.muted);
 

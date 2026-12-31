@@ -1,62 +1,88 @@
 package dev.bustling;
 
-import static dev.bustling.Texts.tr;
-
+import dev.bustling.CrowdTeams.CombatRole;
+import dev.bustling.CrowdTeams.Mode;
+import dev.bustling.CrowdTeams.ObjectKey;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Unified Squad Card-Grid Editor (统一编队卡片界面).
- * Shared across Object Editor (EditScreen), District Armed Forces (JurisdictionScreen), and Saved Presets.
- *
- * Layout mirrors a clean 3D character portrait grid:
- *   - Top bar: Squad name, formation mode, copies, size (direct typing + wheel), spacing.
- *   - Center grid: Live 3D rendered unit cards wearing their exact single-person equipment.
- *     Top-right of every card: [Single-Person Gear] button + [近战 -> 远程 -> 逃避] behavior pill.
- *   - Footer: Reuse Object Editor's SkinPack/YSM picker & EditTool world entity picker, Mount, Save/Apply Preset.
+ * Unified 3D card editor for both live squads (layout or district) and saved squad presets.
+ * Clean card selection + double-click equipment + Delete key removal + right-click menus (zero icon/notice overlap).
  */
 final class SquadCardScreen extends UiScreen {
     private static final int CARD_GAP = 6;
-    private static final int LABEL_H = 16;
+    private static final int LABEL_H = 15;
+    private static final long DOUBLE_CLICK_MS = 350L;
 
-    private record UnitCard(int unitIndex, String name, CrowdData.Emitter.MobWeight previewMob,
-                            CrowdTeams.CombatRole role, CrowdLoadouts.Profile equipment, boolean canRemove,
-                            int x, int y, int w, int h, int portraitH,
-                            int equipX, int equipY, int equipSz,
-                            int roleX, int roleY, int roleW, int roleH,
-                            int delX, int delY, int delSz) {}
+    final Screen parent;
+    final CrowdData.Emitter owner;
+    final int teamIndex;
+    final String presetId;
+    final CrowdData.Emitter applyTarget;
+    final Runnable onChanged;
 
-    private final Screen parent;
-    private final CrowdData.Emitter owner;       // non-null in live squad mode
-    private final int teamIndex;                 // >= 0 in live squad mode
-    private final String presetId;               // non-null in preset edit mode
-    private final CrowdData.Emitter applyTarget; // optional target for "Apply Preset" button
-    private final Runnable onChanged;
+    EditBox nameBox;
+    UiButton modeBtn;
+    UiButton mountBtn;
+    UiButton primaryActionBtn;
+    UiValue copiesVal;
+    UiValue sizeVal;
+    UiValue spacingVal;
 
-    private EditBox nameBox;
-    private UiButton modeBtn, mountBtn, primaryActionBtn;
-    private UiValue copiesVal, sizeVal, spacingVal;
-    private boolean syncingName;
-    private boolean nameDirty;
-    private long nameSaveAtMs;
+    boolean syncingName;
+    boolean nameDirty;
+    long nameSaveAtMs;
 
-    private int gridX, gridY, gridW, gridH, scrollOffset, contentHeight;
-    private final List<UnitCard> cards = new ArrayList<>();
-    private final Set<Integer> failedPreviewUnits = new java.util.HashSet<>();
-    private String notice = "";
-    private int noticeColor = 0xff6ee7b7;
-    private long noticeUntilMs;
+    int headerY, headerH;
+    int sideX, sideW;
+    int gridX, gridY, gridW, gridH;
+    int footY;
+    int scrollOffset;
+    int contentHeight;
+
+    int selectedUnit = -1;
+    int lastClickedUnit = -1;
+    long lastClickMs;
+
+    final List<UnitCard> cards = new ArrayList<>();
+    final Set<Integer> failedPreviewUnits = new HashSet<>();
+    final Map<Integer, Long> previewRetryAt = new HashMap<>();
+
+    String notice = "";
+    int noticeColor = 0x62C88E;
+    long noticeUntilMs;
+
+    ContextMenu ctxMenu;
+
+    record ContextAction(String label, int icon, boolean danger, Runnable run) {}
+
+    record ContextMenu(int x, int y, int w, int rowH, List<ContextAction> actions) {
+        int height() { return actions.size() * rowH + 4; }
+    }
+
+    static record UnitCard(
+            int unitIndex, String name, CrowdData.Emitter.MobWeight previewMob,
+            CombatRole role, CrowdLoadouts.Profile equipment, boolean canRemove,
+            int x, int y, int w, int h, int portraitH,
+            int equipX, int equipY, int equipSz,
+            int roleX, int roleY, int roleW, int roleH) {}
 
     private SquadCardScreen(Screen parent, CrowdData.Emitter owner, int teamIndex,
                             String presetId, CrowdData.Emitter applyTarget, Runnable onChanged) {
-        super(tr(presetId != null ? "squad_card.title_preset" : "squad_card.title"));
+        super(Texts.tr(presetId != null ? "squad_card.title_preset" : "squad_card.title"));
         this.parent = parent;
         this.owner = owner;
         this.teamIndex = teamIndex;
@@ -73,830 +99,1001 @@ final class SquadCardScreen extends UiScreen {
         return new SquadCardScreen(parent, null, -1, presetId, applyTarget, onChanged);
     }
 
-    private boolean isPresetMode() { return presetId != null; }
+    boolean isPresetMode() { return this.presetId != null; }
+    boolean hasContextMenu() { return this.ctxMenu != null; }
 
-    private CrowdTeams.Team liveTeam() {
-        if (owner == null) return null;
-        var list = CrowdTeams.of(owner);
-        return teamIndex >= 0 && teamIndex < list.size() ? list.get(teamIndex) : null;
+    CrowdTeams.Team liveTeam() {
+        if (this.owner == null) return null;
+        List<CrowdTeams.Team> list = CrowdTeams.of(this.owner);
+        return this.teamIndex >= 0 && this.teamIndex < list.size() ? list.get(this.teamIndex) : null;
     }
 
-    private SquadPresets.Preset currentPreset() {
-        return presetId == null ? null : SquadPresets.findById(presetId);
+    SquadPresets.Preset currentPreset() {
+        return this.presetId == null ? null : SquadPresets.findById(this.presetId);
     }
 
-    private String currentSquadName() {
-        if (isPresetMode()) {
-            var p = currentPreset();
+    String currentSquadName() {
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
             return p == null ? "" : p.name();
         }
-        var t = liveTeam();
+        CrowdTeams.Team t = this.liveTeam();
         if (t == null) return "";
         if (t.byObject()) {
-            if (t.id() != null && !t.id().isBlank()) return t.id();
-            return tr("team.default_id", CrowdTeams.numberOf(CrowdTeams.of(owner), t));
+            return t.id() != null && !t.id().isBlank()
+                    ? t.id() : Texts.tr("team.default_id", CrowdTeams.numberOf(CrowdTeams.of(this.owner), t));
         }
-        return tr("team.default_id", teamIndex + 1);
+        return Texts.tr("team.default_id", this.teamIndex + 1);
     }
 
-    private CrowdTeams.Mode currentMode() {
-        if (isPresetMode()) {
-            var p = currentPreset();
-            return p == null || p.mode() == null ? CrowdTeams.Mode.COLUMN : p.mode();
+    Mode currentMode() {
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            return p != null && p.mode() != null ? p.mode() : Mode.COLUMN;
         }
-        var t = liveTeam();
-        return t == null || t.mode() == null ? CrowdTeams.Mode.COLUMN : t.mode();
+        CrowdTeams.Team t = this.liveTeam();
+        return t != null && t.mode() != null ? t.mode() : Mode.COLUMN;
     }
 
-    @Override protected Screen parentScreen() { return parent; }
+    @Override protected Screen parentScreen() { return this.parent; }
     @Override protected int nominalWidth() { return 444; }
     @Override protected int nominalHeight() { return 284; }
-    @Override protected int accentColor() { return isPresetMode() ? 0x34D399 : 0xF59E0B; }
+    @Override protected int accentColor() { return this.isPresetMode() ? 0x34D399 : 0xF59E0B; }
     @Override protected int titleIcon() { return UiIcons.STAT_PEOPLE; }
     @Override protected boolean showReset() { return false; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected String backgroundMode() { return "edit"; }
 
     @Override protected String titleText() {
-        String name = currentSquadName();
-        String base = tr(isPresetMode() ? "squad_card.title_preset" : "squad_card.title");
+        String name = this.currentSquadName();
+        String base = Texts.tr(this.isPresetMode() ? "squad_card.title_preset" : "squad_card.title");
         return name.isEmpty() ? base : base + "  ·  " + name;
     }
 
     @Override public void removed() {
-        flushNameEdit();
+        this.flushNameEdit();
         YsmClientModels.releasePreview("squad-card-ysm");
         super.removed();
     }
 
     @Override protected void buildWidgets() {
-        UiRect area = bodyRect;
-        int curY = area.y();
-        int gap = 4;
+        this.ctxMenu = null;
+        UiRect area = this.bodyRect;
+        this.headerY = area.y();
+        this.headerH = 40;
+        this.sideW = Math.min(82, Math.max(58, area.w() / 5));
+        int leftW = area.w() - this.sideW - UiMetrics.GAP;
+        this.sideX = area.x() + leftW + UiMetrics.GAP;
 
-        // Top Row: Name EditBox + Formation Mode + Copies + Size + Spacing (all inline, super clean!)
+        // Top config bar inside left card: Name | Mode | Copies | Size | Spacing (all unified 16px ROW_H_COMPACT)
+        int gap = UiMetrics.GAP_TIGHT;
+        int pad = UiMetrics.PAD_COMPACT;
+        int ctrlH = UiMetrics.ROW_H_COMPACT;
         int modeW = 46;
-        int copiesW = 36;
+        int copW = 36;
         int sizeW = 36;
-        int spacingW = 42;
-        int rightBlock = modeW + copiesW + sizeW + spacingW + gap * 4;
-        int nameW = Math.max(64, area.w() - rightBlock);
+        int spcW = 42;
+        int rightBlock = modeW + copW + sizeW + spcW + gap * 4;
+        int nameW = Math.max(52, leftW - pad * 2 - rightBlock);
+        int ctrlY = this.headerY + 18;
 
-        nameBox = addRenderableWidget(new EditBox(font, area.x(), curY + 1, nameW, 15, Component.literal(tr("team.id"))));
-        nameBox.setMaxLength(CrowdTeams.MAX_ID_LENGTH);
-        syncingName = true;
+        this.nameBox = addRenderableWidget(new DeskInput(this.font, area.x() + pad, ctrlY, nameW, ctrlH,
+                Component.literal(Texts.tr("team.id"))));
+        this.nameBox.setMaxLength(32);
+        this.syncingName = true;
         try {
-            nameBox.setValue(currentSquadName());
+            this.nameBox.setValue(this.currentSquadName());
         } finally {
-            syncingName = false;
+            this.syncingName = false;
         }
-        nameBox.setResponder(v -> {
-            if (syncingName) return;
-            nameDirty = true;
-            nameSaveAtMs = System.currentTimeMillis() + 400L;
-        });
-
-        int rx = area.x() + nameW + gap;
-        modeBtn = addRenderableWidget(new UiButton(rx, curY, modeW, 17,
-                JurisdictionScreen.modeLabelPublic(currentMode()), -1, UiButton.Style.BUTTON, this::cycleMode)
-                .accent(accent).tip(tr("jurisdiction.tip_cycle_mode")));
-        rx += modeW + gap;
-
-        copiesVal = addRenderableWidget(new UiValue(rx, curY + 1, copiesW, 15, 1, CrowdTeams.MAX_COPIES, 1,
-                this::currentCopies, v -> setPopulation((int) Math.round(v), null), 0, true)
-                .tip(tr("team.copies")));
-        rx += copiesW + gap;
-
-        sizeVal = addRenderableWidget(new UiValue(rx, curY + 1, sizeW, 15, 1, CrowdTeams.MAX_MEMBERS, 1,
-                this::currentSize, v -> setPopulation(null, (int) Math.round(v)), 0, true)
-                .tip(tr("jurisdiction.tip_squad_size_input")));
-        rx += sizeW + gap;
-
-        spacingVal = addRenderableWidget(new UiValue(rx, curY + 1, spacingW, 15, CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING, 0.05,
-                this::currentSpacing, this::setSpacing, 2, true)
-                .tip(tr("tool.spacing_tip")));
-
-        curY += 22;
-
-        // Footer bar (1 clean row)
-        int footH = 18;
-        int footY = area.bottom() - footH;
-        gridX = area.x();
-        gridY = curY;
-        gridW = area.w();
-        gridH = Math.max(70, footY - gridY - 5);
-
-        mountBtn = null;
-        primaryActionBtn = null;
-        if (isPresetMode()) {
-            boolean hasTarget = applyTarget != null;
-            int btnCount = hasTarget ? 4 : 3;
-            int bw = (area.w() - gap * (btnCount - 1)) / btnCount;
-            int lastW = area.w() - (bw + gap) * (btnCount - 1);
-            int bx = area.x();
-            addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("squad_card.add_skin_ysm"),
-                    UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, this::openSkinPicker)
-                    .accent(0x34D399).tip(tr("squad_card.add_skin_ysm_tip")));
-            bx += bw + gap;
-            addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("squad_card.add_default"),
-                    UiIcons.STAT_PEOPLE, UiButton.Style.BUTTON, this::addDefaultUnit)
-                    .accent(0x38BDF8).tip(tr("squad_card.add_default_tip")));
-            bx += bw + gap;
-            if (hasTarget) {
-                primaryActionBtn = addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("preset.apply_btn"),
-                        UiIcons.ACT_PLUS, UiButton.Style.BUTTON, this::applyCurrentPresetToTarget)
-                        .accent(0xF59E0B));
-                bx += bw + gap;
+        this.nameBox.setResponder(text -> {
+            if (!this.syncingName) {
+                this.nameDirty = true;
+                this.nameSaveAtMs = System.currentTimeMillis() + 400L;
             }
-            addRenderableWidget(new UiButton(bx, footY, lastW, footH, tr("common.back"),
-                    UiIcons.NAV_LEFT, UiButton.Style.BUTTON, this::onClose));
-        } else {
-            int btnCount = 5;
-            int bw = (area.w() - gap * (btnCount - 1)) / btnCount;
-            int lastW = area.w() - (bw + gap) * (btnCount - 1);
+        });
+        Desk.fieldAt(this.nameBox, area.x() + pad, ctrlY, nameW, ctrlH, true);
+
+        int cx = area.x() + pad + nameW + gap;
+        this.modeBtn = addRenderableWidget(new UiButton(cx, ctrlY, modeW, ctrlH,
+                JurisdictionScreen.modeLabelPublic(this.currentMode()), -1, UiButton.Style.BUTTON, this::cycleMode)
+                .accent(this.accent).tip(Texts.tr("jurisdiction.tip_cycle_mode")));
+        cx += modeW + gap;
+        this.copiesVal = addRenderableWidget(new UiValue(cx, ctrlY, copW, ctrlH, 1.0, 32.0, 1.0,
+                this::currentCopies, v -> this.setPopulation((int) Math.round(v), null), 0, true)
+                .tip(Texts.tr("team.copies")));
+        cx += copW + gap;
+        this.sizeVal = addRenderableWidget(new UiValue(cx, ctrlY, sizeW, ctrlH, 1.0, 16.0, 1.0,
+                this::currentSize, v -> this.setPopulation(null, (int) Math.round(v)), 0, true)
+                .tip(Texts.tr("jurisdiction.tip_squad_size_input")));
+        cx += sizeW + gap;
+        this.spacingVal = addRenderableWidget(new UiValue(cx, ctrlY, spcW, ctrlH, 0.2, 3.0, 0.05,
+                this::currentSpacing, this::setSpacing, 2, true)
+                .tip(Texts.tr("tool.spacing_tip")));
+
+        // Bottom action bar + dedicated status line (NO overlapping bottom floating notices!)
+        int btnH = UiMetrics.ROW_H;
+        int statusH = 12;
+        this.footY = area.bottom() - btnH;
+        int gridBottom = this.footY - statusH - UiMetrics.GAP_TIGHT;
+        this.gridX = area.x();
+        this.gridY = this.headerY + this.headerH + UiMetrics.GAP;
+        this.gridW = area.w();
+        this.gridH = Math.max(64, gridBottom - this.gridY);
+
+        this.mountBtn = null;
+        this.primaryActionBtn = null;
+
+        // D2: "+默认模型" moved into right-click empty-grid menu; keep bottom action bar clean & uncrowded
+        if (this.isPresetMode()) {
+            boolean canApply = this.applyTarget != null;
+            int count = canApply ? 3 : 2;
+            int bw = (area.w() - gap * (count - 1)) / count;
             int bx = area.x();
-            addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("squad_card.add_skin_ysm"),
-                    UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, this::openSkinPicker)
-                    .accent(0x34D399).tip(tr("squad_card.add_skin_ysm_tip")));
+            addRenderableWidget(new UiButton(bx, this.footY, bw, btnH,
+                    Texts.tr("squad_card.add_skin_ysm"), UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, this::openSkinPicker)
+                    .accent(Desk.sea()).tip(Texts.tr("squad_card.add_skin_ysm_tip")));
             bx += bw + gap;
-            addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("squad_card.pick_world"),
-                    UiIcons.ACT_PICK, UiButton.Style.BUTTON, this::beginWorldEntityPick)
-                    .accent(0x38BDF8).tip(tr("squad_card.pick_world_tip")));
+            this.mountBtn = addRenderableWidget(new UiButton(bx, this.footY, canApply ? bw : (area.right() - bx), btnH,
+                    Texts.tr("mount.button"), UiIcons.MODE_WALK, UiButton.Style.BUTTON, this::openMount)
+                    .accent(0xCBB179).tip(Texts.tr("mount.button_tip")));
             bx += bw + gap;
-            mountBtn = addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("mount.button"),
-                    UiIcons.MODE_WALK, UiButton.Style.BUTTON, this::openMount)
-                    .accent(0xCBB179).tip(tr("mount.button_tip")));
+            if (canApply) {
+                this.primaryActionBtn = addRenderableWidget(new UiButton(bx, this.footY, area.right() - bx, btnH,
+                        Texts.tr("preset.apply_btn"), UiIcons.UI_CHECK, UiButton.Style.BUTTON, this::applyCurrentPresetToTarget)
+                        .accent(Desk.brass()));
+            }
+        } else {
+            int count = 4;
+            int bw = (area.w() - gap * (count - 1)) / count;
+            int bx = area.x();
+            addRenderableWidget(new UiButton(bx, this.footY, bw, btnH,
+                    Texts.tr("squad_card.add_skin_ysm"), UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, this::openSkinPicker)
+                    .accent(Desk.sea()).tip(Texts.tr("squad_card.add_skin_ysm_tip")));
             bx += bw + gap;
-            primaryActionBtn = addRenderableWidget(new UiButton(bx, footY, bw, footH, tr("preset.save_short"),
-                    UiIcons.EQUIPMENT, UiButton.Style.BUTTON, this::openSaveAsPreset)
-                    .accent(0x34D399).tip(tr("preset.save_group_tip")));
+            addRenderableWidget(new UiButton(bx, this.footY, bw, btnH,
+                    Texts.tr("squad_card.pick_world"), UiIcons.ACT_PICK, UiButton.Style.BUTTON, this::beginWorldEntityPick)
+                    .accent(Desk.green()).tip(Texts.tr("squad_card.pick_world_tip")));
             bx += bw + gap;
-            addRenderableWidget(new UiButton(bx, footY, lastW, footH, tr("common.back"),
-                    UiIcons.NAV_LEFT, UiButton.Style.BUTTON, this::onClose));
+            this.mountBtn = addRenderableWidget(new UiButton(bx, this.footY, bw, btnH,
+                    Texts.tr("mount.button"), UiIcons.MODE_WALK, UiButton.Style.BUTTON, this::openMount)
+                    .accent(0xCBB179).tip(Texts.tr("mount.button_tip")));
+            bx += bw + gap;
+            this.primaryActionBtn = addRenderableWidget(new UiButton(bx, this.footY, area.right() - bx, btnH,
+                    Texts.tr("preset.save_short"), UiIcons.EQUIPMENT, UiButton.Style.BUTTON, this::openSaveAsPreset)
+                    .accent(Desk.brass()).tip(Texts.tr("preset.save_group_tip")));
         }
 
-        rebuildCards();
+        this.rebuildCards();
     }
 
-    private void showNotice(String msg, int color) {
-        notice = msg == null ? "" : msg;
-        noticeColor = color;
-        noticeUntilMs = System.currentTimeMillis() + 2600L;
+    void showNotice(String text, int color) {
+        this.notice = text == null ? "" : text;
+        this.noticeColor = color;
+        this.noticeUntilMs = System.currentTimeMillis() + 2600L;
     }
 
-    private void notifyChanged() {
-        if (!isPresetMode()) {
+    void notifyChanged() {
+        CrowdPresence.markInteractiveEdit();
+        if (!this.isPresetMode()) {
             CrowdData.save();
             WorldSystem.invalidate();
         }
-        if (onChanged != null) onChanged.run();
+        if (this.onChanged != null) this.onChanged.run();
     }
 
-    private double currentCopies() {
-        if (isPresetMode()) {
-            var p = currentPreset();
-            return p == null ? 1 : p.copies();
+    double currentCopies() {
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            return p == null ? 1.0 : p.copies();
         }
-        var t = liveTeam();
-        return t == null || !t.byObject() ? 1 : t.copiesCount();
+        CrowdTeams.Team t = this.liveTeam();
+        return t != null && t.byObject() ? t.copiesCount() : 1.0;
     }
 
-    private double currentSize() {
-        if (isPresetMode()) {
-            var p = currentPreset();
-            return p == null ? 4 : p.size();
+    double currentSize() {
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            return p == null ? 4.0 : p.size();
         }
-        var t = liveTeam();
-        return t == null ? 1 : (t.byObject() ? t.sizePerCopy() : t.members());
+        CrowdTeams.Team t = this.liveTeam();
+        return t == null ? 1.0 : (t.byObject() ? t.sizePerCopy() : t.members());
     }
 
-    private double currentSpacing() {
-        if (isPresetMode()) {
-            var p = currentPreset();
-            return p != null && p.spacing() != null ? p.spacing() : 1.0;
+    double currentSpacing() {
+        if (!this.isPresetMode()) {
+            CrowdTeams.Team t = this.liveTeam();
+            double base = this.owner == null ? 1.0 : Math.clamp(this.owner.spacing, 0.2, 3.0);
+            return t == null ? base : t.effectiveSpacing(base);
         }
-        var t = liveTeam();
-        double fallback = owner == null ? 1.0 : Math.clamp(owner.spacing, CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING);
-        return t == null ? fallback : t.effectiveSpacing(fallback);
+        SquadPresets.Preset p = this.currentPreset();
+        return p != null && p.spacing() != null ? p.spacing() : 1.0;
     }
 
-    private void flushNameEdit() {
-        if (!nameDirty || nameBox == null) return;
-        nameDirty = false;
-        nameSaveAtMs = 0L;
-        String clean = SquadPresets.cleanName(nameBox.getValue());
+    void flushNameEdit() {
+        if (!this.nameDirty || this.nameBox == null) return;
+        this.nameDirty = false;
+        this.nameSaveAtMs = 0L;
+        String clean = SquadPresets.cleanName(this.nameBox.getValue());
         if (clean.isEmpty()) return;
-        if (isPresetMode()) {
-            var p = currentPreset();
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
             if (p != null && !clean.equals(p.name())) {
-                SquadPresets.saveEdited(new SquadPresets.Preset(
-                        p.id(), clean, p.mode(), p.copies(), p.size(), p.spacing(), p.mobs(), p.equipment(), p.mount()));
-                notifyChanged();
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), clean, p.mode(), p.copies(), p.size(), p.spacing(), p.mobs(), p.equipment(), p.mount()));
+                this.notifyChanged();
             }
-            return;
-        }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        var list = new ArrayList<>(CrowdTeams.of(owner));
-        if (teamIndex < 0 || teamIndex >= list.size()) return;
-        var cur = list.get(teamIndex);
-        if (!cur.byObject()) return;
-        String def = tr("team.default_id", CrowdTeams.numberOf(list, cur));
-        String stored = clean.equals(def) ? null : clean;
-        if (java.util.Objects.equals(stored, cur.id())) return;
-        list.set(teamIndex, cur.withId(stored));
-        if (CrowdTeams.valid(list)) {
-            owner.teams = List.copyOf(list);
-            notifyChanged();
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(this.owner));
+            if (this.teamIndex >= 0 && this.teamIndex < list.size()) {
+                CrowdTeams.Team t = list.get(this.teamIndex);
+                if (t.byObject()) {
+                    String def = Texts.tr("team.default_id", CrowdTeams.numberOf(list, t));
+                    String nextId = clean.equals(def) ? null : clean;
+                    if (!Objects.equals(nextId, t.id())) {
+                        list.set(this.teamIndex, t.withId(nextId));
+                        if (CrowdTeams.valid(list)) {
+                            this.owner.teams = List.copyOf(list);
+                            this.notifyChanged();
+                        }
+                    }
+                }
+            }
         }
     }
 
     private void cycleMode() {
-        CrowdTeams.Mode[] all = CrowdTeams.Mode.values();
-        CrowdTeams.Mode cur = currentMode();
-        CrowdTeams.Mode next = all[(cur.ordinal() + 1) % all.length];
-        if (!isPresetMode() && JurisdictionZones.isJurisdiction(owner) && next == CrowdTeams.Mode.WANDER) {
-            next = CrowdTeams.Mode.COLUMN;
+        Mode[] all = Mode.values();
+        Mode next = all[(this.currentMode().ordinal() + 1) % all.length];
+        if (!this.isPresetMode() && JurisdictionZones.isJurisdiction(this.owner) && next == Mode.WANDER) {
+            next = Mode.COLUMN;
         }
-        if (isPresetMode()) {
-            var p = currentPreset();
-            if (p == null) return;
-            SquadPresets.saveEdited(new SquadPresets.Preset(
-                    p.id(), p.name(), next, p.copies(), p.size(), p.spacing(), p.mobs(), p.equipment(), p.mount()));
-            if (modeBtn != null) modeBtn.setLabel(JurisdictionScreen.modeLabelPublic(next));
-            ToolSounds.step(true);
-            notifyChanged();
-            return;
-        }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        var list = new ArrayList<>(CrowdTeams.of(owner));
-        if (teamIndex < 0 || teamIndex >= list.size()) return;
-        list.set(teamIndex, list.get(teamIndex).withMode(next));
-        if (CrowdTeams.valid(list)) {
-            owner.teams = List.copyOf(list);
-            if (modeBtn != null) modeBtn.setLabel(JurisdictionScreen.modeLabelPublic(next));
-            ToolSounds.step(true);
-            notifyChanged();
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p != null) {
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), next, p.copies(), p.size(), p.spacing(), p.mobs(), p.equipment(), p.mount()));
+                if (this.modeBtn != null) this.modeBtn.setLabel(JurisdictionScreen.modeLabelPublic(next));
+                ToolSounds.step(true);
+                this.notifyChanged();
+            }
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(this.owner));
+            if (this.teamIndex >= 0 && this.teamIndex < list.size()) {
+                list.set(this.teamIndex, list.get(this.teamIndex).withMode(next));
+                if (CrowdTeams.valid(list)) {
+                    this.owner.teams = List.copyOf(list);
+                    if (this.modeBtn != null) this.modeBtn.setLabel(JurisdictionScreen.modeLabelPublic(next));
+                    ToolSounds.step(true);
+                    this.notifyChanged();
+                }
+            }
         }
     }
 
     private void setPopulation(Integer copies, Integer size) {
-        if (isPresetMode()) {
-            var p = currentPreset();
-            if (p == null) return;
-            int c = copies == null ? p.copies() : Math.clamp(copies, 1, CrowdTeams.MAX_COPIES);
-            int s = size == null ? p.size() : Math.clamp(size, 1, CrowdTeams.MAX_MEMBERS);
-            SquadPresets.saveEdited(new SquadPresets.Preset(
-                    p.id(), p.name(), p.mode(), c, s, p.spacing(), p.mobs(), p.equipment(), p.mount()));
-            ToolSounds.step(true);
-            notifyChanged();
-            return;
-        }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        var list = new ArrayList<>(CrowdTeams.of(owner));
-        if (teamIndex < 0 || teamIndex >= list.size()) return;
-        var cur = list.get(teamIndex);
-        CrowdTeams.Team next;
-        if (cur.byObject()) {
-            int c = copies == null ? cur.copiesCount() : Math.clamp(copies, 1, CrowdTeams.MAX_COPIES);
-            int s = size == null ? cur.sizePerCopy() : Math.clamp(size, 1, CrowdTeams.MAX_MEMBERS);
-            next = cur.withPopulation(c, s);
-        } else {
-            int s = size == null ? cur.members() : Math.clamp(size, 1, CrowdTeams.MAX_MEMBERS);
-            next = new CrowdTeams.Team(cur.mode(), s);
-        }
-        list.set(teamIndex, next);
-        if (CrowdTeams.valid(list)) {
-            owner.teams = List.copyOf(list);
-            ToolSounds.step(true);
-            notifyChanged();
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p != null) {
+                int c = copies == null ? p.copies() : Math.clamp(copies, 1, 32);
+                int s = size == null ? p.size() : Math.clamp(size, 1, 16);
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), c, s, p.spacing(), p.mobs(), p.equipment(), p.mount()));
+                ToolSounds.step(true);
+                this.notifyChanged();
+            }
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(this.owner));
+            if (this.teamIndex >= 0 && this.teamIndex < list.size()) {
+                CrowdTeams.Team t = list.get(this.teamIndex);
+                CrowdTeams.Team updated = t.byObject()
+                        ? t.withPopulation(copies == null ? t.copiesCount() : Math.clamp(copies, 1, 32),
+                                size == null ? t.sizePerCopy() : Math.clamp(size, 1, 16))
+                        : new CrowdTeams.Team(t.mode(), size == null ? t.members() : Math.clamp(size, 1, 16));
+                list.set(this.teamIndex, updated);
+                if (CrowdTeams.valid(list)) {
+                    this.owner.teams = List.copyOf(list);
+                    ToolSounds.step(true);
+                    this.notifyChanged();
+                }
+            }
         }
     }
 
-    private void setSpacing(double value) {
-        double clamped = Math.round(Math.clamp(value, CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING) * 100.0) / 100.0;
-        if (isPresetMode()) {
-            var p = currentPreset();
-            if (p == null) return;
-            SquadPresets.saveEdited(new SquadPresets.Preset(
-                    p.id(), p.name(), p.mode(), p.copies(), p.size(), clamped, p.mobs(), p.equipment(), p.mount()));
-            notifyChanged();
-            return;
-        }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        var list = new ArrayList<>(CrowdTeams.of(owner));
-        if (teamIndex < 0 || teamIndex >= list.size()) return;
-        var cur = list.get(teamIndex);
-        if (!cur.byObject()) return;
-        list.set(teamIndex, cur.withSpacing(clamped));
-        if (CrowdTeams.valid(list)) {
-            owner.teams = List.copyOf(list);
-            notifyChanged();
-        }
-    }
-
-    /** Reuses Object Editor's native SkinPackScreen (which includes YsmPackScreen & 3D PackPreview). */
-    private void openSkinPicker() {
-        flushNameEdit();
-        if (minecraft == null) return;
-        ToolSounds.gear();
-        String gid = owner != null ? owner.id : (presetId != null ? presetId : "squad");
-        minecraft.setScreen(new SkinPackScreen(this, gid, this::onPickedModel));
-    }
-
-    private void onPickedModel(String mobId, String displayName) {
-        if (mobId == null || mobId.isBlank()) return;
-        if (isPresetMode()) {
-            var p = currentPreset();
-            if (p == null) return;
-            var mobs = new ArrayList<>(p.mobs());
-            mobs.add(new SquadPresets.MobSpec(mobId, 1.0, "", displayName == null ? "" : displayName,
-                    null, CrowdTeams.CombatRole.MELEE, null));
-            SquadPresets.saveEdited(new SquadPresets.Preset(
-                    p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, p.equipment(), p.mount()));
-            failedPreviewUnits.clear();
-            ToolSounds.commit();
-            notifyChanged();
-            rebuildCards();
-            return;
-        }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        if (JurisdictionZones.applyModelToSquad(owner, teamIndex, mobId, "", displayName, false)) {
-            failedPreviewUnits.clear();
-            ToolSounds.commit();
-            notifyChanged();
-            rebuildCards();
-        }
-    }
-
-    /** Reuses Object Editor's native EditTool crosshair world entity picker! */
-    private void beginWorldEntityPick() {
-        if (isPresetMode() || owner == null || !ClientCrowdStore.planningReady() || minecraft == null) return;
-        flushNameEdit();
-        if (CrowdRoster.isWhiteAppearance(owner)) owner.appearance = "entity";
-        EditTool.selectDiffuser(owner);
-        EditTool.pickTargetId = owner.id;
-        EditTool.groundMode = false;
-        EditTool.selectMode = true;
-        final CrowdData.Emitter targetOwner = owner;
-        final int targetTeamIdx = teamIndex;
-        final Screen returnParent = parent;
-        final Runnable cb = onChanged;
-        ObjectEntries.squadPickHook = (pickedOwner, addedMob) -> {
-            if (pickedOwner != targetOwner || addedMob == null) return;
-            ObjectEntries.squadPickHook = null;
-            EditTool.selectMode = false;
-            var teams = new ArrayList<>(CrowdTeams.of(targetOwner));
-            if (targetTeamIdx >= 0 && targetTeamIdx < teams.size()) {
-                var cur = teams.get(targetTeamIdx);
-                var key = CrowdTeams.ObjectKey.of(addedMob);
-                if (cur.byObject() && !cur.objects().contains(key)) {
-                    var updated = CrowdTeams.addObjects(teams, cur, Set.of(key));
-                    if (CrowdTeams.valid(updated)) {
-                        targetOwner.teams = updated;
+    private void setSpacing(double raw) {
+        double v = Math.round(Math.clamp(raw, 0.2, 3.0) * 100.0) / 100.0;
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p != null) {
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), p.copies(), p.size(), v, p.mobs(), p.equipment(), p.mount()));
+                this.notifyChanged();
+            }
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(this.owner));
+            if (this.teamIndex >= 0 && this.teamIndex < list.size()) {
+                CrowdTeams.Team t = list.get(this.teamIndex);
+                if (t.byObject()) {
+                    list.set(this.teamIndex, t.withSpacing(v));
+                    if (CrowdTeams.valid(list)) {
+                        this.owner.teams = List.copyOf(list);
+                        this.notifyChanged();
                     }
                 }
             }
-            CrowdData.save();
-            WorldSystem.invalidate();
-            if (cb != null) cb.run();
-            Minecraft mc = Minecraft.getInstance();
-            mc.execute(() -> mc.setScreen(SquadCardScreen.forLiveSquad(returnParent, targetOwner, targetTeamIdx, cb)));
+        }
+    }
+
+    private void openSkinPicker() {
+        this.flushNameEdit();
+        if (this.minecraft != null) {
+            ToolSounds.gear();
+            String id = this.owner != null ? this.owner.id : (this.presetId != null ? this.presetId : "squad");
+            this.minecraft.setScreen(new SkinPackScreen(this, id, this::onPickedModel));
+        }
+    }
+
+    private void onPickedModel(String id, String name) {
+        if (id == null || id.isBlank()) return;
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p != null) {
+                List<SquadPresets.MobSpec> mobs = new ArrayList<>(p.mobs());
+                mobs.add(new SquadPresets.MobSpec(id, 1.0, "", name == null ? "" : name, null, CombatRole.MELEE, null));
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, p.equipment(), p.mount()));
+                this.selectedUnit = mobs.size() - 1;
+                this.failedPreviewUnits.clear();
+                ToolSounds.commit();
+                this.notifyChanged();
+                this.rebuildCards();
+            }
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            if (JurisdictionZones.applyModelToSquad(this.owner, this.teamIndex, id, "", name, false)) {
+                CrowdTeams.Team t = this.liveTeam();
+                if (t != null && t.byObject()) this.selectedUnit = Math.max(0, t.objects().size() - 1);
+                this.failedPreviewUnits.clear();
+                ToolSounds.commit();
+                this.notifyChanged();
+                this.rebuildCards();
+            }
+        }
+    }
+
+    private void beginWorldEntityPick() {
+        if (this.isPresetMode() || this.owner == null || !ClientCrowdStore.planningReady() || this.minecraft == null) return;
+        this.flushNameEdit();
+        if (CrowdRoster.isWhiteAppearance(this.owner)) this.owner.appearance = "entity";
+        EditTool.selectDiffuser(this.owner);
+        EditTool.pickTargetId = this.owner.id;
+        EditTool.groundMode = false;
+        EditTool.selectMode = true;
+        CrowdData.Emitter refOwner = this.owner;
+        int refIdx = this.teamIndex;
+        Screen refParent = this.parent;
+        Runnable refChanged = this.onChanged;
+        ObjectEntries.squadPickHook = (em, weight) -> {
+            if (em == refOwner && weight != null) {
+                ObjectEntries.squadPickHook = null;
+                EditTool.selectMode = false;
+                List<CrowdTeams.Team> list = new ArrayList<>(CrowdTeams.of(refOwner));
+                if (refIdx >= 0 && refIdx < list.size()) {
+                    CrowdTeams.Team t = list.get(refIdx);
+                    ObjectKey key = ObjectKey.of(weight);
+                    if (t.byObject() && !t.objects().contains(key)) {
+                        List<CrowdTeams.Team> next = CrowdTeams.addObjects(list, t, Set.of(key));
+                        if (CrowdTeams.valid(next)) refOwner.teams = next;
+                    }
+                }
+                CrowdPresence.markInteractiveEdit();
+                CrowdData.save();
+                WorldSystem.invalidate();
+                if (refChanged != null) refChanged.run();
+                Minecraft mc = Minecraft.getInstance();
+                mc.execute(() -> mc.setScreen(forLiveSquad(refParent, refOwner, refIdx, refChanged)));
+            }
         };
-        ToolHud.notify(tr("squad_card.pick_world_hud"));
-        minecraft.setScreen(null);
+        ToolHud.notify(Texts.tr("squad_card.pick_world_hud"));
+        this.minecraft.setScreen(null);
     }
 
     private void addDefaultUnit() {
-        if (!isPresetMode()) return;
-        var p = currentPreset();
-        if (p == null) return;
-        boolean nextAlex = p.mobs().size() % 2 == 1;
-        onPickedModel(nextAlex ? "bustling:alex" : "bustling:steve", nextAlex ? "Alex" : "Steve");
+        int count = this.cards.size();
+        boolean alex = (count % 2) == 1;
+        this.onPickedModel(alex ? "bustling:alex" : "bustling:steve", alex ? "Alex" : "Steve");
     }
 
     private void openMount() {
-        if (isPresetMode() || owner == null || minecraft == null || !ClientCrowdStore.planningReady()) return;
-        var t = liveTeam();
+        if (this.minecraft == null) return;
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p == null) return;
+            this.flushNameEdit();
+            ToolSounds.gear();
+            this.minecraft.setScreen(CrowdMountScreen.forPreset(this, p.id(), this.currentSquadName(), this::notifyChanged));
+            return;
+        }
+        if (this.owner == null || !ClientCrowdStore.planningReady()) return;
+        CrowdTeams.Team t = this.liveTeam();
         if (t == null) return;
-        flushNameEdit();
+        this.flushNameEdit();
         ToolSounds.gear();
-        minecraft.setScreen(new CrowdMountScreen(this, owner, t, currentSquadName()));
+        this.minecraft.setScreen(new CrowdMountScreen(this, this.owner, t, this.currentSquadName()));
     }
 
     private void openSaveAsPreset() {
-        if (isPresetMode() || owner == null || minecraft == null || !ClientCrowdStore.planningReady()) return;
-        var t = liveTeam();
+        if (this.isPresetMode() || this.owner == null || this.minecraft == null || !ClientCrowdStore.planningReady()) return;
+        CrowdTeams.Team t = this.liveTeam();
         if (t == null) return;
-        flushNameEdit();
+        this.flushNameEdit();
         ToolSounds.gear();
-        minecraft.setScreen(SquadPresetScreen.openSave(this, owner, t, currentSquadName(),
-                () -> showNotice(tr("preset.saved_short"), 0xff6ee7b7)));
+        this.minecraft.setScreen(SquadPresetScreen.openSave(this, this.owner, t, this.currentSquadName(),
+                () -> this.showNotice(Texts.tr("preset.saved_short"), Desk.green())));
     }
 
     private void applyCurrentPresetToTarget() {
-        if (!isPresetMode() || applyTarget == null || !ClientCrowdStore.planningReady()) return;
-        flushNameEdit();
-        var p = currentPreset();
+        if (!this.isPresetMode() || this.applyTarget == null || !ClientCrowdStore.planningReady()) return;
+        this.flushNameEdit();
+        SquadPresets.Preset p = this.currentPreset();
         if (p == null) return;
-        if (SquadPresets.applyTo(p, applyTarget)) {
+        if (SquadPresets.applyTo(p, this.applyTarget)) {
+            CrowdPresence.markInteractiveEdit();
             CrowdData.save();
             WorldSystem.invalidate();
             ToolSounds.commit();
-            if (onChanged != null) onChanged.run();
-            showNotice(tr("preset.applied_district"), 0xff6ee7b7);
-            if (minecraft != null) minecraft.setScreen(parent);
+            if (this.onChanged != null) this.onChanged.run();
+            this.showNotice(Texts.tr("preset.applied_district"), Desk.green());
+            if (this.minecraft != null) this.minecraft.setScreen(this.parent);
         } else {
             ToolSounds.step(false);
-            showNotice(tr("jurisdiction.force_drop_full"), 0xfffda4af);
+            this.showNotice(Texts.tr("jurisdiction.force_drop_full"), Desk.error());
         }
     }
 
     private void openUnitEquipment(UnitCard card) {
-        if (card == null || minecraft == null) return;
-        flushNameEdit();
+        if (card == null || this.minecraft == null) return;
+        this.flushNameEdit();
         ToolSounds.gear();
-        final int uIdx = card.unitIndex;
-        if (isPresetMode()) {
-            minecraft.setScreen(new UnitEquipmentScreen(this, card.name, card.previewMob, "preset:" + presetId + ":" + uIdx,
+        int idx = card.unitIndex();
+        if (this.isPresetMode()) {
+            this.minecraft.setScreen(new UnitEquipmentScreen(this, card.name(), card.previewMob(), "preset:" + this.presetId + ":" + idx,
                     () -> {
-                        var p = currentPreset();
-                        if (p == null || uIdx < 0 || uIdx >= p.mobs().size()) return null;
-                        var m = p.mobs().get(uIdx);
-                        return m.equipment() != null ? m.equipment() : p.equipment();
+                        SquadPresets.Preset p = this.currentPreset();
+                        if (p != null && idx >= 0 && idx < p.mobs().size()) {
+                            SquadPresets.MobSpec m = p.mobs().get(idx);
+                            return m.equipment() != null ? m.equipment() : p.equipment();
+                        }
+                        return null;
                     },
-                    nextProfile -> {
-                        var p = currentPreset();
-                        if (p == null || uIdx < 0 || uIdx >= p.mobs().size()) return;
-                        var mobs = new ArrayList<>(p.mobs());
-                        var old = mobs.get(uIdx);
-                        mobs.set(uIdx, new SquadPresets.MobSpec(old.id(), old.weight(), old.nbt(), old.name(),
-                                old.share(), old.role(), nextProfile));
-                        SquadPresets.saveEdited(new SquadPresets.Preset(
-                                p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, null, p.mount()));
-                        notifyChanged();
+                    profile -> {
+                        SquadPresets.Preset p = this.currentPreset();
+                        if (p != null && idx >= 0 && idx < p.mobs().size()) {
+                            List<SquadPresets.MobSpec> mobs = new ArrayList<>(p.mobs());
+                            CrowdLoadouts.Profile shared = p.equipment();
+                            for (int mi = 0; mi < mobs.size(); mi++) {
+                                SquadPresets.MobSpec cur = mobs.get(mi);
+                                if (mi == idx) {
+                                    mobs.set(mi, new SquadPresets.MobSpec(cur.id(), cur.weight(), cur.nbt(), cur.name(), cur.share(), cur.role(), profile));
+                                } else if (cur.equipment() == null && shared != null) {
+                                    mobs.set(mi, new SquadPresets.MobSpec(cur.id(), cur.weight(), cur.nbt(), cur.name(), cur.share(), cur.role(), shared));
+                                }
+                            }
+                            SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, null, p.mount()));
+                            this.notifyChanged();
+                        }
                     }));
-            return;
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            this.minecraft.setScreen(new UnitEquipmentScreen(this, card.name(), card.previewMob(), this.owner.id + ":" + idx,
+                    () -> {
+                        CrowdTeams.Team t = this.liveTeam();
+                        return t == null ? null : t.effectiveUnitEquipment(idx);
+                    },
+                    profile -> {
+                        if (JurisdictionZones.setSquadUnitEquipment(this.owner, this.teamIndex, idx, profile)) {
+                            this.notifyChanged();
+                        }
+                    }));
         }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        minecraft.setScreen(new UnitEquipmentScreen(this, card.name, card.previewMob, owner.id + ":" + uIdx,
-                () -> {
-                    var t = liveTeam();
-                    return t == null ? null : t.effectiveUnitEquipment(uIdx);
-                },
-                nextProfile -> {
-                    if (JurisdictionZones.setSquadUnitEquipment(owner, teamIndex, uIdx, nextProfile)) {
-                        notifyChanged();
-                    }
-                }));
     }
 
     private void cycleUnitRole(UnitCard card) {
         if (card == null) return;
-        CrowdTeams.CombatRole next = card.role.next(); // Exact requested order: MELEE -> RANGED -> FLEE -> MELEE
-        if (isPresetMode()) {
-            var p = currentPreset();
-            if (p == null || card.unitIndex < 0 || card.unitIndex >= p.mobs().size()) return;
-            var mobs = new ArrayList<>(p.mobs());
-            var old = mobs.get(card.unitIndex);
-            mobs.set(card.unitIndex, new SquadPresets.MobSpec(old.id(), old.weight(), old.nbt(), old.name(),
-                    old.share(), next, old.equipment()));
-            SquadPresets.saveEdited(new SquadPresets.Preset(
-                    p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, p.equipment(), p.mount()));
-            ToolSounds.step(true);
-            notifyChanged();
-            rebuildCards();
-            return;
-        }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        if (JurisdictionZones.setSquadUnitRole(owner, teamIndex, card.unitIndex, next)) {
-            ToolSounds.step(true);
-            notifyChanged();
-            rebuildCards();
+        CombatRole next = card.role().next();
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p != null && card.unitIndex() >= 0 && card.unitIndex() < p.mobs().size()) {
+                List<SquadPresets.MobSpec> mobs = new ArrayList<>(p.mobs());
+                SquadPresets.MobSpec old = mobs.get(card.unitIndex());
+                mobs.set(card.unitIndex(), new SquadPresets.MobSpec(old.id(), old.weight(), old.nbt(), old.name(), old.share(), next, old.equipment()));
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, p.equipment(), p.mount()));
+                ToolSounds.step(true);
+                this.notifyChanged();
+                this.rebuildCards();
+            }
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            if (JurisdictionZones.setSquadUnitRole(this.owner, this.teamIndex, card.unitIndex(), next)) {
+                ToolSounds.step(true);
+                this.notifyChanged();
+                this.rebuildCards();
+            }
         }
     }
 
     private void removeUnit(UnitCard card) {
-        if (card == null || !card.canRemove) return;
-        if (isPresetMode()) {
-            var p = currentPreset();
-            if (p == null || p.mobs().size() <= 1 || card.unitIndex < 0 || card.unitIndex >= p.mobs().size()) return;
-            var mobs = new ArrayList<>(p.mobs());
-            mobs.remove(card.unitIndex);
-            SquadPresets.saveEdited(new SquadPresets.Preset(
-                    p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, p.equipment(), p.mount()));
-            failedPreviewUnits.clear();
-            ToolSounds.deleted();
-            notifyChanged();
-            rebuildCards();
+        if (card == null) return;
+        if (!card.canRemove()) {
+            ToolSounds.step(false);
+            this.showNotice(Texts.tr("squad_card.cannot_remove_last"), Desk.error());
             return;
         }
-        if (owner == null || !ClientCrowdStore.planningReady()) return;
-        if (JurisdictionZones.removeUnitFromSquad(owner, teamIndex, card.unitIndex)) {
-            failedPreviewUnits.clear();
+        int removedIdx = card.unitIndex();
+        boolean removed = false;
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
+            if (p != null && p.mobs().size() > 1 && removedIdx >= 0 && removedIdx < p.mobs().size()) {
+                List<SquadPresets.MobSpec> mobs = new ArrayList<>(p.mobs());
+                mobs.remove(removedIdx);
+                SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), mobs, p.equipment(), p.mount()));
+                removed = true;
+            }
+        } else if (this.owner != null && ClientCrowdStore.planningReady()) {
+            removed = JurisdictionZones.removeUnitFromSquad(this.owner, this.teamIndex, removedIdx);
+        }
+        if (removed) {
+            this.failedPreviewUnits.clear();
             ToolSounds.deleted();
-            notifyChanged();
-            rebuildCards();
+            this.showNotice(Texts.tr("squad_card.unit_removed", card.name()), Desk.error());
+            this.notifyChanged();
+            this.rebuildCards();
+            if (this.cards.isEmpty()) this.selectedUnit = -1;
+            else this.selectedUnit = Math.clamp(removedIdx, 0, this.cards.size() - 1);
         }
     }
 
-    private void rebuildCards() {
-        cards.clear();
-        List<CrowdData.Emitter.MobWeight> unitMobs = new ArrayList<>();
-        List<String> unitNames = new ArrayList<>();
-        List<CrowdTeams.CombatRole> unitRoles = new ArrayList<>();
-        List<CrowdLoadouts.Profile> unitEquips = new ArrayList<>();
+    private UnitCard selectedCard() {
+        for (UnitCard c : this.cards) {
+            if (c.unitIndex() == this.selectedUnit) return c;
+        }
+        return null;
+    }
 
-        if (isPresetMode()) {
-            var p = currentPreset();
+    private UnitCard cardAt(double mx, double my) {
+        if (!Desk.hit(mx, my, this.gridX, this.gridY, this.gridW, this.gridH)) return null;
+        for (UnitCard c : this.cards) {
+            if (Desk.hit(mx, my, c.x(), c.y(), c.w(), c.h())) return c;
+        }
+        return null;
+    }
+
+    private void openCardMenu(UnitCard card, int mx, int my) {
+        List<ContextAction> acts = new ArrayList<>();
+        acts.add(new ContextAction(Texts.tr("squad_card.ctx_equip"), UiIcons.EQUIPMENT, false, () -> this.openUnitEquipment(card)));
+        acts.add(new ContextAction(Texts.tr("squad_card.ctx_role", JurisdictionScreen.combatRoleLabel(card.role().next())),
+                UiIcons.MODE_WALK, false, () -> this.cycleUnitRole(card)));
+        if (card.canRemove()) {
+            acts.add(new ContextAction(Texts.tr("squad_card.ctx_remove"), UiIcons.MODE_DELETE, true, () -> this.removeUnit(card)));
+        }
+        this.showContextMenu(acts, mx, my);
+    }
+
+    private void openEmptyGridMenu(int mx, int my) {
+        List<ContextAction> acts = new ArrayList<>();
+        acts.add(new ContextAction(Texts.tr("squad_card.add_skin_ysm"), UiIcons.APPEARANCE_SKIN, false, this::openSkinPicker));
+        if (!this.isPresetMode()) {
+            acts.add(new ContextAction(Texts.tr("squad_card.pick_world"), UiIcons.ACT_PICK, false, this::beginWorldEntityPick));
+        }
+        acts.add(new ContextAction(Texts.tr("squad_card.add_default"), UiIcons.STAT_PEOPLE, false, this::addDefaultUnit));
+        this.showContextMenu(acts, mx, my);
+    }
+
+    private void showContextMenu(List<ContextAction> acts, int mx, int my) {
+        if (acts.isEmpty()) return;
+        int rowH = 16;
+        int maxW = 92;
+        for (ContextAction a : acts) maxW = Math.max(maxW, Desk.fw(a.label()) + 28);
+        int totalH = acts.size() * rowH + 4;
+        int x = Math.clamp(mx, 4, Math.max(4, this.width - maxW - 4));
+        int y = Math.clamp(my, 4, Math.max(4, this.height - totalH - 4));
+        this.ctxMenu = new ContextMenu(x, y, maxW, rowH, List.copyOf(acts));
+        ToolSounds.step(true);
+    }
+
+    void rebuildCards() {
+        this.cards.clear();
+        List<CrowdData.Emitter.MobWeight> mobs = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        List<CombatRole> roles = new ArrayList<>();
+        List<CrowdLoadouts.Profile> equips = new ArrayList<>();
+
+        if (this.isPresetMode()) {
+            SquadPresets.Preset p = this.currentPreset();
             if (p != null) {
-                for (var spec : p.mobs()) {
-                    var mw = new CrowdData.Emitter.MobWeight(spec.id(), spec.weight(), spec.nbt(), spec.name());
-                    unitMobs.add(mw);
-                    unitNames.add(EditScreen.mobName(mw));
-                    var eq = spec.equipment() != null ? spec.equipment() : p.equipment();
-                    unitEquips.add(eq);
-                    var role = spec.role() != null ? spec.role()
-                            : (CrowdLoadouts.hasRangedMainhand(eq) ? CrowdTeams.CombatRole.RANGED : CrowdTeams.CombatRole.MELEE);
-                    unitRoles.add(role);
+                for (SquadPresets.MobSpec m : p.mobs()) {
+                    String id = m.id() == null || m.id().isBlank() ? "bustling:steve" : m.id();
+                    CrowdData.Emitter.MobWeight mw = new CrowdData.Emitter.MobWeight(id, m.weight(), m.nbt(), m.name());
+                    mobs.add(mw);
+                    names.add(m.name() != null && !m.name().isBlank() ? m.name() : friendlyMobName(mw));
+                    roles.add(m.role() != null ? m.role() : CombatRole.MELEE);
+                    equips.add(m.equipment() != null ? m.equipment() : p.equipment());
                 }
             }
         } else {
-            var t = liveTeam();
-            if (t != null && t.byObject()) {
-                var objs = t.objects();
-                for (int i = 0; i < objs.size(); i++) {
-                    var key = objs.get(i);
-                    var mw = JurisdictionZones.resolveSquadUnit(owner, key);
-                    if (mw == null) mw = new CrowdData.Emitter.MobWeight(key.id(), 1.0, "", "");
-                    unitMobs.add(mw);
-                    unitNames.add(EditScreen.mobName(mw));
-                    var eq = t.effectiveUnitEquipment(i);
-                    unitEquips.add(eq);
-                    unitRoles.add(t.effectiveRole(i, CrowdLoadouts.hasRangedMainhand(eq)));
+            CrowdTeams.Team t = this.liveTeam();
+            if (t != null && this.owner != null) {
+                if (t.byObject()) {
+                    List<ObjectKey> keys = t.objects();
+                    for (int i = 0; i < keys.size(); i++) {
+                        ObjectKey key = keys.get(i);
+                        CrowdData.Emitter.MobWeight mw = findMobWeight(this.owner, key);
+                        if (mw == null) mw = new CrowdData.Emitter.MobWeight(key.id(), 1.0, "", "");
+                        CrowdLoadouts.Profile eq = t.effectiveUnitEquipment(i);
+                        mobs.add(mw);
+                        names.add(friendlyMobName(mw));
+                        roles.add(t.effectiveRole(i, CrowdLoadouts.hasRangedMainhand(eq)));
+                        equips.add(eq);
+                    }
+                } else {
+                    CrowdData.Emitter.MobWeight mw = new CrowdData.Emitter.MobWeight("bustling:steve", 1.0, "", "Steve");
+                    CrowdLoadouts.Profile eq = t.effectiveUnitEquipment(0);
+                    mobs.add(mw);
+                    names.add("Steve");
+                    roles.add(t.effectiveRole(0, CrowdLoadouts.hasRangedMainhand(eq)));
+                    equips.add(eq);
                 }
-            } else if (t != null) {
-                var mw = new CrowdData.Emitter.MobWeight("bustling:steve", 1.0, "", "Steve");
-                unitMobs.add(mw);
-                unitNames.add("Steve");
-                unitEquips.add(t.equipment());
-                unitRoles.add(CrowdLoadouts.hasRangedMainhand(t.equipment()) ? CrowdTeams.CombatRole.RANGED : CrowdTeams.CombatRole.MELEE);
             }
         }
 
-        int count = unitMobs.size();
-        int pad = 6;
-        int innerW = Math.max(80, gridW - pad * 2 - 4);
-        int cols = Math.clamp((innerW + CARD_GAP) / 76, 3, 5);
-        int cardW = Math.max(54, (innerW - (cols - 1) * CARD_GAP) / cols);
-        int portraitH = Math.clamp((int) Math.round(cardW * 1.12), 56, 98);
-        int cardH = portraitH + LABEL_H;
+        int n = mobs.size();
+        if (this.selectedUnit >= n) this.selectedUnit = n - 1;
+        if (this.selectedUnit < 0 && n > 0) this.selectedUnit = 0;
 
-        int totalRows = Math.max(1, (count + cols - 1) / cols);
-        contentHeight = pad * 2 + totalRows * cardH + Math.max(0, totalRows - 1) * CARD_GAP;
-        int maxScroll = Math.max(0, contentHeight - gridH);
-        scrollOffset = Math.clamp(scrollOffset, 0, maxScroll);
+        boolean nonObjLive = !this.isPresetMode() && (this.liveTeam() == null || !this.liveTeam().byObject());
+        if (this.copiesVal != null) this.copiesVal.lock(nonObjLive, Texts.tr("team.copies"));
+        if (this.spacingVal != null) this.spacingVal.lock(nonObjLive, Texts.tr("tool.spacing_tip"));
+        if (this.nameBox != null) this.nameBox.setEditable(!nonObjLive);
 
-        boolean canRemove = count > 1 && (isPresetMode() || (liveTeam() != null && liveTeam().byObject()));
-        int equipSz = 14, roleW = 24, roleH = 12, delSz = 12;
+        int pad = UiMetrics.PAD_COMPACT;
+        int innerW = Math.max(60, this.gridW - pad * 2 - (UiMetrics.SCROLLBAR_W + UiMetrics.SCROLLBAR_GAP));
+        int cols = Math.clamp(innerW / 86, 2, 5);
+        int cardW = Math.max(58, (innerW - CARD_GAP * (cols - 1)) / cols);
+        int cardH = Math.clamp((int) Math.round(cardW * 1.18), 78, 108);
+        int rowsCount = n == 0 ? 0 : (n + cols - 1) / cols;
+        this.contentHeight = Math.max(1, rowsCount * (cardH + CARD_GAP) - CARD_GAP + pad * 2);
+        int maxScroll = Math.max(0, this.contentHeight - this.gridH);
+        this.scrollOffset = Math.clamp(this.scrollOffset, 0, maxScroll);
 
-        for (int i = 0; i < count; i++) {
-            int r = i / cols;
-            int c = i % cols;
-            int cx = gridX + pad + c * (cardW + CARD_GAP);
-            int cy = gridY + pad + r * (cardH + CARD_GAP) - scrollOffset;
-            if (cy + cardH < gridY || cy > gridY + gridH) continue;
+        boolean canRemove = n > 1;
+        int equipSz = 14;
+        int roleH = 12;
 
-            // Top-right corner: Single-person Equipment icon + Combat Behavior pill directly underneath
-            int equipX = cx + cardW - equipSz - 3;
-            int equipY = cy + 3;
-            int roleX = cx + cardW - roleW - 3;
-            int roleY = equipY + equipSz + 2;
-            int delX = cx + 3;
-            int delY = cy + 3;
-
-            cards.add(new UnitCard(i, unitNames.get(i), unitMobs.get(i), unitRoles.get(i), unitEquips.get(i), canRemove,
-                    cx, cy, cardW, cardH, portraitH,
-                    equipX, equipY, equipSz,
-                    roleX, roleY, roleW, roleH,
-                    delX, delY, delSz));
+        for (int i = 0; i < n; i++) {
+            int col = i % cols;
+            int row = i / cols;
+            int cx = this.gridX + pad + col * (cardW + CARD_GAP);
+            int cy = this.gridY + pad + row * (cardH + CARD_GAP) - this.scrollOffset;
+            int portraitH = cardH - LABEL_H;
+            int equipX = cx + cardW - equipSz - UiMetrics.GAP_TIGHT;
+            int equipY = cy + UiMetrics.GAP_TIGHT;
+            CombatRole role = roles.get(i);
+            int roleW = Math.min(cardW - 8, Math.max(24, Desk.fw(JurisdictionScreen.combatRoleLabel(role)) + 6));
+            int roleX = cx + cardW - roleW - UiMetrics.GAP_TIGHT;
+            int roleY = equipY + equipSz + 3;
+            this.cards.add(new UnitCard(i, names.get(i), mobs.get(i), role, equips.get(i), canRemove,
+                    cx, cy, cardW, cardH, portraitH, equipX, equipY, equipSz, roleX, roleY, roleW, roleH));
         }
+    }
 
-        if (mountBtn != null) {
-            var t = liveTeam();
-            mountBtn.setSelected(t != null && t.mount() != null);
+    private static CrowdData.Emitter.MobWeight findMobWeight(CrowdData.Emitter owner, ObjectKey key) {
+        if (owner == null || owner.mobs == null || key == null) return null;
+        for (CrowdData.Emitter.MobWeight w : owner.mobs) {
+            if (w != null && key.equals(ObjectKey.of(w))) return w;
         }
-        if (modeBtn != null) {
-            modeBtn.setLabel(JurisdictionScreen.modeLabelPublic(currentMode()));
+        return null;
+    }
+
+    private static String friendlyMobName(CrowdData.Emitter.MobWeight w) {
+        if (w == null) return "Steve";
+        if (w.name != null && !w.name.isBlank()) return w.name;
+        if (SkinPackFiles.isPackRow(w.id)) {
+            ClientSkinPacks.Listing l = ClientSkinPacks.listing(w.id);
+            if (l != null && l.name() != null && !l.name().isBlank()) return l.name();
         }
+        if (YsmClientModels.isModelRow(w.id)) {
+            for (YsmClientModels.Model m : YsmClientModels.models()) {
+                if (m.listing() != null && w.id.equals(m.listing().rowId())) return m.listing().name();
+            }
+        }
+        String id = w.id == null ? "Steve" : w.id;
+        int colon = id.indexOf(':');
+        return colon >= 0 ? id.substring(colon + 1) : id;
+    }
+
+    static int roleAccentColor(CombatRole role) {
+        if (role == CombatRole.RANGED) return Desk.sea();
+        if (role == CombatRole.FLEE) return Desk.error();
+        return Desk.brass();
     }
 
     @Override public void tick() {
         super.tick();
-        if (isPresetMode() && currentPreset() == null && minecraft != null) {
-            minecraft.setScreen(parent);
+        if (this.isPresetMode() && this.currentPreset() == null && this.minecraft != null) {
+            this.minecraft.setScreen(this.parent);
             return;
         }
-        if (!isPresetMode() && liveTeam() == null && minecraft != null) {
-            minecraft.setScreen(parent);
+        if (!this.isPresetMode() && this.liveTeam() == null && this.minecraft != null) {
+            this.minecraft.setScreen(this.parent);
             return;
         }
-        if (nameDirty && nameSaveAtMs > 0L && System.currentTimeMillis() >= nameSaveAtMs) {
-            flushNameEdit();
+        if (this.nameDirty && this.nameSaveAtMs > 0L && System.currentTimeMillis() >= this.nameSaveAtMs) {
+            this.flushNameEdit();
         }
     }
 
-    @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (nameBox != null && nameBox.isFocused()) {
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE || keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
-                flushNameEdit();
-                nameBox.setFocused(false);
-                setFocused(null);
-                return true;
-            }
-            return nameBox.keyPressed(keyCode, scanCode, modifiers) || true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
-    }
-
-    @Override public boolean mouseScrolled(double x, double y, double dx, double dy) {
-        for (var child : children()) {
-            if (child instanceof UiValue v && v.visible && v.active && v.isMouseOver(x, y)) {
-                if (v.mouseScrolled(x, y, dx, dy)) return true;
-            }
-        }
-        if (x >= gridX && x < gridX + gridW && y >= gridY && y < gridY + gridH) {
-            int maxScroll = Math.max(0, contentHeight - gridH);
-            if (maxScroll > 0) {
-                scrollOffset = Math.clamp(scrollOffset - (int) Math.round(dy * 24), 0, maxScroll);
-                rebuildCards();
-            }
+    @Override public boolean keyPressed(int key, int scan, int modifiers) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && this.ctxMenu != null) {
+            this.ctxMenu = null;
             return true;
         }
-        return super.mouseScrolled(x, y, dx, dy);
+        if (this.nameBox != null && this.nameBox.isFocused()) {
+            if (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                this.flushNameEdit();
+                this.nameBox.setFocused(false);
+                this.setFocused(null);
+                return true;
+            }
+            this.nameBox.keyPressed(key, scan, modifiers);
+            return true;
+        }
+        boolean editingVal = this.getFocused() instanceof UiValue v && v.editing();
+        if (key == GLFW.GLFW_KEY_DELETE && !editingVal) {
+            UnitCard sel = this.selectedCard();
+            if (sel != null) {
+                this.ctxMenu = null;
+                this.removeUnit(sel);
+                return true;
+            }
+        }
+        return super.keyPressed(key, scan, modifiers);
     }
 
-    @Override public boolean mouseClicked(double x, double y, int button) {
-        if (super.mouseClicked(x, y, button)) return true;
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && x >= gridX && x < gridX + gridW && y >= gridY && y < gridY + gridH) {
-            for (var card : cards) {
-                if (x < card.x || x >= card.x + card.w || y < card.y || y >= card.y + card.h) continue;
-                if (x >= card.equipX && x < card.equipX + card.equipSz && y >= card.equipY && y < card.equipY + card.equipSz) {
-                    openUnitEquipment(card);
+    @Override public boolean mouseScrolled(double mx, double my, double dx, double dy) {
+        if (this.ctxMenu != null) {
+            this.ctxMenu = null;
+            return true;
+        }
+        if (dy != 0 && Desk.hit(mx, my, this.gridX, this.gridY, this.gridW, this.gridH)) {
+            int maxScroll = Math.max(0, this.contentHeight - this.gridH);
+            if (maxScroll > 0) {
+                this.scrollOffset = Math.clamp(this.scrollOffset - (int) Math.round(dy * 24.0), 0, maxScroll);
+                this.rebuildCards();
+                return true;
+            }
+        }
+        return super.mouseScrolled(mx, my, dx, dy);
+    }
+
+    @Override public boolean mouseClicked(double mx, double my, int button) {
+        if (this.ctxMenu != null) {
+            ContextMenu menu = this.ctxMenu;
+            this.ctxMenu = null;
+            if (button == 0 && Desk.hit(mx, my, menu.x(), menu.y(), menu.w(), menu.height())) {
+                int idx = (int) Math.floor((my - menu.y() - 2) / menu.rowH());
+                if (idx >= 0 && idx < menu.actions().size()) {
+                    menu.actions().get(idx).run().run();
+                }
+                return true;
+            }
+            if (button == 0) return true;
+        }
+
+        if (button == 0 && this.nameBox != null
+                && Desk.hit(mx, my, this.nameBox.getX() - 5, this.nameBox.getY() - 4, this.nameBox.getWidth() + 10, 17)) {
+            return super.mouseClicked(Math.clamp(mx, this.nameBox.getX(), this.nameBox.getX() + this.nameBox.getWidth() - 1),
+                    this.nameBox.getY() + 4, button);
+        }
+
+        if (super.mouseClicked(mx, my, button)) return true;
+
+        if (Desk.hit(mx, my, this.gridX, this.gridY, this.gridW, this.gridH)) {
+            UnitCard hit = this.cardAt(mx, my);
+            if (button == 1) {
+                this.setFocused(null);
+                if (hit != null) {
+                    this.selectedUnit = hit.unitIndex();
+                    this.openCardMenu(hit, (int) mx, (int) my);
+                } else {
+                    this.openEmptyGridMenu((int) mx, (int) my);
+                }
+                return true;
+            }
+            if (button == 0) {
+                if (hit == null) {
+                    this.selectedUnit = -1;
                     return true;
                 }
-                if (x >= card.roleX && x < card.roleX + card.roleW && y >= card.roleY && y < card.roleY + card.roleH) {
-                    cycleUnitRole(card);
+                this.selectedUnit = hit.unitIndex();
+                if (Desk.hit(mx, my, hit.equipX(), hit.equipY(), hit.equipSz(), hit.equipSz())) {
+                    this.openUnitEquipment(hit);
                     return true;
                 }
-                if (card.canRemove && x >= card.delX && x < card.delX + card.delSz && y >= card.delY && y < card.delY + card.delSz) {
-                    removeUnit(card);
+                if (Desk.hit(mx, my, hit.roleX(), hit.roleY(), hit.roleW(), hit.roleH())) {
+                    this.cycleUnitRole(hit);
                     return true;
                 }
-                // Clicking anywhere else on a card opens its single-person equipment quickly too!
-                openUnitEquipment(card);
+                long now = System.currentTimeMillis();
+                if (this.lastClickedUnit == hit.unitIndex() && now - this.lastClickMs <= DOUBLE_CLICK_MS) {
+                    this.lastClickMs = 0L;
+                    this.openUnitEquipment(hit);
+                    return true;
+                }
+                this.lastClickedUnit = hit.unitIndex();
+                this.lastClickMs = now;
+                ToolSounds.step(true);
                 return true;
             }
         }
         return false;
     }
 
-    @Override protected void drawContent(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        rebuildCards();
-        g.fill(gridX, gridY, gridX + gridW, gridY + gridH, 0xff161a20);
-        g.renderOutline(gridX, gridY, gridW, gridH, 0xff293443);
+    @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
+        // Left header config card
+        int leftW = this.sideX - this.gridX - UiMetrics.GAP;
+        Desk.card(gg, this.gridX, this.headerY, leftW, this.headerH);
+        Desk.input(gg, this.nameBox, UiMetrics.ROW_H_COMPACT);
+        int lblY = this.headerY + 5;
+        PanelSkin.text(gg, Desk.tr("name"), this.nameBox.getX() - 4, lblY, Desk.soft());
+        PanelSkin.textCenter(gg, Desk.tr("mode"), this.modeBtn.getX() + this.modeBtn.getWidth() / 2, lblY, Desk.soft());
+        PanelSkin.textCenter(gg, Desk.tr("copies"), this.copiesVal.getX() + this.copiesVal.getWidth() / 2, lblY, Desk.soft());
+        PanelSkin.textCenter(gg, Desk.tr("per"), this.sizeVal.getX() + this.sizeVal.getWidth() / 2, lblY, Desk.soft());
+        PanelSkin.textCenter(gg, Desk.tr("spacing"), this.spacingVal.getX() + this.spacingVal.getWidth() / 2, lblY, Desk.soft());
 
-        long now = System.currentTimeMillis();
-        String seed = owner != null ? owner.id : ("preset:" + presetId);
+        // Right formation diagram card
+        Desk.card(gg, this.sideX, this.headerY, this.sideW, this.headerH);
+        Desk.diagram(gg, this.sideX + 3, this.headerY + 3, this.sideW - 6, this.headerH - 6,
+                this.currentMode(), (int) Math.round(this.currentSize()), this.currentSpacing(), true);
 
-        g.enableScissor(gridX + 1, gridY + 1, gridX + gridW - 1, gridY + gridH - 1);
-        try {
-            if (cards.isEmpty()) {
-                g.drawCenteredString(font, tr("squad_card.empty"), gridX + gridW / 2, gridY + gridH / 2 - 4, UiTheme.muted);
-            } else {
-                for (var card : cards) {
-                    boolean cardHov = mouseX >= card.x && mouseX < card.x + card.w && mouseY >= card.y && mouseY < card.y + card.h;
-                    int roleOutline = roleBorderColor(card.role, cardHov);
-                    int cardBg = cardHov ? 0xff252b34 : 0xff1d222a;
-                    int portraitBg = cardHov ? 0xff2f3742 : 0xff252c35;
+        // Main card grid container
+        Desk.card(gg, this.gridX, this.gridY, this.gridW, this.gridH);
+        if (this.cards.isEmpty()) {
+            PanelSkin.textCenter(gg, Texts.tr("squad_card.empty"),
+                    this.gridX + this.gridW / 2, this.gridY + this.gridH / 2 - 4, Desk.soft());
+        } else {
+            long now = System.currentTimeMillis();
+            gg.flush();
+            gg.enableScissor(this.gridX + 1, this.gridY + 1, this.gridX + this.gridW - 1, this.gridY + this.gridH - 1);
+            try {
+                for (UnitCard c : this.cards) {
+                    if (c.y() + c.h() < this.gridY || c.y() > this.gridY + this.gridH) continue;
+                    boolean selected = c.unitIndex() == this.selectedUnit;
+                    boolean hovered = this.ctxMenu == null && Desk.hit(mouseX, mouseY, c.x(), c.y(), c.w(), c.h());
+                    int roleCol = roleAccentColor(c.role());
+                    boolean isFlee = c.role() == CombatRole.FLEE;
 
-                    // Outer card frame + portrait backdrop (Image 1 aesthetic)
-                    g.fill(card.x, card.y, card.x + card.w, card.y + card.h, cardBg);
-                    g.fill(card.x + 1, card.y + 1, card.x + card.w - 1, card.y + card.portraitH, portraitBg);
-                    g.renderOutline(card.x, card.y, card.w, card.portraitH + 1, roleOutline);
+                    int cardFill = selected ? UiTheme.mix(Desk.bed(), roleCol, 0.22)
+                            : (hovered ? UiTheme.mix(Desk.bed(), roleCol, 0.12) : Desk.well());
+                    PanelSkin.fill(gg, c.x(), c.y(), c.w(), c.h(), cardFill);
 
-                    // Live 3D Character Portrait WITH currently equipped single-person gear!
-                    if (!failedPreviewUnits.contains(card.unitIndex)) {
-                        int px0 = Math.max(gridX + 1, card.x + 2);
-                        int py0 = Math.max(gridY + 1, card.y + 2);
-                        int px1 = Math.min(gridX + gridW - 1, card.x + card.w - 2);
-                        int py1 = Math.min(gridY + gridH - 1, card.y + card.portraitH - 1);
-                        if (px1 > px0 && py1 > py0) {
-                            g.flush();
-                            try (var clip = UiScissor.push(g, px0, py0, px1 - px0, py1 - py0)) {
-                                float spin = 24f + ((now + card.unitIndex * 900L) % 9000L) * (360f / 9000f);
-                                double cx = card.x + card.w / 2.0;
-                                double floor = card.y + card.portraitH - 5.0;
-                                boolean ok = UnitEquipmentScreen.renderUnitModel(
-                                        g, card.previewMob, seed, "squad-card-ysm", card.unitIndex,
-                                        card.equipment, cx, floor, card.w - 4, card.portraitH - 4, spin, now);
-                                if (!ok) failedPreviewUnits.add(card.unitIndex);
-                            } catch (RuntimeException | LinkageError err) {
-                                failedPreviewUnits.add(card.unitIndex);
-                            }
-                        }
+                    // Top accent strip (FLEE always prominently red; selected extra crisp border)
+                    int borderCol = selected ? (isFlee ? Desk.error() : Desk.brass())
+                            : (isFlee ? UiTheme.mix(Desk.rim(), Desk.error(), hovered ? 0.95 : 0.72)
+                            : (hovered ? roleCol : Desk.rim()));
+                    PanelSkin.edge(gg, c.x(), c.y(), c.w(), c.h(), borderCol);
+                    if (selected || isFlee) {
+                        PanelSkin.fill(gg, c.x() + 1, c.y() + 1, c.w() - 2, selected ? 2 : 1, isFlee ? Desk.error() : Desk.brass());
+                    }
+
+                    // 3D portrait centered slightly left so top-right badges never obscure the face
+                    int pW = Math.max(26, c.w() - 10);
+                    int pH = Math.max(28, c.portraitH() - 4);
+                    int pX = c.x() + 2;
+                    int pY = c.y() + 3;
+                    boolean allowRetry = this.previewRetryAt.getOrDefault(c.unitIndex(), 0L) <= now;
+                    boolean shown = FieldPreview.show(gg, c.previewMob(),
+                            (this.isPresetMode() ? "preset:" + this.presetId : this.owner.id) + ":" + c.unitIndex(),
+                            "squad-card-ysm", c.unitIndex(), c.equipment(),
+                            pX, pY, pW, pH, mouseX, mouseY, now, allowRetry, 0.92f);
+                    if (!shown && allowRetry) {
+                        this.previewRetryAt.put(c.unitIndex(), now + 1500L);
+                    }
+
+                    // Top-right Equipment button badge (14x14)
+                    boolean eqHov = hovered && Desk.hit(mouseX, mouseY, c.equipX(), c.equipY(), c.equipSz(), c.equipSz());
+                    ItemStack mainItem = bestPreviewEquip(c.equipment());
+                    PanelSkin.fill(gg, c.equipX(), c.equipY(), c.equipSz(), c.equipSz(),
+                            eqHov ? UiTheme.mix(Desk.bed(), Desk.brass(), 0.35) : Desk.bed());
+                    PanelSkin.edge(gg, c.equipX(), c.equipY(), c.equipSz(), c.equipSz(),
+                            eqHov ? Desk.brass() : (!mainItem.isEmpty() ? Desk.sea() : Desk.rim()));
+                    if (!mainItem.isEmpty()) {
+                        UnitEquipmentScreen.drawScaledItem(gg, mainItem, c.equipX() + 1, c.equipY() + 1, c.equipSz() - 2);
                     } else {
-                        g.drawCenteredString(font, tr("edit.no_preview"), card.x + card.w / 2, card.y + card.portraitH / 2 - 4, UiTheme.dim);
+                        PanelSkin.glyph(gg, UiIcons.EQUIPMENT, c.equipX() + 2, c.equipY() + 2, 10, 0);
                     }
 
-                    // Top-Right #1: Single-Person Equipment icon button (lit gold when equipped)
-                    boolean hasGear = CrowdLoadouts.hasAnyItem(card.equipment);
-                    boolean eqHov = mouseX >= card.equipX && mouseX < card.equipX + card.equipSz
-                            && mouseY >= card.equipY && mouseY < card.equipY + card.equipSz;
-                    int eqBg = eqHov ? 0xe83b4f68 : hasGear ? 0xd83d2c12 : 0xc8141c26;
-                    g.fill(card.equipX, card.equipY, card.equipX + card.equipSz, card.equipY + card.equipSz, eqBg);
-                    g.renderOutline(card.equipX, card.equipY, card.equipSz, card.equipSz, hasGear ? 0xfff59e0b : 0xff475569);
-                    UiKit.icon(g, UiIcons.EQUIPMENT, card.equipX + 1, card.equipY + 1, hasGear ? 0xfde68a : 0x94a3b8);
+                    // Top-right Role pill directly below Equip icon (never overlaps face or feet)
+                    boolean roleHov = hovered && Desk.hit(mouseX, mouseY, c.roleX(), c.roleY(), c.roleW(), c.roleH());
+                    String roleTxt = JurisdictionScreen.combatRoleLabel(c.role());
+                    int pillBg = roleHov ? UiTheme.mix(Desk.bed(), roleCol, 0.42) : UiTheme.mix(Desk.bed(), roleCol, 0.24);
+                    PanelSkin.fill(gg, c.roleX(), c.roleY(), c.roleW(), c.roleH(), pillBg);
+                    PanelSkin.edge(gg, c.roleX(), c.roleY(), c.roleW(), c.roleH(), roleCol);
+                    PanelSkin.textCenter(gg, Desk.cut(roleTxt, c.roleW() - 2),
+                            c.roleX() + c.roleW() / 2, c.roleY() + 2, roleHov ? 0xFFFFFF : roleCol);
 
-                    // Top-Right #2: Per-Unit Behavior badge (近战 -> 远程 -> 逃避)
-                    boolean roleHov = mouseX >= card.roleX && mouseX < card.roleX + card.roleW
-                            && mouseY >= card.roleY && mouseY < card.roleY + card.roleH;
-                    g.fill(card.roleX, card.roleY, card.roleX + card.roleW, card.roleY + card.roleH,
-                            JurisdictionScreen.combatRoleBg(card.role, roleHov));
-                    String rLbl = JurisdictionScreen.combatRoleLabel(card.role);
-                    g.drawString(font, rLbl, card.roleX + (card.roleW - font.width(rLbl)) / 2, card.roleY + 2,
-                            JurisdictionScreen.combatRoleFg(card.role), false);
-
-                    // Top-Left (hover only): Remove unit button
-                    if (card.canRemove && cardHov) {
-                        boolean delHov = mouseX >= card.delX && mouseX < card.delX + card.delSz
-                                && mouseY >= card.delY && mouseY < card.delY + card.delSz;
-                        g.fill(card.delX, card.delY, card.delX + card.delSz, card.delY + card.delSz,
-                                delHov ? 0xe87f1d1d : 0xc01e1b22);
-                        g.drawString(font, "×", card.delX + (card.delSz - font.width("×")) / 2, card.delY + 2, 0xfffca5a5, false);
-                    }
-
-                    // Bottom centered unit name strip (Image 1 style)
-                    String label = UiKit.ellipsis(font, card.name, card.w - 6);
-                    int nameColor = cardHov ? 0xfffef08a : 0xffe2e8f0;
-                    g.drawString(font, label, card.x + (card.w - font.width(label)) / 2,
-                            card.y + card.portraitH + (LABEL_H - 8) / 2, nameColor, false);
+                    // Bottom name strip
+                    int nameY = c.y() + c.portraitH();
+                    PanelSkin.fill(gg, c.x() + 1, nameY, c.w() - 2, LABEL_H - 1, Desk.bed());
+                    PanelSkin.fill(gg, c.x() + 1, nameY, c.w() - 2, 1, Desk.rim());
+                    PanelSkin.textCenter(gg, Desk.cut(c.name(), c.w() - 6),
+                            c.x() + c.w() / 2, nameY + 4, selected ? Desk.ink() : UiTheme.text);
                 }
+            } finally {
+                gg.disableScissor();
+            }
+            Desk.scroll(gg, this.gridX + this.gridW - 4, this.gridY + 4, this.gridH - 8, this.contentHeight, this.scrollOffset);
+        }
+
+        // Dedicated non-overlapping status strip between card grid and footer buttons
+        int statusY = this.gridY + this.gridH + 3;
+        boolean hasNotice = !this.notice.isBlank() && System.currentTimeMillis() < this.noticeUntilMs;
+        String statusText = hasNotice ? this.notice : Texts.tr("squad_card.status_hint");
+        int statusCol = hasNotice ? this.noticeColor : Desk.soft();
+        PanelSkin.text(gg, Desk.cut(statusText, this.gridW - 60), this.gridX + 2, statusY, statusCol);
+        String countTxt = this.cards.size() + " " + Desk.tr("roster_types");
+        PanelSkin.textRight(gg, countTxt, this.gridX + this.gridW - 2, statusY, Desk.soft());
+    }
+
+    @Override protected void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
+        if (this.ctxMenu == null) return;
+        ContextMenu m = this.ctxMenu;
+        gg.flush();
+        gg.pose().pushPose();
+        try {
+            gg.pose().translate(0.0f, 0.0f, 380.0f);
+            PanelSkin.fill(gg, m.x() + 2, m.y() + 3, m.w(), m.height(), 0x101C25);
+            Desk.card(gg, m.x(), m.y(), m.w(), m.height());
+            for (int i = 0; i < m.actions().size(); i++) {
+                ContextAction act = m.actions().get(i);
+                int ry = m.y() + 2 + i * m.rowH();
+                boolean hov = Desk.hit(mouseX, mouseY, m.x() + 2, ry, m.w() - 4, m.rowH());
+                if (hov) {
+                    PanelSkin.fill(gg, m.x() + 2, ry, m.w() - 4, m.rowH(),
+                            UiTheme.mix(Desk.bed(), act.danger() ? Desk.error() : Desk.sea(), 0.24));
+                }
+                if (act.danger() && i > 0) {
+                    PanelSkin.fill(gg, m.x() + 4, ry, m.w() - 8, 1, Desk.rim());
+                }
+                if (act.icon() >= 0) {
+                    PanelSkin.glyph(gg, act.icon(), m.x() + 5, ry + 2, 12, 0);
+                }
+                PanelSkin.text(gg, Desk.cut(act.label(), m.w() - 24),
+                        m.x() + 20, ry + 4, act.danger() ? Desk.error() : Desk.ink());
             }
         } finally {
-            g.disableScissor();
-        }
-
-        // Scrollbar
-        int maxScroll = Math.max(0, contentHeight - gridH);
-        if (maxScroll > 0) {
-            int trackH = Math.max(12, gridH - 4);
-            int thumbH = Math.max(18, (int) ((long) trackH * gridH / Math.max(1, contentHeight)));
-            int thumbY = gridY + 2 + (int) ((long) (trackH - thumbH) * scrollOffset / maxScroll);
-            g.fill(gridX + gridW - 3, thumbY, gridX + gridW - 1, thumbY + thumbH, 0xaa000000 | accent);
-        }
-
-        if (!notice.isEmpty() && System.currentTimeMillis() < noticeUntilMs) {
-            int nw = font.width(notice);
-            int nx = gridX + (gridW - nw) / 2;
-            int ny = gridY + gridH - 16;
-            g.fill(nx - 6, ny - 2, nx + nw + 6, ny + 11, 0xe8101a26);
-            g.drawString(font, notice, nx, ny + 1, noticeColor, false);
+            gg.pose().popPose();
         }
     }
 
-    private static int roleBorderColor(CrowdTeams.CombatRole role, boolean hovered) {
-        if (hovered) return 0xfffbbf24;
-        if (role == CrowdTeams.CombatRole.RANGED) return 0xff3b82f6;
-        if (role == CrowdTeams.CombatRole.FLEE) return 0xff9333ea;
-        return 0xff64748b;
-    }
-
-    @Override protected void drawTooltips(GuiGraphics g, int mouseX, int mouseY) {
-        if (mouseX >= gridX && mouseX < gridX + gridW && mouseY >= gridY && mouseY < gridY + gridH) {
-            for (var card : cards) {
-                if (mouseX < card.x || mouseX >= card.x + card.w || mouseY < card.y || mouseY >= card.y + card.h) continue;
-                if (mouseX >= card.equipX && mouseX < card.equipX + card.equipSz
-                        && mouseY >= card.equipY && mouseY < card.equipY + card.equipSz) {
-                    UiKit.tooltip(g, tr("squad_card.equip_tip"), mouseX, mouseY);
-                    return;
-                }
-                if (mouseX >= card.roleX && mouseX < card.roleX + card.roleW
-                        && mouseY >= card.roleY && mouseY < card.roleY + card.roleH) {
-                    String tip = switch (card.role) {
-                        case MELEE -> tr("combat_role.melee_tip");
-                        case RANGED -> tr("combat_role.ranged_tip");
-                        case FLEE -> tr("combat_role.flee_tip");
-                    };
-                    UiKit.tooltip(g, tip, mouseX, mouseY);
-                    return;
-                }
-                if (card.canRemove && mouseX >= card.delX && mouseX < card.delX + card.delSz
-                        && mouseY >= card.delY && mouseY < card.delY + card.delSz) {
-                    UiKit.tooltip(g, tr("jurisdiction.tip_remove_unit"), mouseX, mouseY);
-                    return;
-                }
+    @Override protected void drawTooltips(GuiGraphics gg, int mouseX, int mouseY) {
+        if (this.ctxMenu != null) return;
+        UnitCard hit = this.cardAt(mouseX, mouseY);
+        if (hit != null) {
+            if (Desk.hit(mouseX, mouseY, hit.equipX(), hit.equipY(), hit.equipSz(), hit.equipSz())) {
+                UiKit.tooltip(gg, Texts.tr("squad_card.tip_equip"), mouseX, mouseY);
+                return;
+            }
+            if (Desk.hit(mouseX, mouseY, hit.roleX(), hit.roleY(), hit.roleW(), hit.roleH())) {
+                UiKit.tooltip(gg, Texts.tr("squad_card.tip_role"), mouseX, mouseY);
+                return;
             }
         }
-        super.drawTooltips(g, mouseX, mouseY);
+        super.drawTooltips(gg, mouseX, mouseY);
+    }
+
+    private static ItemStack bestPreviewEquip(CrowdLoadouts.Profile profile) {
+        if (profile == null) return ItemStack.EMPTY;
+        for (CrowdLoadouts.Slot slot : new CrowdLoadouts.Slot[]{
+                CrowdLoadouts.Slot.MAINHAND, CrowdLoadouts.Slot.OFFHAND,
+                CrowdLoadouts.Slot.HEAD, CrowdLoadouts.Slot.CHEST}) {
+            CrowdLoadouts.Choice ch = CrowdLoadouts.singleChoice(profile, slot);
+            if (ch != null) {
+                ItemStack stack = CrowdEquipmentRender.item(ch);
+                if (stack != null && !stack.isEmpty()) return stack;
+            }
+        }
+        return ItemStack.EMPTY;
     }
 }

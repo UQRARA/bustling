@@ -30,7 +30,9 @@ final class CrowdEdits {
     static JsonObject value(CrowdData.Emitter emitter) {
         if (emitter == null) return null;
         JsonObject value = GSON.toJsonTree(emitter).getAsJsonObject();
-        if (DiffuserData.isDiffuser(emitter)) value.remove("enabled");
+        if (DiffuserData.isDiffuser(emitter) || SoundDeviceData.isSoundDevice(emitter)) {
+            value.remove("enabled");
+        }
         return value;
     }
 
@@ -50,7 +52,9 @@ final class CrowdEdits {
 
     static boolean valid(CrowdData.Emitter emitter) {
         if (emitter == null || !validKey(key(emitter)) || !point(emitter.a) || !point(emitter.b)) return false;
+        if (!DensityMath.valid(emitter)) return false;
         if (!PathBranches.valid(emitter)) return false;
+        if (SoundDeviceData.isSoundDevice(emitter)) return SoundDeviceData.valid(emitter);
         if (InfoPoints.isPoint(emitter)) return emitter.equipment == null && InfoPoints.valid(emitter);
         if (NodeGeometry.openBoundary(emitter) && !"region".equals(emitter.type)) return false;
         if (NodeGeometry.inverted(emitter) && (!"region".equals(emitter.type) || NodeGeometry.openBoundary(emitter) || emitter.count != 0)) return false;
@@ -58,7 +62,8 @@ final class CrowdEdits {
         if (DiffuserData.isDiffuser(emitter)) {
             if (!DiffuserData.valid(emitter)) return false;
         } else {
-            if (emitter.id.startsWith("diffuser:") || !(emitter.isLine() || "region".equals(emitter.type))) return false;
+            if (emitter.id.startsWith("diffuser:") || emitter.id.startsWith("sound:")
+                    || !(emitter.isLine() || "region".equals(emitter.type))) return false;
             if (emitter.isLine() && (emitter.path == null || emitter.path.size() > 1024
                     || emitter.path.stream().anyMatch(p -> !point(p)))) return false;
             boolean open = NodeGeometry.openBoundary(emitter);
@@ -69,7 +74,8 @@ final class CrowdEdits {
                     || !(open ? PlannerTopology.simpleChain(emitter.polygon) : CrowdBounds.validPolygon(emitter.polygon)))) return false;
             if (emitter.count < 0 || emitter.count > 20_000) return false;
         }
-        return CrowdLoadouts.valid(emitter.equipment) && CrowdTeams.valid(emitter) && NodeGeometry.valid(emitter) && Double.isFinite(emitter.width) && Double.isFinite(emitter.size)
+        return CrowdLoadouts.valid(emitter.equipment) && CrowdTeams.valid(emitter) && NodeGeometry.valid(emitter)
+                && Double.isFinite(emitter.width) && Double.isFinite(emitter.size)
                 && Double.isFinite(emitter.speed) && CrowdSpeed.valid(emitter) && Double.isFinite(emitter.spread)
                 && Double.isFinite(emitter.spacing) && Double.isFinite(emitter.alpha)
                 && Double.isFinite(emitter.maxDist) && Double.isFinite(emitter.stepHeight)

@@ -29,7 +29,6 @@ public final class ToolNames {
         }
     }
 
-
     private static final int SUMMARY_COLOR = 0xC9974C;
     private static final int HIGHLIGHT_COLOR = 0xF1DD79;
 
@@ -39,7 +38,8 @@ public final class ToolNames {
         if (kind == null) return;
 
         var lines = event.getToolTip();
-        String hintPrefix = kind == ToolItems.Kind.DEVICE ? "block.minecraft.spawner.desc" : null;
+        String hintPrefix = (kind == ToolItems.Kind.DEVICE || kind == ToolItems.Kind.SOUND_DEVICE)
+                ? "block.minecraft.spawner.desc" : null;
         if (hintPrefix != null) {
             for (int i = lines.size() - 1; i > 0; i--) {
                 if (!carrierHint(lines.get(i), hintPrefix)) continue;
@@ -72,6 +72,7 @@ public final class ToolNames {
             case COPY -> new String[]{"left", "right", "undo"};
             case SETTINGS -> new String[]{"left", "right"};
             case DEVICE -> new String[]{"place", "right"};
+            case SOUND_DEVICE -> new String[]{"place", "right"};
             case POINT -> new String[]{"switch", "left", "right", "point_move", "point_yaw"};
             case DISTRICT -> new String[]{"switch", "left", "right", "undo"};
         };
@@ -114,6 +115,7 @@ public final class ToolNames {
             case COPY -> 0xE3B681;
             case SETTINGS -> 0x98BBE5;
             case DEVICE -> 0xD49CF1;
+            case SOUND_DEVICE -> 0x45D6C8;
             case POINT -> 0x8BD8A5;
             case DISTRICT -> DistrictTool.accentColor();
         };

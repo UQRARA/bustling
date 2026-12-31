@@ -6,6 +6,9 @@
   "plugin": "dev.bustling.BustlingMixinPlugin",
   "client": [
     "IrisShadowRendererMixin",
+    "IrisHeldLightMixin",
+    "DynamicLightLevelRendererMixin",
+    "DynamicLightEntityRendererMixin",
     "CrowdCameraRangeMixin",
     "CrowdUmbrellaPoseMixin",
     "VoxyOpaqueDepthMixin",
@@ -18,7 +21,8 @@
     "NodeAttackMixin",
     "EditorMouseMixin",
     "EditorKeyboardMixin",
-    "ClientExplosionMixin"
+    "ClientExplosionMixin",
+    "PostShaderOverlayMixin"
   ],
   "injectors": {
     "defaultRequire": 0
@@ -28,6 +32,8 @@
     "DeviceLifecycleMixin",
     "DeviceSpawnerMixin",
     "DeviceRedstoneMixin",
+    "DeviceShapeMixin",
+    "DeviceViewBlockMixin",
     "StructureBlockLayoutsMixin",
     "StructureTemplateIdMixin",
     "StructureTemplatePlacementMixin",

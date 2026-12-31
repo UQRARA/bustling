@@ -10,6 +10,7 @@ import java.util.WeakHashMap;
 /** Formation population and appearance selection share the same fixed actor index ranges. */
 final class CrowdRoster {
     static volatile java.util.function.Predicate<String> clientCompatDisabled = id -> false;
+    static volatile java.util.function.BiPredicate<CrowdData.Emitter, Integer> clientMountDeadCheck = (row, idx) -> false;
     record TeamRange(CrowdTeams.Team team, int first, int end, Choices models) {}
     private record Plan(long revision, List<CrowdTeams.Team> sourceTeams, String sourceTarget, int sourceCount,
                         List<TeamRange> teams, int groupCount, int formationCount, Choices regular) {}
@@ -72,17 +73,18 @@ final class CrowdRoster {
 
     private static Plan planDistrictArmedSpawn(CrowdData.Emitter spawnPoint, long revision,
                                                Map<CrowdData.Emitter, Plan> map) {
+        var previous = map.get(spawnPoint);
+        int spawnMult = Math.max(1, InfoPoints.spawnCount(spawnPoint));
+        if (previous != null && previous.revision == revision
+                && java.util.Objects.equals(previous.sourceTarget, spawnPoint.spawnTarget)
+                && previous.sourceCount == spawnMult) {
+            return previous;
+        }
         var rows = PathBranches.activeEmitters();
         CrowdData.Emitter district = JurisdictionZones.districtArmedDistrict(rows, spawnPoint);
         CrowdTeams.Team team = district == null ? null : JurisdictionZones.districtArmedTeam(rows, spawnPoint);
         if (district == null || team == null) return null;
-        int copies = Math.max(1, InfoPoints.spawnCount(spawnPoint)) * (team.byObject() ? team.copiesCount() : 1);
-        var previous = map.get(spawnPoint);
-        if (previous != null && previous.revision == revision && previous.sourceTeams == district.teams
-                && java.util.Objects.equals(previous.sourceTarget, spawnPoint.spawnTarget)
-                && previous.sourceCount == copies) {
-            return previous;
-        }
+        int copies = spawnMult * (team.byObject() ? team.copiesCount() : 1);
         var choices = new Choices();
         if (team.byObject()) {
             var models = new HashMap<CrowdTeams.ObjectKey, CrowdData.Emitter.MobWeight>();
@@ -108,14 +110,14 @@ final class CrowdRoster {
         int total = scaled.byObject() ? scaled.copiesCount() * scaled.sizePerCopy() : scaled.members();
         int formationCount = scaled.mode() == CrowdTeams.Mode.WANDER ? 0 : total;
         var range = new TeamRange(scaled, 0, total, choices);
-        var result = new Plan(revision, district.teams, spawnPoint.spawnTarget, copies,
+        var result = new Plan(revision, district.teams, spawnPoint.spawnTarget, spawnMult,
                 List.of(range), total, formationCount, choices);
         map.put(spawnPoint, result);
         return result;
     }
 
     private static Plan plan(CrowdData.Emitter row) {
-        if (row == null) return null;
+        if (row == null || SoundDeviceData.isSoundDevice(row)) return null;
         long revision = PathBranches.activeRevision();
         var map = PathBranches.inServerScope() ? serverCache : cache;
         if (InfoPoints.isPoint(row)) {
@@ -159,7 +161,6 @@ final class CrowdRoster {
             }
             for (var model : available) if (!grouped.contains(model)) regular.add(model, model.weight);
         }
-        // Formation indices come first so ambient population changes can trim the tail without touching teams.
         int ordinaryLeft = groupCount == 0 || !regular.models.isEmpty() ? PathBranches.population(row) : 0;
         for (var team : CrowdTeams.of(row)) {
             if (team.byObject() || team.mode() == CrowdTeams.Mode.WANDER || ordinaryLeft == 0) continue;
@@ -180,13 +181,23 @@ final class CrowdRoster {
         return result;
     }
 
+    static boolean hasAnyMount(CrowdData.Emitter row) {
+        var plan = plan(row);
+        if (plan == null) return false;
+        for (int i = 0, n = plan.teams.size(); i < n; i++) {
+            var m = plan.teams.get(i).team.mount();
+            if (m != null && m.valid()) return true;
+        }
+        return false;
+    }
+
     static List<TeamRange> teams(CrowdData.Emitter row) {
         var plan = plan(row);
         return plan == null ? List.of() : plan.teams;
     }
 
     static int rawRequested(CrowdData.Emitter row) {
-        if (row == null || NodeGeometry.inverted(row) || JurisdictionZones.isJurisdiction(row)) return 0;
+        if (row == null || SoundDeviceData.isSoundDevice(row) || NodeGeometry.inverted(row) || JurisdictionZones.isJurisdiction(row)) return 0;
         var plan = plan(row);
         if (plan == null || plan.groupCount == 0) return PathBranches.population(row);
         return Math.min(20_000, plan.groupCount + (plan.regular.models.isEmpty() ? 0 : PathBranches.population(row)));
@@ -198,7 +209,7 @@ final class CrowdRoster {
     }
 
     static int requested(CrowdData.Emitter row) {
-        if (row == null || NodeGeometry.inverted(row) || JurisdictionZones.isJurisdiction(row)) return 0;
+        if (row == null || SoundDeviceData.isSoundDevice(row) || NodeGeometry.inverted(row) || JurisdictionZones.isJurisdiction(row)) return 0;
         if (InfoPoints.isPoint(row)) {
             if (JurisdictionZones.isDistrictArmedSpawn(row)) {
                 var plan = plan(row);
@@ -243,13 +254,15 @@ final class CrowdRoster {
     }
 
     static CrowdTeams.Mount mount(CrowdData.Emitter row, int index) {
+        if (row != null && !PathBranches.inServerScope() && clientMountDeadCheck.test(row, index)) {
+            return null;
+        }
         for (var range : teams(row)) {
             if (index >= range.first && index < range.end) return range.team.mount();
         }
         return null;
     }
 
-    /** Returns the explicit per-unit combat role configured for this actor index, or null for automatic. */
     static CrowdTeams.CombatRole combatRole(CrowdData.Emitter row, int index) {
         var plan = plan(row);
         if (plan == null || plan.groupCount == 0 || row == null || row.id == null) return null;

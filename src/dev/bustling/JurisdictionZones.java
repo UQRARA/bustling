@@ -23,7 +23,7 @@ final class JurisdictionZones {
     static final String POINT_TYPE = "jurisdiction";
     static final String DISTRICT_TEAM_PREFIX = "district_team:";
     static final int DEFAULT_COLOR = 0x4DA6FF;
-    static final int DEFAULT_TOTAL_POP = 120;
+    static final int DEFAULT_TOTAL_POP = 1000;
     static final int DEFAULT_FREE_POP = 20;
     static final int MAX_POP = 20_000;
     static final double FREE_ROAM_RADIUS = 120.0;
@@ -94,14 +94,59 @@ final class JurisdictionZones {
     static void setBlocksMobSpawn(CrowdData.Emitter row, boolean enabled) {
         if (row == null) return;
         row.redstoneControlled = enabled ? Boolean.TRUE : null;
+        mobBlockIndex = new MobBlockIndex(null, Map.of());
     }
 
-    /** Server-safe check: true if (dim, x, z) falls inside any enabled district that blocks hostile mob spawns. */
+    private record DistrictBox(CrowdData.Emitter emitter, double minX, double minZ, double maxX, double maxZ) {
+        boolean contains(double x, double z) {
+            return x >= minX && x <= maxX && z >= minZ && z <= maxZ
+                    && pointInPolygonXZ(emitter.polygon, x, z);
+        }
+    }
+
+    private record MobBlockIndex(List<CrowdData.Emitter> rowsRef, Map<String, List<DistrictBox>> byDim) {}
+    private static volatile MobBlockIndex mobBlockIndex = new MobBlockIndex(null, Map.of());
+
+    private static DistrictBox boxOf(CrowdData.Emitter row) {
+        double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        if (row.polygon != null) {
+            for (double[] p : row.polygon) {
+                if (p == null || p.length < 3) continue;
+                if (p[0] < minX) minX = p[0];
+                if (p[0] > maxX) maxX = p[0];
+                if (p[2] < minZ) minZ = p[2];
+                if (p[2] > maxZ) maxZ = p[2];
+            }
+        }
+        return new DistrictBox(row, minX, minZ, maxX, maxZ);
+    }
+
+    /**
+     * Thread-safe &amp; server-safe check: true if (dim, x, z) falls inside any enabled district that blocks hostile mob spawns.
+     * Uses an immutable volatile AABB index keyed by rows snapshot identity so chunk-generation worker threads
+     * pay O(1) when no blocking districts exist and never iterate non-district emitters.
+     */
     static boolean blocksMobSpawnAt(List<CrowdData.Emitter> rows, String dim, double x, double z) {
-        if (rows == null || dim == null) return false;
-        for (CrowdData.Emitter row : rows) {
-            if (isJurisdiction(row) && row.enabled && Boolean.TRUE.equals(row.redstoneControlled)
-                    && row.subLevel == null && dim.equals(row.dim) && containsXZ(row, x, z)) {
+        if (rows == null || rows.isEmpty() || dim == null) return false;
+        MobBlockIndex idx = mobBlockIndex;
+        if (idx.rowsRef != rows) {
+            Map<String, List<DistrictBox>> built = new HashMap<>();
+            for (int i = 0, n = rows.size(); i < n; i++) {
+                CrowdData.Emitter row = rows.get(i);
+                if (isJurisdiction(row) && row.enabled && Boolean.TRUE.equals(row.redstoneControlled)
+                        && row.subLevel == null && row.dim != null && row.polygon != null && row.polygon.size() >= 3) {
+                    built.computeIfAbsent(row.dim, ignored -> new ArrayList<>()).add(boxOf(row));
+                }
+            }
+            idx = new MobBlockIndex(rows, built.isEmpty() ? Map.of() : built);
+            mobBlockIndex = idx;
+        }
+        List<DistrictBox> boxes = idx.byDim.get(dim);
+        if (boxes == null || boxes.isEmpty()) return false;
+        for (int i = 0, n = boxes.size(); i < n; i++) {
+            DistrictBox box = boxes.get(i);
+            if (box.emitter.enabled && Boolean.TRUE.equals(box.emitter.redstoneControlled) && box.contains(x, z)) {
                 return true;
             }
         }
@@ -231,7 +276,15 @@ final class JurisdictionZones {
     }
 
     static CrowdData.Emitter findAt(List<CrowdData.Emitter> rows, String dim, double x, double z) {
-        if (rows == null || dim == null) return null;
+        if (rows == null || rows.isEmpty() || dim == null) return null;
+        if (rows == PathBranches.activeEmitters()) {
+            List<DistrictBox> boxes = cachedDistrictBoxes(rows, dim);
+            for (int i = 0, n = boxes.size(); i < n; i++) {
+                DistrictBox box = boxes.get(i);
+                if (box.emitter.enabled && box.contains(x, z)) return box.emitter;
+            }
+            return null;
+        }
         for (CrowdData.Emitter row : rows) {
             if (isJurisdiction(row) && row.enabled && row.subLevel == null && dim.equals(row.dim) && containsXZ(row, x, z)) {
                 return row;
@@ -241,7 +294,15 @@ final class JurisdictionZones {
     }
 
     static CrowdData.Emitter findAtAnyEnabled(List<CrowdData.Emitter> rows, String dim, double x, double z) {
-        if (rows == null || dim == null) return null;
+        if (rows == null || rows.isEmpty() || dim == null) return null;
+        if (rows == PathBranches.activeEmitters()) {
+            List<DistrictBox> boxes = cachedDistrictBoxes(rows, dim);
+            for (int i = 0, n = boxes.size(); i < n; i++) {
+                DistrictBox box = boxes.get(i);
+                if (box.contains(x, z)) return box.emitter;
+            }
+            return null;
+        }
         for (CrowdData.Emitter row : rows) {
             if (isJurisdiction(row) && row.subLevel == null && dim.equals(row.dim) && containsXZIgnoreEnabled(row, x, z)) {
                 return row;
@@ -394,6 +455,17 @@ final class JurisdictionZones {
 
     static CrowdData.Emitter findForEmitter(List<CrowdData.Emitter> rows, CrowdData.Emitter emitter, double x, double z) {
         if (emitter == null) return null;
+        if (isJurisdiction(emitter)) return emitter;
+        if (rows == PathBranches.activeEmitters()) {
+            CrowdData.Emitter bridged = bridgeDistrict(rows, emitter);
+            if (bridged != null) return bridged;
+        } else if (InfoPoints.isSpawn(emitter)) {
+            CrowdData.Emitter owned = independentSpawnDistrict(rows, emitter);
+            if (owned != null) return owned;
+        } else if (!InfoPoints.isPoint(emitter)) {
+            CrowdData.Emitter owned = governingDistrict(rows, PathBranches.owner(emitter));
+            if (owned != null) return owned;
+        }
         String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
         CrowdData.Emitter direct = findAt(rows, dim, x, z);
         if (direct != null) return direct;
@@ -403,8 +475,27 @@ final class JurisdictionZones {
 
     static String scopeKey(List<CrowdData.Emitter> rows, CrowdData.Emitter emitter, double x, double z) {
         if (emitter == null) return null;
-        String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
         CrowdData.Emitter j = findForEmitter(rows, emitter, x, z);
+        if (rows == PathBranches.activeEmitters()) {
+            BridgeCache cache = bridgeCache(rows);
+            if (j != null) {
+                String cached = cache.districtScopeKeys.get(j);
+                if (cached == null) {
+                    String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
+                    cached = "jurisdiction:" + dim + ":" + j.id;
+                    cache.districtScopeKeys.put(j, cached);
+                }
+                return cached;
+            }
+            String cached = cache.layoutScopeKeys.get(emitter);
+            if (cached == null) {
+                String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
+                cached = "layout:" + dim + ":" + emitter.id;
+                cache.layoutScopeKeys.put(emitter, cached);
+            }
+            return cached;
+        }
+        String dim = emitter.dim == null || emitter.dim.isBlank() ? "minecraft:overworld" : emitter.dim;
         if (j != null) return "jurisdiction:" + dim + ":" + j.id;
         return "layout:" + dim + ":" + emitter.id;
     }
@@ -420,6 +511,7 @@ final class JurisdictionZones {
     static boolean isGovernableLayout(CrowdData.Emitter row) {
         return row != null && row.subLevel == null
                 && !InfoPoints.isPoint(row) && !isJurisdiction(row)
+                && !SoundDeviceData.isSoundDevice(row)
                 && !NodeGeometry.openBoundary(row) && !NodeGeometry.inverted(row)
                 && PathBranches.owner(row) == row
                 && (DiffuserData.isDiffuser(row) || row.isLine() || "region".equals(row.type));
@@ -594,6 +686,16 @@ final class JurisdictionZones {
 
     /** True for any spawn point running independently under a district (free civilian spawn OR district armed spawn). */
     static CrowdData.Emitter independentSpawnDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
+        if (rows == null || point == null || !InfoPoints.isSpawn(point)) return null;
+        if (rows == PathBranches.activeEmitters()) {
+            return bridgeDistrict(rows, point);
+        }
+        CrowdData.Emitter armed = districtArmedDistrict(rows, point);
+        if (armed != null) return armed;
+        return freeSpawnDistrict(rows, point);
+    }
+
+    private static CrowdData.Emitter computeIndependentSpawnDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter point) {
         CrowdData.Emitter armed = districtArmedDistrict(rows, point);
         if (armed != null) return armed;
         return freeSpawnDistrict(rows, point);
@@ -605,6 +707,18 @@ final class JurisdictionZones {
 
     static List<CrowdData.Emitter> freeSpawnPoints(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
         if (rows == null || !isJurisdiction(district)) return List.of();
+        if (rows == PathBranches.activeEmitters()) {
+            BridgeCache cache = bridgeCache(rows);
+            List<CrowdData.Emitter> cached = cache.freeSpawnsByDistrict.get(district);
+            if (cached != null) return cached;
+            List<CrowdData.Emitter> built = computeFreeSpawnPoints(rows, district);
+            cache.freeSpawnsByDistrict.put(district, built);
+            return built;
+        }
+        return computeFreeSpawnPoints(rows, district);
+    }
+
+    private static List<CrowdData.Emitter> computeFreeSpawnPoints(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
         String dim = district.dim == null || district.dim.isBlank() ? "minecraft:overworld" : district.dim;
         var list = new ArrayList<CrowdData.Emitter>();
         for (CrowdData.Emitter row : rows) {
@@ -616,10 +730,23 @@ final class JurisdictionZones {
             if (!coveredByNormalLayout(rows, row)) list.add(row);
         }
         list.sort(Comparator.comparing(r -> r.id == null ? "" : r.id));
-        return list;
+        return list.isEmpty() ? List.of() : list;
     }
 
     static int freeSpawnQuota(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint) {
+        if (rows == null || spawnPoint == null || !InfoPoints.isSpawn(spawnPoint) || !spawnPoint.enabled) return 0;
+        if (rows == PathBranches.activeEmitters()) {
+            BridgeCache cache = bridgeCache(rows);
+            Integer cached = cache.freeSpawnQuotaCache.get(spawnPoint);
+            if (cached != null) return cached;
+            int quota = computeFreeSpawnQuota(rows, spawnPoint);
+            cache.freeSpawnQuotaCache.put(spawnPoint, quota);
+            return quota;
+        }
+        return computeFreeSpawnQuota(rows, spawnPoint);
+    }
+
+    private static int computeFreeSpawnQuota(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint) {
         CrowdData.Emitter district = freeSpawnDistrict(rows, spawnPoint);
         if (district == null) return 0;
         int budget = freeSpawnPopulation(district);
@@ -631,34 +758,95 @@ final class JurisdictionZones {
         return alloc.getOrDefault(spawnPoint, 0);
     }
 
-    /** Allocates the district's total population (minus active free-spawn budget) across internal enabled layouts. */
+    /**
+     * Universal Bridge & Cap Governance:
+     * Does NOT hijack or overwrite internal layout populations when total <= district cap (default 1000).
+     * Only proportionally caps layouts if the sum of internal layouts + free spawns hits the district population wall.
+     */
     static int governedCount(List<CrowdData.Emitter> rows, CrowdData.Emitter layout, int rawRequested) {
-        CrowdData.Emitter district = governingDistrict(rows, layout);
-        if (district == null) return rawRequested;
+        if (rows == null || layout == null) return rawRequested;
         if (!layout.enabled) return 0;
-        int totalPop = totalPopulation(district);
-        List<CrowdData.Emitter> freePts = freeSpawnPoints(rows, district);
-        int freeUsed = freePts.isEmpty() ? 0 : Math.min(totalPop, freeSpawnPopulation(district));
-        int layoutPool = Math.max(0, totalPop - freeUsed);
-        if (layoutPool <= 0) return 0;
+        boolean useCache = rows == PathBranches.activeEmitters();
+        CrowdData.Emitter district = useCache ? bridgeDistrict(rows, layout) : governingDistrict(rows, layout);
+        if (district == null) return rawRequested;
+        int cap = totalPopulation(district);
+        if (cap <= 0) return 0;
 
-        List<CrowdData.Emitter> members = new ArrayList<>();
-        for (CrowdData.Emitter candidate : governedLayouts(rows, district)) {
-            if (candidate.enabled) members.add(candidate);
+        List<CrowdData.Emitter> allGoverned;
+        if (useCache) {
+            BridgeCache cache = bridgeCache(rows);
+            allGoverned = cache.governedLayoutsByDistrict.get(district);
+            if (allGoverned == null) {
+                allGoverned = governedLayouts(rows, district);
+                cache.governedLayoutsByDistrict.put(district, allGoverned);
+            }
+        } else {
+            allGoverned = governedLayouts(rows, district);
         }
-        if (members.isEmpty()) return 0;
+
+        // Fast-path cached governance allocation keyed by (district, dynamic enabled/raw signature)
+        if (useCache) {
+            BridgeCache cache = bridgeCache(rows);
+            long dynSig = 17L * cap + 31L * freeSpawnPopulation(district);
+            for (int i = 0, n = allGoverned.size(); i < n; i++) {
+                CrowdData.Emitter cand = allGoverned.get(i);
+                dynSig = dynSig * 31L + (cand.enabled ? 1L : 0L) + (DiffuserData.isDiffuser(cand) ? cand.redstonePower * 7L : 0L);
+            }
+            Long prevSig = cache.districtGovSig.get(district);
+            Map<CrowdData.Emitter, Integer> prevAlloc = cache.districtGovAlloc.get(district);
+            if (prevSig != null && prevSig == dynSig && prevAlloc != null) {
+                Integer capped = prevAlloc.get(layout);
+                return capped != null ? capped : rawRequested;
+            }
+            List<CrowdData.Emitter> freePts = freeSpawnPoints(rows, district);
+            int freeUsed = freePts.isEmpty() ? 0 : Math.min(cap, freeSpawnPopulation(district));
+            int layoutPool = Math.max(0, cap - freeUsed);
+            Map<CrowdData.Emitter, Integer> computed = computeDistrictGovAlloc(allGoverned, layoutPool);
+            cache.districtGovSig.put(district, dynSig);
+            cache.districtGovAlloc.put(district, computed);
+            Integer capped = computed.get(layout);
+            return capped != null ? capped : rawRequested;
+        }
+
+        List<CrowdData.Emitter> freePts = freeSpawnPoints(rows, district);
+        int freeUsed = freePts.isEmpty() ? 0 : Math.min(cap, freeSpawnPopulation(district));
+        int layoutPool = Math.max(0, cap - freeUsed);
+        if (layoutPool <= 0) return 0;
+        Map<CrowdData.Emitter, Integer> computed = computeDistrictGovAlloc(allGoverned, layoutPool);
+        Integer capped = computed.get(layout);
+        return capped != null ? capped : rawRequested;
+    }
+
+    private static Map<CrowdData.Emitter, Integer> computeDistrictGovAlloc(
+            List<CrowdData.Emitter> allGoverned, int layoutPool) {
+        if (layoutPool <= 0) {
+            Map<CrowdData.Emitter, Integer> zero = new IdentityHashMap<>(allGoverned.size());
+            for (CrowdData.Emitter m : allGoverned) zero.put(m, 0);
+            return zero;
+        }
+        List<CrowdData.Emitter> members = new ArrayList<>(allGoverned.size());
+        long sumRaw = 0;
+        for (int i = 0, n = allGoverned.size(); i < n; i++) {
+            CrowdData.Emitter candidate = allGoverned.get(i);
+            if (!candidate.enabled) continue;
+            members.add(candidate);
+            sumRaw += Math.max(0, CrowdRoster.rawRequested(candidate));
+        }
+        if (members.isEmpty()) return Map.of();
+        // Below the district population wall: empty map sentinel means every enabled layout keeps its own rawRequested!
+        if (sumRaw <= layoutPool) return Map.of();
 
         long totalFormations = 0;
-        Map<CrowdData.Emitter, Integer> formations = new IdentityHashMap<>();
-        Map<CrowdData.Emitter, Integer> weights = new IdentityHashMap<>();
+        Map<CrowdData.Emitter, Integer> formations = new IdentityHashMap<>(members.size());
+        Map<CrowdData.Emitter, Integer> weights = new IdentityHashMap<>(members.size());
         for (CrowdData.Emitter m : members) {
             int fm = CrowdRoster.rawFormationCount(m);
             int raw = Math.max(0, CrowdRoster.rawRequested(m));
             formations.put(m, fm);
             totalFormations += fm;
-            weights.put(m, Math.max(1, raw - fm));
+            weights.put(m, Math.max(0, raw - fm));
         }
-        Map<CrowdData.Emitter, Integer> result = new IdentityHashMap<>();
+        Map<CrowdData.Emitter, Integer> result = new IdentityHashMap<>(members.size());
         int reservedBudget = (int) Math.min(layoutPool, totalFormations);
         if (reservedBudget > 0 && totalFormations > 0) {
             Map<CrowdData.Emitter, Integer> fmAlloc = distributeProportional(members, reservedBudget,
@@ -668,10 +856,154 @@ final class JurisdictionZones {
         int ambientBudget = Math.max(0, layoutPool - reservedBudget);
         if (ambientBudget > 0) {
             Map<CrowdData.Emitter, Integer> ambAlloc = distributeProportional(members, ambientBudget,
-                    m -> weights.getOrDefault(m, 1));
+                    m -> weights.getOrDefault(m, 0));
             ambAlloc.forEach((k, v) -> result.merge(k, v, Integer::sum));
         }
-        return result.getOrDefault(layout, 0);
+        for (CrowdData.Emitter m : members) result.putIfAbsent(m, 0);
+        return result;
+    }
+
+    // -------------------------------------------------------------------------
+    // Cached Universal Bridge (blurring path/area boundaries inside a district)
+    // -------------------------------------------------------------------------
+    private static final class BridgeCache {
+        long revision = Long.MIN_VALUE;
+        List<CrowdData.Emitter> rowsRef;
+        final IdentityHashMap<CrowdData.Emitter, CrowdData.Emitter> layoutToDistrict = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, double[]> districtAabb = new IdentityHashMap<>();
+        final HashMap<String, List<InvertedZones.Zone>> invertedByDim = new HashMap<>();
+        final HashMap<String, List<DistrictBox>> districtsByDim = new HashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, List<CrowdData.Emitter>> freeSpawnsByDistrict = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, Integer> freeSpawnQuotaCache = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, List<CrowdData.Emitter>> governedLayoutsByDistrict = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, Long> districtGovSig = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, Map<CrowdData.Emitter, Integer>> districtGovAlloc = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, String> districtScopeKeys = new IdentityHashMap<>();
+        final IdentityHashMap<CrowdData.Emitter, String> layoutScopeKeys = new IdentityHashMap<>();
+
+        void clearAll() {
+            layoutToDistrict.clear();
+            districtAabb.clear();
+            invertedByDim.clear();
+            districtsByDim.clear();
+            freeSpawnsByDistrict.clear();
+            freeSpawnQuotaCache.clear();
+            governedLayoutsByDistrict.clear();
+            districtGovSig.clear();
+            districtGovAlloc.clear();
+            districtScopeKeys.clear();
+            layoutScopeKeys.clear();
+        }
+    }
+    private static final BridgeCache CLIENT_BRIDGE = new BridgeCache();
+    private static final BridgeCache SERVER_BRIDGE = new BridgeCache();
+    private static final CrowdData.Emitter NO_DISTRICT = new CrowdData.Emitter("__none__", "region");
+
+    static void invalidateBridgeCache() {
+        CLIENT_BRIDGE.revision = Long.MIN_VALUE;
+        CLIENT_BRIDGE.rowsRef = null;
+        CLIENT_BRIDGE.clearAll();
+        mobBlockIndex = new MobBlockIndex(null, Map.of());
+    }
+
+    static void invalidateServerBridgeCache() {
+        SERVER_BRIDGE.revision = Long.MIN_VALUE;
+        SERVER_BRIDGE.rowsRef = null;
+        SERVER_BRIDGE.clearAll();
+        mobBlockIndex = new MobBlockIndex(null, Map.of());
+    }
+
+    private static BridgeCache bridgeCache() {
+        return bridgeCache(PathBranches.activeEmitters());
+    }
+
+    private static BridgeCache bridgeCache(List<CrowdData.Emitter> rows) {
+        boolean server = PathBranches.inServerScope();
+        BridgeCache cache = server ? SERVER_BRIDGE : CLIENT_BRIDGE;
+        long rev = PathBranches.activeRevision();
+        if (cache.revision != rev || cache.rowsRef != rows) {
+            cache.revision = rev;
+            cache.rowsRef = rows;
+            cache.clearAll();
+        }
+        return cache;
+    }
+
+    private static List<DistrictBox> cachedDistrictBoxes(List<CrowdData.Emitter> rows, String dim) {
+        BridgeCache cache = bridgeCache(rows);
+        List<DistrictBox> hit = cache.districtsByDim.get(dim);
+        if (hit != null) return hit;
+        List<DistrictBox> built = new ArrayList<>();
+        for (int i = 0, n = rows.size(); i < n; i++) {
+            CrowdData.Emitter row = rows.get(i);
+            if (isJurisdiction(row) && row.subLevel == null && dim.equals(row.dim)
+                    && row.polygon != null && row.polygon.size() >= 3) {
+                built.add(boxOf(row));
+            }
+        }
+        List<DistrictBox> stored = built.isEmpty() ? List.of() : built;
+        cache.districtsByDim.put(dim, stored);
+        return stored;
+    }
+
+    private static List<InvertedZones.Zone> cachedInvertedZones(List<CrowdData.Emitter> rows, String dim) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        String key = dim == null || dim.isBlank() ? "minecraft:overworld" : dim;
+        BridgeCache cache = bridgeCache(rows);
+        List<InvertedZones.Zone> cached = cache.invertedByDim.get(key);
+        if (cached != null) return cached;
+        List<InvertedZones.Zone> built = InvertedZones.buildZones(key, rows);
+        cache.invertedByDim.put(key, built);
+        return built;
+    }
+
+    /** Fast O(1)-cached lookup of the enabled district bridging this layout or independent spawn point. */
+    static CrowdData.Emitter bridgeDistrict(List<CrowdData.Emitter> rows, CrowdData.Emitter row) {
+        if (rows == null || row == null || row.subLevel != null || isJurisdiction(row)) return null;
+        BridgeCache cache = bridgeCache(rows);
+        CrowdData.Emitter hit = cache.layoutToDistrict.get(row);
+        if (hit != null) return hit == NO_DISTRICT ? null : hit;
+        CrowdData.Emitter found;
+        if (InfoPoints.isSpawn(row)) {
+            found = computeIndependentSpawnDistrict(rows, row);
+        } else if (InfoPoints.isPoint(row)) {
+            found = row.a != null ? findAt(rows, row.dim == null || row.dim.isBlank() ? "minecraft:overworld" : row.dim, row.a[0], row.a[2]) : null;
+        } else {
+            CrowdData.Emitter owner = PathBranches.owner(row);
+            found = governingDistrict(rows, owner);
+        }
+        cache.layoutToDistrict.put(row, found == null ? NO_DISTRICT : found);
+        return found;
+    }
+
+    private static double[] districtBounds(BridgeCache cache, CrowdData.Emitter district) {
+        double[] b = cache.districtAabb.get(district);
+        if (b != null) return b;
+        double minX = Double.POSITIVE_INFINITY, maxX = Double.NEGATIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        if (district.polygon != null) {
+            for (double[] p : district.polygon) {
+                minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+                minZ = Math.min(minZ, p[2]); maxZ = Math.max(maxZ, p[2]);
+            }
+        }
+        b = new double[]{minX, minZ, maxX, maxZ};
+        cache.districtAabb.put(district, b);
+        return b;
+    }
+
+    /** True if (x, z) lies within the district polygon bridging row's paths, areas, and info points. */
+    static boolean insideUniversalBridge(List<CrowdData.Emitter> rows, CrowdData.Emitter row, double x, double z, double radius) {
+        CrowdData.Emitter district = bridgeDistrict(rows, row);
+        if (district == null || !district.enabled || district.polygon == null || district.polygon.size() < 3) return false;
+        BridgeCache cache = bridgeCache();
+        double[] b = districtBounds(cache, district);
+        double pad = Math.max(0.0, -radius);
+        if (x < b[0] - pad || x > b[2] + pad || z < b[1] - pad || z > b[3] + pad) return false;
+        if (!pointInPolygonXZ(district.polygon, x, z)) {
+            return radius < 0 && CrowdBounds.edgeDistance(district.polygon, x, z) <= -radius;
+        }
+        return radius <= 0 || CrowdBounds.edgeDistance(district.polygon, x, z) >= Math.min(radius, 0.35);
     }
 
     private static Map<CrowdData.Emitter, Integer> distributeProportional(
@@ -743,7 +1075,7 @@ final class JurisdictionZones {
         point.ground = true;
     }
 
-    /** Called right when a new district is created so it immediately takes over existing layouts inside it. */
+    /** Initializes a newly created district without hijacking existing layouts' counts or speeds. */
     static void takeoverOnCreate(List<CrowdData.Emitter> rows, CrowdData.Emitter district) {
         if (rows == null || !isJurisdiction(district)) return;
         List<CrowdData.Emitter> layouts = governedLayouts(rows, district);
@@ -757,7 +1089,7 @@ final class JurisdictionZones {
         int freeSum = 0;
         for (CrowdData.Emitter pt : freePts) freeSum += Math.max(1, InfoPoints.spawnCount(pt));
         int total = sumPop + freeSum;
-        setTotalPopulation(district, total > 0 ? total : DEFAULT_TOTAL_POP);
+        setTotalPopulation(district, Math.max(DEFAULT_TOTAL_POP, total));
         setFreeSpawnPopulation(district, freeSum > 0 ? freeSum : Math.min(totalPopulation(district), DEFAULT_FREE_POP));
         if (!layouts.isEmpty()) {
             CrowdData.Emitter first = layouts.getFirst();
@@ -770,7 +1102,6 @@ final class JurisdictionZones {
             setDiffuserRadius(district, sampleDiffuser.diffuserRadius);
             district.diffuserDecay = sampleDiffuser.diffuserDecay;
         }
-        syncGovernedSettings(rows, district);
     }
 
     // -------------------------------------------------------------------------
@@ -1120,8 +1451,11 @@ final class JurisdictionZones {
             objs.add(newKey);
             List<Double> shares = null;
             if (cur.shares() != null) {
-                shares = new ArrayList<>(cur.shares());
-                shares.add(1.0 / objs.size());
+                int newN = objs.size();
+                double scalePrev = (newN - 1.0) / newN;
+                shares = new ArrayList<>(newN);
+                for (double s : cur.shares()) shares.add(s * scalePrev);
+                shares.add(1.0 / newN);
             }
             List<CrowdTeams.CombatRole> roles = null;
             if (cur.roles() != null) {
@@ -1160,9 +1494,18 @@ final class JurisdictionZones {
         list.set(teamIndex, updated);
         if (!CrowdTeams.valid(list)) return false;
         if (owner.mobs != null) {
-            List<CrowdData.Emitter.MobWeight> mobs = new ArrayList<>(owner.mobs);
-            mobs.removeIf(m -> m != null && removed.equals(CrowdTeams.ObjectKey.of(m)));
-            owner.mobs = mobs;
+            boolean stillReferenced = false;
+            for (CrowdTeams.Team t : list) {
+                if (t.byObject() && t.objects().contains(removed)) {
+                    stillReferenced = true;
+                    break;
+                }
+            }
+            if (!stillReferenced) {
+                List<CrowdData.Emitter.MobWeight> mobs = new ArrayList<>(owner.mobs);
+                mobs.removeIf(m -> m != null && removed.equals(CrowdTeams.ObjectKey.of(m)));
+                owner.mobs = mobs;
+            }
         }
         owner.teams = List.copyOf(list);
         return true;
@@ -1331,36 +1674,86 @@ final class JurisdictionZones {
 
     static boolean insideFreeSpawn(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint, double x, double z, double radius) {
         CrowdData.Emitter district = independentSpawnDistrict(rows, spawnPoint);
-        if (district == null || spawnPoint.a == null) return false;
+        return insideFreeSpawnWithDistrict(district, spawnPoint, x, z, radius);
+    }
+
+    private static boolean insideFreeSpawnWithDistrict(CrowdData.Emitter district, CrowdData.Emitter spawnPoint,
+                                                       double x, double z, double radius) {
+        if (district == null || spawnPoint == null || spawnPoint.a == null
+                || district.polygon == null || district.polygon.size() < 3) return false;
         double limit = Math.max(4.0, FREE_ROAM_RADIUS - Math.max(0.0, radius));
         double dx = x - spawnPoint.a[0], dz = z - spawnPoint.a[2];
         if (dx * dx + dz * dz > limit * limit) return false;
-        return pointInPolygonXZ(district.polygon, x, z);
+        if (!pointInPolygonXZ(district.polygon, x, z)) {
+            return radius < 0 && CrowdBounds.edgeDistance(district.polygon, x, z) <= -radius;
+        }
+        return radius <= 0 || CrowdBounds.edgeDistance(district.polygon, x, z) >= Math.min(radius, 0.35);
     }
 
     static double[] projectFreeSpawn(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint, double x, double z, double radius) {
         if (spawnPoint == null || spawnPoint.a == null) return null;
-        if (insideFreeSpawn(rows, spawnPoint, x, z, radius)) return new double[]{x, z};
+        CrowdData.Emitter district = independentSpawnDistrict(rows, spawnPoint);
+        return projectFreeSpawnWithDistrict(district, spawnPoint, x, z, radius);
+    }
+
+    private static double[] projectFreeSpawnWithDistrict(CrowdData.Emitter district, CrowdData.Emitter spawnPoint,
+                                                         double x, double z, double radius) {
+        if (spawnPoint == null || spawnPoint.a == null) return null;
+        if (insideFreeSpawnWithDistrict(district, spawnPoint, x, z, radius)) return new double[]{x, z};
         double ox = spawnPoint.a[0], oz = spawnPoint.a[2];
         double lo = 0.0, hi = 1.0;
         for (int i = 0; i < 8; i++) {
             double mid = (lo + hi) * 0.5;
             double tx = ox + (x - ox) * mid;
             double tz = oz + (z - oz) * mid;
-            if (insideFreeSpawn(rows, spawnPoint, tx, tz, radius)) lo = mid;
+            if (insideFreeSpawnWithDistrict(district, spawnPoint, tx, tz, radius)) lo = mid;
             else hi = mid;
         }
-        return new double[]{ox + (x - ox) * lo, oz + (z - oz) * lo};
+        double bestX = ox + (x - ox) * lo, bestZ = oz + (z - oz) * lo;
+        double bestD2 = (bestX - x) * (bestX - x) + (bestZ - z) * (bestZ - z);
+        if (district != null && district.polygon != null && district.polygon.size() >= 3) {
+            double inset = Math.max(0.38, Math.min(radius, 0.35) + 0.06);
+            int n = district.polygon.size();
+            for (int i = 0; i < n; i++) {
+                double[] a = district.polygon.get(i), b = district.polygon.get((i + 1) % n);
+                double ex = b[0] - a[0], ez = b[2] - a[2], len2 = ex * ex + ez * ez;
+                if (len2 < 1e-9) continue;
+                double t = Math.clamp(((x - a[0]) * ex + (z - a[2]) * ez) / len2, 0.0, 1.0);
+                double px = a[0] + ex * t, pz = a[2] + ez * t;
+                double len = Math.sqrt(len2);
+                double nx = -ez / len, nz = ex / len;
+                for (int s = 0; s < 2; s++) {
+                    int sign = s == 0 ? 1 : -1;
+                    double cx = px + nx * sign * inset, cz = pz + nz * sign * inset;
+                    if (!insideFreeSpawnWithDistrict(district, spawnPoint, cx, cz, radius)) continue;
+                    double d2 = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+                    if (d2 < bestD2) {
+                        bestD2 = d2;
+                        bestX = cx;
+                        bestZ = cz;
+                    }
+                }
+            }
+        }
+        return new double[]{bestX, bestZ};
     }
 
     static double[] freeSpawnSeed(List<CrowdData.Emitter> rows, CrowdData.Emitter spawnPoint, int index, double radius) {
         if (spawnPoint == null || spawnPoint.a == null) return null;
         double ox = spawnPoint.a[0], oy = spawnPoint.a[1], oz = spawnPoint.a[2];
-        double angle = (index + 1) * 2.399963229728653;
-        double dist = Math.min(8.0, 0.75 + Math.sqrt(index + 1) * 0.85);
-        double sx = ox + Math.cos(angle) * dist;
-        double sz = oz + Math.sin(angle) * dist;
-        double[] safe = projectFreeSpawn(rows, spawnPoint, sx, sz, radius);
+        CrowdData.Emitter district = independentSpawnDistrict(rows, spawnPoint);
+        var zones = cachedInvertedZones(rows, spawnPoint.dim);
+        for (int attempt = 0; attempt < 6; attempt++) {
+            double angle = (index + 1 + attempt * 7) * 2.399963229728653;
+            double dist = Math.min(8.0, 0.75 + Math.sqrt(index + 1 + attempt * 3) * 0.85);
+            double sx = ox + Math.cos(angle) * dist;
+            double sz = oz + Math.sin(angle) * dist;
+            double[] safe = projectFreeSpawnWithDistrict(district, spawnPoint, sx, sz, radius);
+            if (safe != null && (zones.isEmpty() || !InvertedZones.blocksMovement(zones, spawnPoint, safe[0], oy, safe[1], radius))) {
+                return new double[]{safe[0], oy, safe[1]};
+            }
+        }
+        double[] safe = projectFreeSpawnWithDistrict(district, spawnPoint, ox, oz, radius);
         if (safe == null) return new double[]{ox, oy, oz};
         return new double[]{safe[0], oy, safe[1]};
     }
@@ -1371,29 +1764,34 @@ final class JurisdictionZones {
         if (district == null || spawnPoint == null || spawnPoint.a == null || flow == null) {
             return new double[]{0, 0};
         }
-        double ox = spawnPoint.a[0], oz = spawnPoint.a[2];
+        double ox = spawnPoint.a[0], oy = spawnPoint.a[1], oz = spawnPoint.a[2];
+        var zones = cachedInvertedZones(rows, spawnPoint.dim);
         double speed = Math.clamp((CrowdSpeed.lower(district) + CrowdSpeed.upper(district)) * 0.5, 0.25, 4.0);
         boolean needTarget = flow.stuck > 6
                 || !Double.isFinite(flow.targetX) || !Double.isFinite(flow.targetZ)
                 || (flow.targetX == 0 && flow.targetZ == 0)
                 || Math.hypot(flow.targetX - x, flow.targetZ - z) < 2.0
-                || !insideFreeSpawn(rows, spawnPoint, flow.targetX, flow.targetZ, radius + 0.4);
+                || !insideFreeSpawnWithDistrict(district, spawnPoint, flow.targetX, flow.targetZ, radius + 0.4)
+                || (!zones.isEmpty() && InvertedZones.blocksMovement(zones, spawnPoint, flow.targetX, oy, flow.targetZ, radius + 0.3));
         if (needTarget) {
             flow.stuck = 0;
             long seed = Double.doubleToLongBits(x * 17.3 + z * 31.7 + flow.progress * 101.0)
                     ^ (spawnPoint.id.hashCode() * 0x9E3779B97F4A7C15L);
             flow.progress += 1.0;
             double chosenX = Double.NaN, chosenZ = Double.NaN;
-            for (int attempt = 0; attempt < 16; attempt++) {
+            for (int attempt = 0; attempt < 20; attempt++) {
                 seed = (seed ^ (seed >>> 30)) * -4658895280553007687L;
                 double ang = (((seed >>> 11) & 0xFFFF) / 65536.0) * Math.PI * 2.0;
                 seed = (seed ^ (seed >>> 27)) * -7723592293110705685L;
-                double dist = attempt < 10
-                        ? (10.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 24.0)
-                        : (4.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 8.0);
+                double dist = attempt < 12
+                        ? (8.0 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 20.0)
+                        : (3.2 + (((seed >>> 11) & 0xFFFF) / 65536.0) * 6.0);
                 double tx = x + Math.sin(ang) * dist;
                 double tz = z + Math.cos(ang) * dist;
-                if (insideFreeSpawn(rows, spawnPoint, tx, tz, radius + (attempt < 10 ? 1.0 : 0.4))) {
+                double pad = radius + (attempt < 12 ? 0.8 : 0.35);
+                if (insideFreeSpawnWithDistrict(district, spawnPoint, tx, tz, pad)
+                        && PathBranches.segment(spawnPoint, x, z, tx, tz, radius + 0.25)
+                        && (zones.isEmpty() || !InvertedZones.blocksSegment(zones, spawnPoint, x, oy, z, tx, tz, radius + 0.25))) {
                     chosenX = tx;
                     chosenZ = tz;
                     break;
@@ -1401,8 +1799,9 @@ final class JurisdictionZones {
             }
             if (!Double.isFinite(chosenX)) {
                 double[] centroid = layoutAnchorXZ(district);
-                double[] toward = projectFreeSpawn(rows, spawnPoint, centroid[0], centroid[1], radius + 0.4);
-                if (toward != null && Math.hypot(toward[0] - x, toward[1] - z) >= 2.2) {
+                double[] toward = projectFreeSpawnWithDistrict(district, spawnPoint, centroid[0], centroid[1], radius + 0.4);
+                if (toward != null && Math.hypot(toward[0] - x, toward[1] - z) >= 2.2
+                        && (zones.isEmpty() || !InvertedZones.blocksMovement(zones, spawnPoint, toward[0], oy, toward[1], radius))) {
                     chosenX = toward[0];
                     chosenZ = toward[1];
                 } else {

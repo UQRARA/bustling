@@ -100,14 +100,14 @@ final class MapPlannerScreen extends UiScreen {
 
     @Override protected void buildWidgets() {
         sideW = Math.clamp(panelW / 3, 106, 180);
-        sideX = px(panelW - sideW - 6);
-        mapX = px(6);
+        sideX = px(panelW - sideW - UiMetrics.PAD_COMPACT);
+        mapX = px(UiMetrics.PAD_COMPACT);
         mapY = py(49);
-        mapW = sideX - mapX - 6;
+        mapW = sideX - mapX - UiMetrics.GAP;
         mapH = Math.max(1, panelH - 68);
         int layerWidth = 24;
-        int buttonWidth = (mapW - layerWidth - 9) / 3;
-        int stride = buttonWidth + 3;
+        int buttonWidth = (mapW - layerWidth - UiMetrics.GAP_TIGHT * 3) / 3;
+        int stride = buttonWidth + UiMetrics.GAP_TIGHT;
         selectButton = button(mapX, py(27), buttonWidth, tr("planner.select"), UiIcons.ACT_PICK, () -> switchMode(Mode.SELECT))
                 .tip(tr("planner.select_tip"));
         pathButton = button(mapX + stride, py(27), buttonWidth, tr("common.path"), UiIcons.MODE_PATH, () -> switchMode(Mode.PATH))
@@ -116,31 +116,31 @@ final class MapPlannerScreen extends UiScreen {
                 .tip(tr("planner.area_tip"));
         button(mapX + mapW - layerWidth, py(27), layerWidth, "", UiIcons.LAYERS,
                 () -> minecraft.setScreen(new LayoutFilterScreen(this))).tip(tr("planner.layers"));
-        int side = sideX + 4, inner = sideW - 8;
+        int side = sideX + UiMetrics.PAD_COMPACT, inner = sideW - UiMetrics.PAD_COMPACT * 2;
         int actionsY = panelH - 36;
         sidebarTop = py(100);
-        sidebarBottom = py(actionsY - 3);
+        sidebarBottom = py(actionsY - UiMetrics.GAP_TIGHT);
         sidebarScroll = 0;
         boolean compact = panelH < 186;
         radiusY = py(compact ? 101 : 111);
         nodeActionsY = py(compact ? 80 : 130);
-        button(sideX + sideW - 20, py(27), 19, "", UiIcons.ACT_PICK, this::centerPlayer).tip(tr("planner.center"));
-        int numeric = 54, slider = inner - numeric - 5;
+        button(sideX + sideW - UiMetrics.PAD_COMPACT - 19, py(27), 19, "", UiIcons.ACT_PICK, this::centerPlayer).tip(tr("planner.center"));
+        int numeric = 54, slider = inner - numeric - UiMetrics.GAP_TIGHT;
         sliceSlider = addRenderableWidget(new PlannerSlider(side, py(61), slider, this::setCeiling));
-        sliceValue = addRenderableWidget(new UiValue(side + slider + 5, py(61), numeric, 14, bottomY(), topY(), 1,
+        sliceValue = addRenderableWidget(new UiValue(side + slider + UiMetrics.GAP_TIGHT, py(61), numeric, UiMetrics.ROW_H_COMPACT, bottomY(), topY(), 1,
                 () -> ceiling, value -> changeCeiling((int)value), 0, true).tip(tr("planner.slice_tip")));
         sliceSlider.setTooltip(Tooltip.create(Component.literal(tr("planner.slice_tip"))));
         radiusSlider = addRenderableWidget(new PlannerSlider(side, radiusY, slider, this::setRadius));
-        radiusValue = addRenderableWidget(new UiValue(side + slider + 5, radiusY, numeric, 14, 0, NodeGeometry.MAX_RADIUS, .05,
+        radiusValue = addRenderableWidget(new UiValue(side + slider + UiMetrics.GAP_TIGHT, radiusY, numeric, UiMetrics.ROW_H_COMPACT, 0, NodeGeometry.MAX_RADIUS, .05,
                 () -> Math.min(maxRadius(), displayedRadius()), value -> setRadiusBlocks(value), 2, true).tip(tr("planner.radius_tip")));
-        int third = (inner - 6) / 3;
+        int third = (inner - UiMetrics.GAP_TIGHT * 2) / 3;
         connectButton = button(side, nodeActionsY, third, tr("planner.join"), UiIcons.NAV_RIGHT, () -> setNodeAction(NodeAction.JOIN))
                 .tip(tr("planner.join_tip"));
-        mergeButton = button(side + third + 3, nodeActionsY, third, tr("planner.merge"), UiIcons.ACT_PICK, () -> setNodeAction(NodeAction.MERGE))
+        mergeButton = button(side + third + UiMetrics.GAP_TIGHT, nodeActionsY, third, tr("planner.merge"), UiIcons.ACT_PICK, () -> setNodeAction(NodeAction.MERGE))
                 .tip(tr("planner.merge_tip"));
-        disconnectButton = button(side + 2 * (third + 3), nodeActionsY, third, tr("planner.cut"), UiIcons.ACT_CLEAR, this::disconnect)
+        disconnectButton = button(side + 2 * (third + UiMetrics.GAP_TIGHT), nodeActionsY, inner - 2 * (third + UiMetrics.GAP_TIGHT), tr("planner.cut"), UiIcons.ACT_CLEAR, this::disconnect)
                 .tip(tr("planner.cut_tip"));
-        insertButton = button(side, py(27), inner - 20, tr("planner.insert"), UiIcons.ACT_PLUS, this::toggleInsert).tip(tr("planner.insert_tip"));
+        insertButton = button(side, py(27), inner - 19 - UiMetrics.GAP_TIGHT, tr("planner.insert"), UiIcons.ACT_PLUS, this::toggleInsert).tip(tr("planner.insert_tip"));
         importButton = ClientCrowdStore.canImportLegacy()
                 ? button(side, py(panelH < 186 ? 81 : 132), inner, tr("planner.import"), UiIcons.ACT_FOLDER, this::importLegacy)
                         .tip(tr("planner.import_tip")) : null;
@@ -154,12 +154,12 @@ final class MapPlannerScreen extends UiScreen {
     }
 
     UiButton button(int x, int y, int w, String label, int icon, UiButton.Press press) {
-        return addRenderableWidget(new UiButton(x, y, w, 17, label, icon, UiButton.Style.BUTTON,
+        return addRenderableWidget(new UiButton(x, y, w, UiMetrics.ROW_H_COMPACT, label, icon, UiButton.Style.BUTTON,
                 label.isEmpty(), false, press).accent(accent));
     }
 
     UiButton toggleButton(int x, int y, int w, String label, int icon, UiButton.Press press) {
-        return addRenderableWidget(new UiButton(x, y, w, 17, label, icon, UiButton.Style.ROW,
+        return addRenderableWidget(new UiButton(x, y, w, UiMetrics.ROW_H_COMPACT, label, icon, UiButton.Style.ROW,
                 false, true, press).accent(accent));
     }
 
@@ -514,7 +514,7 @@ final class MapPlannerScreen extends UiScreen {
         pathButton.setSelected(mode == Mode.PATH);
         areaButton.setSelected(mode == Mode.AREA);
         insertButton.setSelected(insert);
-        boolean importVisible = importButton != null && draft == null && mode == Mode.SELECT;
+        boolean importVisible = importButton != null && draft == null && diffuserId == null && mode == Mode.SELECT;
         if (importButton != null) importButton.visible = importVisible;
         insertButton.visible = draft != null && draft.original != null && mode == Mode.SELECT && !importVisible;
         insertButton.active = insertButton.visible && ClientCrowdStore.planningReady();
@@ -592,7 +592,7 @@ final class MapPlannerScreen extends UiScreen {
     private String sliceLabel() { return ceiling == topY() ? tr("planner.surface") : tr("planner.cut_y", ceiling); }
 
     private void drawSidebar(GuiGraphics g) {
-        g.fill(sideX, py(49), sideX + sideW, py(panelH - 19), UiStyle.orbit() ? 0xff000000 | UiTheme.list : 0xff233141);
+        g.fill(sideX, py(49), sideX + sideW, py(panelH - 19), UiStyle.orbit() ? 0xff000000 | UiTheme.list : 0xff28303B);
         int x = sideX + 4;
         UiKit.text(g, sliceSlider.getMessage().getString(), x, py(51), UiTheme.text);
         inspector.draw(g);
@@ -1099,7 +1099,8 @@ final class MapPlannerScreen extends UiScreen {
         boolean endpoint = selectedNode >= 0 && draft.endpoint(selectedNode);
         boolean parent = PathBranches.junction(draft, selectedNode);
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row) || DiffuserData.isDiffuser(row) || InfoPoints.isPoint(row) || JurisdictionZones.isJurisdiction(row)) continue;
+            if (!visible(row) || DiffuserData.isDiffuser(row) || SoundDeviceData.isSoundDevice(row)
+                    || InfoPoints.isPoint(row) || JurisdictionZones.isJurisdiction(row)) continue;
             boolean selectedLayout = draft.id.equals(row.id);
             if (!selectedLayout && !connecting && (!(endpoint || parent) || draft.path != row.isLine())) continue;
             var controls = selectedLayout ? draft.nodes : NodeGeometry.controls(row);
@@ -1141,7 +1142,7 @@ final class MapPlannerScreen extends UiScreen {
         int paths = 0, areas = 0, points = 0;
         for (String id : ids) {
             var row = row(id);
-            if (row == null || DiffuserData.isDiffuser(row)) continue;
+            if (row == null || DiffuserData.isDiffuser(row) || SoundDeviceData.isSoundDevice(row)) continue;
             expected.put(CrowdEdits.key(row), CrowdEdits.value(row));
             if (InfoPoints.isPoint(row)) points++;
             else if (row.isLine()) paths++;
@@ -1161,8 +1162,19 @@ final class MapPlannerScreen extends UiScreen {
                     return;
                 }
             }
+            var reindexChains = new ArrayList<Object[]>();
+            for (var row : CrowdData.EMITTERS) {
+                if (expected.containsKey(CrowdEdits.key(row)) && InfoPoints.isWaypoint(row)) {
+                    String ch = InfoPoints.waypointChain(row);
+                    if (ch != null) reindexChains.add(new Object[]{SpawnPoints.chainOwner(row), row.dim, ch});
+                }
+            }
             CrowdData.EMITTERS.removeIf(row -> expected.containsKey(CrowdEdits.key(row)));
+            for (Object[] c : reindexChains) {
+                SpawnPoints.reindexChain((CrowdData.Emitter) c[0], (String) c[1], (String) c[2]);
+            }
             LayoutHistory.anchor(null);
+            CrowdPresence.markInteractiveEdit();
             CrowdData.save();
             EditTool.rebindAfterSync();
             ToolSounds.deleted();
@@ -1197,7 +1209,8 @@ final class MapPlannerScreen extends UiScreen {
         double x2 = worldX(Math.max(pressX, x)), z2 = worldZ(Math.max(pressY, y));
         double padding = 3 / zoom;
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row) || DiffuserData.isDiffuser(row) || JurisdictionZones.isJurisdiction(row)) continue;
+            if (!visible(row) || DiffuserData.isDiffuser(row) || SoundDeviceData.isSoundDevice(row)
+                    || JurisdictionZones.isJurisdiction(row)) continue;
             if (InfoPoints.isPoint(row)) {
                 var point = row.a;
                 if (hasExposedPoint(row) && point[0] >= x1 - padding && point[0] <= x2 + padding
@@ -1280,7 +1293,8 @@ final class MapPlannerScreen extends UiScreen {
         double containerArea = Double.POSITIVE_INFINITY;
         double margin = Math.min(24, 8 / zoom);
         for (var row : CrowdData.EMITTERS) {
-            if (!visible(row) || InfoPoints.isPoint(row) || JurisdictionZones.isJurisdiction(row)) continue;
+            if (!visible(row) || InfoPoints.isPoint(row) || SoundDeviceData.isSoundDevice(row)
+                    || JurisdictionZones.isJurisdiction(row)) continue;
             double distance, height, limit = margin;
             if (DiffuserData.isDiffuser(row)) {
                 if (!hasExposedPoint(row)) continue;
@@ -1431,7 +1445,8 @@ final class MapPlannerScreen extends UiScreen {
                 return true;
             }
         }
-        if (key == GLFW.GLFW_KEY_DELETE && mode == Mode.SELECT && !typing) {
+        if (key == GLFW.GLFW_KEY_DELETE && !typing
+                && (mode == Mode.SELECT || draft != null || !boxSelection.isEmpty())) {
             if (!deleteHeld) {
                 deleteHeld = true;
                 deleteSelected();

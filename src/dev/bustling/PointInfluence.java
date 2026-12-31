@@ -1,7 +1,7 @@
 package dev.bustling;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import net.minecraft.world.level.Level;
 import net.minecraft.util.Mth;
@@ -10,10 +10,11 @@ import net.minecraft.world.level.ChunkPos;
 final class PointInfluence {
     record Aim(CrowdData.Emitter point, double x, double z) {}
     private static final class Index {
-        final java.util.IdentityHashMap<CrowdData.Emitter,HashMap<Long,List<CrowdData.Emitter>>> byOwner = new java.util.IdentityHashMap<>();
+        final java.util.IdentityHashMap<CrowdData.Emitter, Long2ObjectOpenHashMap<List<CrowdData.Emitter>>> byOwner = new java.util.IdentityHashMap<>();
+        final java.util.IdentityHashMap<CrowdData.Emitter, Long2ObjectOpenHashMap<List<CrowdData.Emitter>>> byDistrict = new java.util.IdentityHashMap<>();
         Level level;
         long revision = Long.MIN_VALUE, epoch;
-        void clear() { byOwner.clear(); level = null; revision = Long.MIN_VALUE; epoch++; }
+        void clear() { byOwner.clear(); byDistrict.clear(); level = null; revision = Long.MIN_VALUE; epoch++; }
     }
     private static final Index CLIENT = new Index(), SERVER = new Index();
     private static Index index() { return PathBranches.inServerScope() ? SERVER : CLIENT; }
@@ -88,27 +89,75 @@ final class PointInfluence {
                     || InfoPoints.weight(row) == 0 || !PointCoverage.reachable(row)) continue;
             var type = InfoPoints.type(row);
             if (type == InfoPoints.Type.SPAWN || type == InfoPoints.Type.WAYPOINT) continue;
-            var owner = PathBranches.owner(PointCoverage.owner(row));
-            var sections = index.byOwner.computeIfAbsent(owner, k -> new HashMap<>());
+            var district = PointCoverage.pointDistrict(row);
+            var directOwner = PointCoverage.owner(row);
+            var owner = directOwner == null ? null : PathBranches.owner(directOwner);
             double radius = InfoPoints.radius(row) + 5;
-            for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
-                for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
-                    sections.computeIfAbsent(ChunkPos.asLong(x, z), k -> new ArrayList<>()).add(row);
+            if (district != null) {
+                var sections = index.byDistrict.computeIfAbsent(district, k -> new Long2ObjectOpenHashMap<>());
+                for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
+                    for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
+                        long ck = ChunkPos.asLong(x, z);
+                        List<CrowdData.Emitter> bucket = sections.get(ck);
+                        if (bucket == null) {
+                            bucket = new ArrayList<>();
+                            sections.put(ck, bucket);
+                        }
+                        bucket.add(row);
+                    }
+                }
+            }
+            if (owner != null && (district == null || JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), owner) != district)) {
+                var sections = index.byOwner.computeIfAbsent(owner, k -> new Long2ObjectOpenHashMap<>());
+                for (int x = chunk(row.a[0] - radius); x <= chunk(row.a[0] + radius); x++) {
+                    for (int z = chunk(row.a[2] - radius); z <= chunk(row.a[2] + radius); z++) {
+                        long ck = ChunkPos.asLong(x, z);
+                        List<CrowdData.Emitter> bucket = sections.get(ck);
+                        if (bucket == null) {
+                            bucket = new ArrayList<>();
+                            sections.put(ck, bucket);
+                        }
+                        bucket.add(row);
+                    }
                 }
             }
         }
     }
 
     static boolean hasPoints(CrowdData.Emitter layout) {
-        var owners = index().byOwner;
-        return !owners.isEmpty() && owners.containsKey(PathBranches.owner(layout));
+        Index idx = index();
+        if (layout == null || layout.subLevel != null) return false;
+        if (!idx.byOwner.isEmpty() && idx.byOwner.containsKey(PathBranches.owner(layout))) return true;
+        if (!idx.byDistrict.isEmpty()) {
+            var district = JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), layout);
+            if (district != null && idx.byDistrict.containsKey(district)) return true;
+        }
+        return false;
     }
 
     private static List<CrowdData.Emitter> local(CrowdData.Emitter layout, double x, double z) {
-        var owners = index().byOwner;
-        if (layout == null || layout.subLevel != null || owners.isEmpty()) return List.of();
-        var sections = owners.get(PathBranches.owner(layout));
-        return sections == null ? List.of() : sections.getOrDefault(ChunkPos.asLong(chunk(x), chunk(z)), List.of());
+        Index idx = index();
+        if (layout == null || layout.subLevel != null) return List.of();
+        long key = ChunkPos.asLong(chunk(x), chunk(z));
+        List<CrowdData.Emitter> owned = List.of();
+        if (!idx.byOwner.isEmpty()) {
+            var sections = idx.byOwner.get(PathBranches.owner(layout));
+            if (sections != null) owned = sections.getOrDefault(key, List.of());
+        }
+        List<CrowdData.Emitter> bridged = List.of();
+        if (!idx.byDistrict.isEmpty()) {
+            var district = JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), layout);
+            if (district != null) {
+                var sections = idx.byDistrict.get(district);
+                if (sections != null) bridged = sections.getOrDefault(key, List.of());
+            }
+        }
+        if (bridged.isEmpty()) return owned;
+        if (owned.isEmpty()) return bridged;
+        var merged = new ArrayList<CrowdData.Emitter>(owned.size() + bridged.size());
+        merged.addAll(owned);
+        merged.addAll(bridged);
+        return merged;
     }
 
     static CrowdData.Emitter aversionAt(CrowdData.Emitter group, double x, double y, double z) {
@@ -244,7 +293,8 @@ final class PointInfluence {
         for (double scale : INTEREST_RING) {
             double gx = point.a[0] + Math.sin(angle) * reach * scale;
             double gz = point.a[2] + Math.cos(angle) * reach * scale;
-            if (PathBranches.inside(group, gx, gz, bodyRadius)) return new Aim(point, gx, gz);
+            if (PathBranches.inside(group, gx, gz, bodyRadius)
+                    && aversionAt(group, gx, point.a[1], gz) == null) return new Aim(point, gx, gz);
         }
         return null;
     }

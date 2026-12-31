@@ -35,13 +35,21 @@ final class SpawnPoints {
 
     private static final Map<CrowdData.Emitter, Plan> PLANS = new IdentityHashMap<>();
     private static final Map<CrowdData.Emitter, Plan> SERVER_PLANS = new IdentityHashMap<>();
+    private static long clientPlanRevision = Long.MIN_VALUE;
 
     private SpawnPoints() {}
+
+    static void clear() {
+        PLANS.clear();
+        clientPlanRevision = Long.MIN_VALUE;
+    }
 
     static void clearServerPlans() { SERVER_PLANS.clear(); }
 
     static CrowdData.Emitter chainOwner(CrowdData.Emitter point) {
         if (point == null) return null;
+        var district = PointCoverage.pointDistrict(point);
+        if (district != null) return district;
         var active = PointCoverage.owner(point);
         if (active != null) return active;
         for (var layout : PathBranches.activeEmitters()) {
@@ -61,6 +69,12 @@ final class SpawnPoints {
     }
 
     static List<String> availableChains(CrowdData.Emitter layout, String dimension) {
+        var district = JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), layout);
+        if (district != null) {
+            var set = new java.util.TreeSet<String>(chains(layout, dimension, false));
+            set.addAll(districtChains(district, dimension));
+            return List.copyOf(set);
+        }
         return chains(layout, dimension, false);
     }
 
@@ -117,7 +131,9 @@ final class SpawnPoints {
 
     static boolean isClosedChain(CrowdData.Emitter layout, String dimension, String chain) {
         var list = waypoints(layout, dimension, chain);
-        return list.size() >= 3 && list.stream().anyMatch(InfoPoints::waypointClosed);
+        if (list.size() >= 3 && list.stream().anyMatch(InfoPoints::waypointClosed)) return true;
+        var district = JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), layout);
+        return district != null && isDistrictRouteClosed(district, dimension, chain);
     }
 
     static void setChainClosed(CrowdData.Emitter layout, String dimension, String chain, boolean closed) {
@@ -311,6 +327,10 @@ final class SpawnPoints {
         if (layout == null) return null;
         boolean server = PathBranches.inServerScope();
         long revision = PathBranches.activeRevision();
+        if (!server && clientPlanRevision != revision) {
+            PLANS.clear();
+            clientPlanRevision = revision;
+        }
         var plans = server ? SERVER_PLANS : PLANS;
         var cached = plans.get(layout);
         if (cached != null && cached.revision == revision) return cached;
@@ -326,21 +346,33 @@ final class SpawnPoints {
             boolean routeLoop = mode == InfoPoints.SpawnMode.ROUTE && route.size() >= 3
                     && isDistrictRouteClosed(district, layout.dim, chain);
             long sig = mixSpawn(17L, layout);
+            for (var row : PathBranches.activeEmitters()) {
+                if (!InfoPoints.isWaypoint(row) || !Objects.equals(layout.dim, row.dim) || row.a == null) continue;
+                if (JurisdictionZones.pointInPolygonXZ(district.polygon, row.a[0], row.a[2])) {
+                    sig = mixWaypoint(sig, row);
+                }
+            }
+            boolean formationTeam = false;
             if (armed) {
                 var boundTeam = JurisdictionZones.districtArmedTeam(PathBranches.activeEmitters(), layout);
                 if (boundTeam != null) {
+                    formationTeam = boundTeam.mode() != null && boundTeam.mode() != CrowdTeams.Mode.WANDER;
                     sig = sig * 31L + (boundTeam.mode() == null ? 0 : boundTeam.mode().ordinal() + 1);
                     sig = sig * 31L + (boundTeam.byObject() ? boundTeam.sizePerCopy() : boundTeam.members());
                     sig = sig * 31L + (boundTeam.byObject() ? boundTeam.copiesCount() : 1);
                     sig = sig * 31L + Objects.hashCode(boundTeam.spacing());
+                    sig = sig * 31L + Objects.hashCode(boundTeam.mount());
                 }
             }
             var plan = new Plan(revision, sig);
             int total = CrowdRoster.requested(layout);
             double yaw = InfoPoints.yawRadians(layout);
             if (armed || mode == InfoPoints.SpawnMode.IDLE || (mode == InfoPoints.SpawnMode.ROUTE && !route.isEmpty())) {
+                double[][] offsets = formationTeam ? null : soloOffsets(total, yaw);
                 for (int i = 0; i < total; i++) {
-                    plan.byIndex.put(i, new Assignment(layout, layout.a[0], layout.a[1], layout.a[2],
+                    double ox = offsets == null ? 0.0 : offsets[i][0];
+                    double oz = offsets == null ? 0.0 : offsets[i][1];
+                    plan.byIndex.put(i, new Assignment(layout, layout.a[0] + ox, layout.a[1], layout.a[2] + oz,
                             yaw, mode, route, routeLoop, null));
                 }
             }
@@ -349,16 +381,21 @@ final class SpawnPoints {
         }
         if (PathBranches.owner(layout) != layout) return null;
 
+        var bridgeDistrict = JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), layout);
         var spawns = new ArrayList<CrowdData.Emitter>();
         long sig = 17L;
         for (var row : PathBranches.activeEmitters()) {
             if (!InfoPoints.isPoint(row) || !Objects.equals(layout.dim, row.dim)) continue;
             if (JurisdictionZones.isDistrictArmedSpawn(row)) continue;
-            if (PointCoverage.owner(row) != layout) continue;
-            if (InfoPoints.isSpawn(row) && row.enabled) {
-                spawns.add(row);
-                sig = mixSpawn(sig, row);
-            } else if (InfoPoints.isWaypoint(row)) {
+            if (PointCoverage.owner(row) == layout) {
+                if (InfoPoints.isSpawn(row) && row.enabled) {
+                    spawns.add(row);
+                    sig = mixSpawn(sig, row);
+                } else if (InfoPoints.isWaypoint(row)) {
+                    sig = mixWaypoint(sig, row);
+                }
+            } else if (bridgeDistrict != null && InfoPoints.isWaypoint(row) && row.a != null
+                    && JurisdictionZones.pointInPolygonXZ(bridgeDistrict.polygon, row.a[0], row.a[2])) {
                 sig = mixWaypoint(sig, row);
             }
         }
@@ -443,11 +480,15 @@ final class SpawnPoints {
         if (!InfoPoints.validChain(chain)) return List.of();
         return cache.computeIfAbsent(chain, key -> {
             var rows = waypoints(layout, dimension, key);
-            var points = new ArrayList<double[]>(rows.size());
-            for (var row : rows) {
-                if (row.enabled) points.add(new double[]{row.a[0], row.a[1], row.a[2]});
+            if (!rows.isEmpty()) {
+                var points = new ArrayList<double[]>(rows.size());
+                for (var row : rows) {
+                    if (row.enabled) points.add(new double[]{row.a[0], row.a[1], row.a[2]});
+                }
+                return List.copyOf(points);
             }
-            return List.copyOf(points);
+            var district = JurisdictionZones.bridgeDistrict(PathBranches.activeEmitters(), layout);
+            return district != null ? districtRoutePoints(district, dimension, key) : List.of();
         });
     }
 

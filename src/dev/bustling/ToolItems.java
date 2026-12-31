@@ -20,7 +20,8 @@ public final class ToolItems {
         COPY("copy_tool", "Copy Tool"),
         SETTINGS("client_settings", "Client Settings"),
         DEVICE("diffusion_device", "Diffusion Device"),
-        DISTRICT("district_tool", "District Tool");
+        DISTRICT("district_tool", "District Tool"),
+        SOUND_DEVICE("sound_device", "Sound Field Device");
 
         public final String id;
         private final String label;
@@ -41,6 +42,7 @@ public final class ToolItems {
                 case SETTINGS -> Items.HEART_OF_THE_SEA;
                 case DEVICE -> Items.SPAWNER;
                 case DISTRICT -> Items.HEART_OF_THE_SEA;
+                case SOUND_DEVICE -> Items.SPAWNER;
             };
         }
 
@@ -49,9 +51,10 @@ public final class ToolItems {
             CompoundTag marker = new CompoundTag();
             marker.putString(MARK, id);
             stack.set(DataComponents.CUSTOM_DATA, CustomData.of(marker));
-            String prefix = this == DEVICE ? "block" : "item";
+            boolean blockCarrier = this == DEVICE || this == SOUND_DEVICE;
+            String prefix = blockCarrier ? "block" : "item";
             stack.set(DataComponents.ITEM_NAME, Component.translatableWithFallback(prefix + ".bustling." + id, label));
-            if (this != DEVICE) stack.set(DataComponents.MAX_STACK_SIZE, 1);
+            if (!blockCarrier) stack.set(DataComponents.MAX_STACK_SIZE, 1);
             return stack;
         }
     }
@@ -74,6 +77,7 @@ public final class ToolItems {
     public static boolean isCopy(ItemStack stack) { return kind(stack) == Kind.COPY; }
     public static boolean isSettings(ItemStack stack) { return kind(stack) == Kind.SETTINGS; }
     public static boolean isDevice(ItemStack stack) { return kind(stack) == Kind.DEVICE; }
+    public static boolean isSoundDevice(ItemStack stack) { return kind(stack) == Kind.SOUND_DEVICE; }
     public static boolean isDistrict(ItemStack stack) { return kind(stack) == Kind.DISTRICT; }
 
     public static boolean isDrawingTool(ItemStack stack) {

@@ -409,13 +409,13 @@ public final class EditScreen extends UiScreen {
         groupIdField.setValue(knownGroupId);
         saveGroupId = addRenderableWidget(new UiButton(px(saveX), py(optionY), saveWidth, TAB_H, tr("team.save_id"),
                 -1, UiButton.Style.BUTTON, this::saveId));
-        int third = (panelW - 2 * PAD - 2 * GAP) / 3, countY = optionY + TAB_H + 4;
+        int third = (panelW - 2 * PAD - 2 * GAP) / 3, countY = optionY + TAB_H + UiMetrics.GAP_TIGHT;
         int fieldW = Math.min(48, Math.max(38, third / 2));
-        groupCopies = addRenderableWidget(new UiValue(px(PAD + third - fieldW), py(countY), fieldW, 17, 1, CrowdTeams.MAX_COPIES, 1,
+        groupCopies = addRenderableWidget(new UiValue(px(PAD + third - fieldW), py(countY), fieldW, UiMetrics.ROW_H_COMPACT, 1, CrowdTeams.MAX_COPIES, 1,
                 () -> currentGroup() == null ? 1 : currentGroup().copiesCount(), value -> setPopulation((int)value, null), 0, true));
-        groupSize = addRenderableWidget(new UiValue(px(PAD + 2 * third + GAP - fieldW), py(countY), fieldW, 17, 1, CrowdTeams.MAX_MEMBERS, 1,
+        groupSize = addRenderableWidget(new UiValue(px(PAD + 2 * third + GAP - fieldW), py(countY), fieldW, UiMetrics.ROW_H_COMPACT, 1, CrowdTeams.MAX_MEMBERS, 1,
                 () -> currentGroup() == null ? 1 : currentGroup().sizePerCopy(), value -> setPopulation(null, (int)value), 0, true));
-        groupSpacing = addRenderableWidget(new UiValue(px(panelW - PAD - fieldW), py(countY), fieldW, 17,
+        groupSpacing = addRenderableWidget(new UiValue(px(panelW - PAD - fieldW), py(countY), fieldW, UiMetrics.ROW_H_COMPACT,
                 CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING, 0.05, this::groupSpacingValue, this::setGroupSpacing, 2, true));
         groupSpacing.tip(tr("tool.spacing_tip"));
         int actionWidth = (panelW - 2 * PAD - 4 * GAP) / 5;
@@ -634,7 +634,7 @@ public final class EditScreen extends UiScreen {
                 if (unitIdx >= 0) {
                     CrowdTeams.CombatRole eff = team.effectiveRole(unitIdx, CrowdLoadouts.hasRangedMainhand(team.effectiveUnitEquipment(unitIdx)));
                     int roleAccent = eff == CrowdTeams.CombatRole.RANGED ? 0x38BDF8
-                            : eff == CrowdTeams.CombatRole.FLEE ? 0xC084FC : 0xF59E0B;
+                            : eff == CrowdTeams.CombatRole.FLEE ? 0xE05252 : 0xF59E0B;
                     String roleTip = switch (eff) {
                         case RANGED -> tr("combat_role.ranged_tip");
                         case MELEE -> tr("combat_role.melee_tip");
@@ -846,6 +846,7 @@ public final class EditScreen extends UiScreen {
             selectedGround.clear();
         }
         CrowdData.save();
+        CrowdPresence.markInteractiveEdit();
         ToolSounds.remove();
         rebuildRowFields();
     }
@@ -890,6 +891,7 @@ public final class EditScreen extends UiScreen {
         if (!sameLayout(row, current) || entityLocked() || !ClientCrowdStore.planningReady()
                 || !expected.equals(CrowdTeams.of(current)) || groups.equals(expected) || !CrowdTeams.valid(groups)) return false;
         setGroups(current, groups);
+        CrowdPresence.markInteractiveEdit();
         CrowdData.save();
         return true;
     }
@@ -939,6 +941,9 @@ public final class EditScreen extends UiScreen {
             actions.add(new GroupAction(tr("team.open"), () -> showGroup(group)));
             actions.add(new GroupAction(tr("mount.button"), () -> openMount(group)));
             actions.add(new GroupAction(tr("preset.menu_save"), () -> openSavePreset(group)));
+            if (!NodeGeometry.inverted(row) && !DiffuserData.isDiffuser(row)) {
+                actions.add(new GroupAction(tr("preset.menu_load"), this::openLoadPresets));
+            }
             actions.add(new GroupAction(tr("team.dissolve"),
                     () -> saveGroups(row, groups, CrowdTeams.detach(groups, Set.copyOf(group.objects())))));
         } else if (!selected.isEmpty()) {
@@ -951,14 +956,19 @@ public final class EditScreen extends UiScreen {
                     var created = next.getLast();
                     if (saveGroups(row, groups, next)) {
                         clearObjectSelection();
-                        openTeam = created;
                         openMount(created);
                     }
                 }));
             }
         }
-        if (openTeam == null && !NodeGeometry.inverted(row) && !DiffuserData.isDiffuser(row)) {
-            actions.add(new GroupAction(tr("preset.menu_load"), this::openLoadPresets));
+        if (openTeam == null && group == null) {
+            if (selected.isEmpty() && !entityLocked()) {
+                actions.add(new GroupAction(tr("squad_card.add_skin_ysm"), this::openPacks));
+                actions.add(new GroupAction(tr("squad_card.pick_world"), this::beginPick));
+            }
+            if (!NodeGeometry.inverted(row) && !DiffuserData.isDiffuser(row)) {
+                actions.add(new GroupAction(tr("preset.menu_load"), this::openLoadPresets));
+            }
         }
         if (actions.isEmpty()) return;
         showGroupMenu(actions, (int)x, (int)y);
@@ -1048,6 +1058,8 @@ public final class EditScreen extends UiScreen {
                     selectedMobs.clear();
                     selectedMobs.addAll(keys);
                 }
+            } else {
+                selectedMobs.clear();
             }
             setFocused(null);
             openGroupMenu(mouseX, mouseY);
@@ -1185,6 +1197,15 @@ public final class EditScreen extends UiScreen {
             }
             if (groupIdField.isFocused() && (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER || key == org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER)) {
                 saveId();
+                return true;
+            }
+        }
+        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_DELETE
+                && !(groupIdField != null && groupIdField.isFocused())
+                && !(getFocused() instanceof UiValue v && v.editing())) {
+            boolean hasSel = page == 0 ? !selectedMobs.isEmpty() : !selectedGround.isEmpty();
+            if (hasSel && !entityLocked()) {
+                removeSelected();
                 return true;
             }
         }
@@ -1520,7 +1541,7 @@ public final class EditScreen extends UiScreen {
             }
             return;
         }
-        var weight = hovered == null ? null : hovered.object();
+        var weight = FieldPreview.idle(hovered == null ? null : hovered.object(), emitter, openTeam);
         if (weight == null) {
             UiKit.icon(gg, UiIcons.STAT_PEOPLE, x + previewWidth / 2 - 6, y + 20, openTeam == null ? UiTheme.dim : listAccent());
             UiKit.textCenter(gg, openTeam == null ? tr("edit.model_preview") : tr("team.open"), x + previewWidth / 2, y + 40, UiTheme.dim);
@@ -1533,9 +1554,7 @@ public final class EditScreen extends UiScreen {
         var sizeTier = CrowdSizes.get(emitter, weight);
 
         if (AppearanceModes.isDefault(weight)) {
-            UiKit.icon(gg, UiIcons.MODE_WALK, x + previewWidth / 2 - 6,
-                    y + Math.max(18, listHeight / 2 - 4), UiTheme.muted);
-            if (listHeight >= 64) UiKit.textCenter(gg, tr(sizeTier.key), x + previewWidth / 2, y + listHeight - 16, sizeTier.tint);
+            FieldPreview.editor(gg, weight, sizeTier, x, y, previewWidth, listHeight);
             return;
         }
         if (SkinPackFiles.isPackRow(weight.id)) {
