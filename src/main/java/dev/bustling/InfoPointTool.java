@@ -38,18 +38,65 @@ public final class InfoPointTool {
     private static boolean movingPoint, moveDirty;
     private static boolean rotatingPoint, rotateDirty, altScrolled;
     private static Double preRotateYaw;
+    private static Vec3 pendingAnchor;
+    private static InfoPoints.Type pendingType;
+    private static String pendingDimension;
+    private static double pendingRadius = 8.0;
 
     private InfoPointTool() {}
 
     static boolean deleting() { return mode == TYPES.length; }
     static boolean waypointMode() { return !deleting() && TYPES[mode] == InfoPoints.Type.WAYPOINT; }
     static boolean hasActiveChain() { return waypointMode() && activeChain != null; }
+    static boolean hasPendingRadius() { return pendingAnchor != null && pendingType != null; }
+
+    static void cancelPendingRadius() {
+        pendingAnchor = null;
+        pendingType = null;
+        pendingDimension = null;
+        pendingRadius = 8.0;
+    }
+
+    private static boolean usesRadiusPlacement(InfoPoints.Type type) {
+        return type == InfoPoints.Type.INTEREST || type == InfoPoints.Type.AVERSION || type == InfoPoints.Type.GUIDE;
+    }
+
+    private static double computePendingRadius(Minecraft mc) {
+        if (mc.player == null || pendingAnchor == null) return pendingRadius;
+        Vec3 eye = mc.player.getEyePosition();
+        Vec3 look = mc.player.getViewVector(1).normalize();
+        double dy = pendingAnchor.y - eye.y;
+        double raw = pendingRadius;
+        if (Math.abs(look.y) > 0.03 && dy / look.y > 0.05) {
+            double t = Math.min(96.0, dy / look.y);
+            double hx = eye.x + look.x * t;
+            double hz = eye.z + look.z * t;
+            raw = Math.hypot(hx - pendingAnchor.x, hz - pendingAnchor.z);
+        } else {
+            Vec3 toCenter = pendingAnchor.subtract(eye);
+            double dist = Math.max(2.0, toCenter.length());
+            Vec3 dirCenter = toCenter.scale(1.0 / dist);
+            double dot = Compat1201.clamp(dirCenter.dot(look), -1.0, 1.0);
+            double angle = Math.acos(dot);
+            raw = dist * Math.tan(Math.min(angle, 1.38));
+        }
+        double snapped = Math.round(raw * 2.0) * 0.5;
+        return Compat1201.clamp(snapped, 1.0, InfoPoints.MAX_RADIUS);
+    }
 
     static String modeKey() { return deleting() ? "common.delete" : "point." + TYPES[mode].key(); }
 
     static String hudDetail(Minecraft mc) {
         if (mc.level == null || mc.player == null) return Texts.tr("common.not_selected");
         String dim = mc.level.dimension().location().toString();
+        if (hasPendingRadius()) {
+            if (!dim.equals(pendingDimension)) {
+                cancelPendingRadius();
+            } else {
+                pendingRadius = computePendingRadius(mc);
+                return Texts.tr("point.confirm_radius_hud", String.format(java.util.Locale.ROOT, "%.1f", pendingRadius));
+            }
+        }
         CrowdData.Emitter hovered = target(mc);
         if (deleting()) {
             if (hovered == null) return Texts.tr("common.not_selected");
@@ -107,6 +154,7 @@ public final class InfoPointTool {
 
     static void clear() {
         clearChain();
+        cancelPendingRadius();
         WAYPOINT_UNDO.clear();
         selectedPoint = null;
         movingPoint = false;
@@ -131,6 +179,13 @@ public final class InfoPointTool {
     }
 
     static void tick(Minecraft mc) {
+        if (hasPendingRadius()) {
+            if (!active(mc) || mc.level == null || !mc.level.dimension().location().toString().equals(pendingDimension)) {
+                cancelPendingRadius();
+            } else {
+                pendingRadius = computePendingRadius(mc);
+            }
+        }
         drag(mc);
     }
 
@@ -229,6 +284,7 @@ public final class InfoPointTool {
     }
 
     static void cycle(int direction) {
+        cancelPendingRadius();
         mode = Math.floorMod(mode + direction, TYPES.length + 1);
         if (!waypointMode()) clearChain();
         ToolHud.flash();
@@ -252,7 +308,13 @@ public final class InfoPointTool {
 
     static void key(InputEvent.Key event) {
         var mc = Minecraft.getInstance();
-        if (event.getAction() != GLFW.GLFW_PRESS || event.getKey() != GLFW.GLFW_KEY_DELETE || !active(mc)) return;
+        if (event.getAction() != GLFW.GLFW_PRESS || !active(mc)) return;
+        if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && hasPendingRadius()) {
+            cancelPendingRadius();
+            ToolSounds.step(false);
+            return;
+        }
+        if (event.getKey() != GLFW.GLFW_KEY_DELETE) return;
         CrowdData.Emitter victim = selectedPoint != null && CrowdData.EMITTERS.contains(selectedPoint)
                 && InfoPoints.isPoint(selectedPoint) ? selectedPoint : target(mc);
         if (victim == null || !deleteSinglePoint(victim)) return;
@@ -323,10 +385,29 @@ public final class InfoPointTool {
 
     private static void place(Minecraft mc) {
         if (!ClientCrowdStore.planningReady()) return;
+        String dimension = mc.level.dimension().location().toString();
+        if (hasPendingRadius()) {
+            if (!dimension.equals(pendingDimension)) {
+                cancelPendingRadius();
+                return;
+            }
+            double confirmedRadius = computePendingRadius(mc);
+            var placedType = pendingType;
+            var point = InfoPoints.create(pendingDimension, pendingAnchor);
+            point.pointType = placedType.key();
+            point.pointRadius = confirmedRadius;
+            CrowdData.EMITTERS.add(point);
+            selectedPoint = point;
+            cancelPendingRadius();
+            CrowdData.save();
+            ToolSounds.commit();
+            ToolHud.notify(Texts.tr("point.placed_radius", Texts.tr("point." + placedType.key()),
+                    String.format(java.util.Locale.ROOT, "%.1f", confirmedRadius)));
+            return;
+        }
         var hoveredPoint = target(mc);
         Vec3 location = ToolAim.layoutRay(mc.player, ToolAim.REACH);
         CrowdData.Emitter existing = hoveredPoint != null ? hoveredPoint : pick(mc, location);
-        String dimension = mc.level.dimension().location().toString();
         var type = TYPES[mode];
 
         if (existing != null) {
@@ -337,7 +418,7 @@ public final class InfoPointTool {
                         && dimension.equals(activeChainDimension)) {
                     var chainPoints = SpawnPoints.waypoints(owner, dimension, chain);
                     boolean closeMatch = !chainPoints.isEmpty() && (!activeChainPrepend
-                            ? existing == ForgeJdk.first(chainPoints) : existing == ForgeJdk.last(chainPoints));
+                            ? existing == Compat1201.first(chainPoints) : existing == Compat1201.last(chainPoints));
                     if (closeMatch && chainPoints.size() >= 3 && !SpawnPoints.isClosedChain(owner, dimension, chain)) {
                         SpawnPoints.setChainClosed(owner, dimension, chain, true);
                         WAYPOINT_UNDO.push(new WaypointUndo(existing, owner, dimension, chain, true));
@@ -370,6 +451,15 @@ public final class InfoPointTool {
         if (location == null) return;
         if (SablePlots.reserved(mc.level, location.x, location.z)) {
             ToolHud.notify(Texts.tr("notice.sable_devices_only"));
+            return;
+        }
+        if (usesRadiusPlacement(type)) {
+            pendingAnchor = location;
+            pendingType = type;
+            pendingDimension = dimension;
+            pendingRadius = 1.0;
+            ToolSounds.step(true);
+            ToolHud.notify(Texts.tr("point.drag_radius_hint"));
             return;
         }
         var point = InfoPoints.create(dimension, location);
@@ -441,6 +531,12 @@ public final class InfoPointTool {
 
     static void rightClick(Minecraft mc) {
         if (!ClientCrowdStore.planningReady() || !LayoutFilter.shows(LayoutFilter.Kind.POINT)) return;
+        if (hasPendingRadius()) {
+            cancelPendingRadius();
+            ToolSounds.step(false);
+            ToolHud.notify(Texts.tr("point.radius_cancelled"));
+            return;
+        }
         if (waypointMode() && Screen.hasAltDown()) {
             undoLastWaypoint(mc);
             return;
@@ -465,7 +561,7 @@ public final class InfoPointTool {
                 activeChainOwner = action.owner();
                 activeChainDimension = dim;
                 activeChainPrepend = false;
-                selectedPoint = ForgeJdk.last(points);
+                selectedPoint = Compat1201.last(points);
                 CrowdData.save();
                 ToolSounds.step(false);
                 ToolHud.notify(Texts.tr("history.undone"));
@@ -479,7 +575,7 @@ public final class InfoPointTool {
                         activeChain = action.chain();
                         activeChainOwner = action.owner();
                         activeChainDimension = dim;
-                        selectedPoint = activeChainPrepend ? ForgeJdk.first(remaining) : ForgeJdk.last(remaining);
+                        selectedPoint = activeChainPrepend ? Compat1201.first(remaining) : Compat1201.last(remaining);
                     }
                 }
                 CrowdData.save();
@@ -491,10 +587,10 @@ public final class InfoPointTool {
         if (hasActiveChain() && Objects.equals(dim, activeChainDimension)) {
             var points = SpawnPoints.waypoints(activeChainOwner, dim, activeChain);
             if (!points.isEmpty()) {
-                CrowdData.Emitter tail = activeChainPrepend ? ForgeJdk.first(points) : ForgeJdk.last(points);
+                CrowdData.Emitter tail = activeChainPrepend ? Compat1201.first(points) : Compat1201.last(points);
                 deleteSinglePoint(tail);
                 var remaining = SpawnPoints.waypoints(activeChainOwner, dim, activeChain);
-                if (!remaining.isEmpty()) selectedPoint = activeChainPrepend ? ForgeJdk.first(remaining) : ForgeJdk.last(remaining);
+                if (!remaining.isEmpty()) selectedPoint = activeChainPrepend ? Compat1201.first(remaining) : Compat1201.last(remaining);
                 CrowdData.save();
                 ToolSounds.remove();
                 ToolHud.notify(Texts.tr("history.undone"));
@@ -511,6 +607,10 @@ public final class InfoPointTool {
             selectedPoint = point;
             mc.setScreen(new InfoPointScreen(CrowdEdits.key(point), null));
         }
+    }
+
+    static CrowdData.Emitter hovered(Minecraft mc) {
+        return target(mc);
     }
 
     private static CrowdData.Emitter target(Minecraft mc) {
@@ -545,8 +645,9 @@ public final class InfoPointTool {
         String dimension = mc.level.dimension().location().toString();
         var item = ToolAim.activeTool(mc);
         if (item != ToolItems.Kind.POINT && hasActiveChain()) clearChain();
+        if (item != ToolItems.Kind.POINT && hasPendingRadius()) cancelPendingRadius();
         boolean deleting = item == ToolItems.Kind.POINT && deleting();
-        var hovered = item == ToolItems.Kind.POINT ? target(mc) : null;
+        var hovered = (item == ToolItems.Kind.POINT || item == ToolItems.Kind.COPY) ? target(mc) : null;
         var deletingChainOwner = deleting && hovered != null && InfoPoints.isWaypoint(hovered)
                 ? SpawnPoints.chainOwner(hovered) : null;
         String deletingChain = deleting && hovered != null && InfoPoints.isWaypoint(hovered)
@@ -554,7 +655,7 @@ public final class InfoPointTool {
         var camera = event.getCamera().getPosition();
         var pose = event.getPoseStack();
         var buffers = mc.renderBuffers().bufferSource();
-        var layer = RenderType.debugQuads();
+        var layer = OverlayQuads.layer();
         var labels = new ArrayList<Label>();
         var consumer = buffers.getBuffer(layer);
         var matrix = pose.last().pose();
@@ -607,11 +708,11 @@ public final class InfoPointTool {
             var text = Component.literal(unreachable ? Texts.tr("point.unreachable_label", title) : title)
                     .withStyle(ChatFormatting.BOLD);
             float half = mc.font.width(text) / 2f;
-            float scale = (float)ForgeJdk.clamp(.032 + .00115 * (Math.sqrt(distance) - 4), .032, .061);
+            float scale = (float)Compat1201.clamp(.032 + .00115 * (Math.sqrt(distance) - 4), .032, .061);
             pose.pushPose();
             pose.translate(x, a[1] + .80 - camera.y, z);
             pose.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
-            pose.scale(scale, -scale, scale);
+            pose.scale(-scale, -scale, scale);
             var labelPose = new Matrix4f(pose.last().pose());
             pose.popPose();
             int accent = 0xff000000 | (red ? InfoPoints.UNREACHABLE_COLOR : type.color);
@@ -637,14 +738,14 @@ public final class InfoPointTool {
                         1f, chainRed ? .35f : 1f, chainRed ? .39f : 1f, .92f);
             }
             if (closed) {
-                offset = drawDashedLine(consumer, matrix, camera, ForgeJdk.last(points).a, ForgeJdk.first(points).a,
+                offset = drawDashedLine(consumer, matrix, camera, Compat1201.last(points).a, Compat1201.first(points).a,
                         offset, 1f, chainRed ? .35f : 1f, chainRed ? .39f : 1f, .92f);
             }
             if (!closed && hasActiveChain() && dimension.equals(activeChainDimension)
                     && entry.getKey().chain().equals(activeChain)
                     && entry.getKey().owner() == activeChainOwner && !points.isEmpty()) {
-                double[] anchor = (activeChainPrepend ? ForgeJdk.first(points) : ForgeJdk.last(points)).a;
-                boolean canClose = points.size() >= 3 && hovered == (activeChainPrepend ? ForgeJdk.last(points) : ForgeJdk.first(points));
+                double[] anchor = (activeChainPrepend ? Compat1201.first(points) : Compat1201.last(points)).a;
+                boolean canClose = points.size() >= 3 && hovered == (activeChainPrepend ? Compat1201.last(points) : Compat1201.first(points));
                 if (canClose) {
                     drawDashedLine(consumer, matrix, camera, anchor, hovered.a, offset, .58f, .96f, .86f, .92f);
                 } else {
@@ -657,10 +758,36 @@ public final class InfoPointTool {
             }
         }
 
+        if (hasPendingRadius() && dimension.equals(pendingDimension)) {
+            double rad = computePendingRadius(mc);
+            pendingRadius = rad;
+            double px = pendingAnchor.x - camera.x, py = pendingAnchor.y + .18 - camera.y, pz = pendingAnchor.z - camera.z;
+            int col = pendingType.color;
+            float cr = ((col >> 16) & 255) / 255f;
+            float cg = ((col >> 8) & 255) / 255f;
+            float cb = (col & 255) / 255f;
+            disc(consumer, matrix, px, py - .01, pz, rad, 64, cr, cg, cb, .14f);
+            ring(consumer, matrix, px, py, pz, rad, 64, cr, cg, cb, .92f, .10);
+            ring(consumer, matrix, px, py + .004, pz, .42, 32, 1f, 1f, 1f, .95f, .09);
+            String previewText = Texts.tr("point." + pendingType.key()) + " · " + String.format(java.util.Locale.ROOT, "%.1fm", rad);
+            var text = Component.literal(previewText).withStyle(ChatFormatting.BOLD);
+            float half = mc.font.width(text) / 2f;
+            double distSq = camera.distanceToSqr(pendingAnchor.x, pendingAnchor.y, pendingAnchor.z);
+            float scale = (float) Compat1201.clamp(.032 + .00115 * (Math.sqrt(distSq) - 4), .032, .061);
+            pose.pushPose();
+            pose.translate(px, pendingAnchor.y + .85 - camera.y, pz);
+            pose.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
+            pose.scale(-scale, -scale, scale);
+            var labelPose = new Matrix4f(pose.last().pose());
+            pose.popPose();
+            labelQuad(consumer, labelPose, half + 5, -8, -6, 0xff000000 | col);
+            labelQuad(consumer, labelPose, half + 5, -6, 6, 0xf21a222b);
+            labels.add(new Label(text, -half, 0xfffafafd, labelPose));
+        }
+
         buffers.endBatch(layer);
         for (var label : labels) {
-            mc.font.drawInBatch(label.text(), label.x(), -4, label.color(), true, label.pose(), buffers,
-                    Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
+            ShaderOverlayPass.drawLabelText(mc.font, label.text(), label.x(), -4, label.color(), label.pose(), buffers);
         }
         if (!labels.isEmpty()) buffers.endBatch();
     }
@@ -729,7 +856,7 @@ public final class InfoPointTool {
         double previousX = 1, previousZ = 0;
         float height = (float)y;
         for (int i = 1; i <= segments; i++) {
-            double angle = (2.0 * Math.PI) * i / segments;
+            double angle = (Math.PI * 2.0) * i / segments;
             double nextX = Math.cos(angle), nextZ = Math.sin(angle);
             consumer.vertex(matrix, (float)x, height, (float)z).color(red, green, blue, alpha).endVertex();
             consumer.vertex(matrix, (float)(x + nextX * radius), height, (float)(z + nextZ * radius)).color(red, green, blue, alpha).endVertex();
@@ -741,10 +868,10 @@ public final class InfoPointTool {
     }
 
     private static void labelQuad(VertexConsumer consumer, Matrix4f pose, float half, float top, float bottom, int color) {
-        consumer.vertex(pose, -half, top, -.1f).color(color).endVertex();
-        consumer.vertex(pose, -half, bottom, -.1f).color(color).endVertex();
-        consumer.vertex(pose, half, bottom, -.1f).color(color).endVertex();
-        consumer.vertex(pose, half, top, -.1f).color(color).endVertex();
+        consumer.vertex(pose, -half, top, .1f).color(color).endVertex();
+        consumer.vertex(pose, -half, bottom, .1f).color(color).endVertex();
+        consumer.vertex(pose, half, bottom, .1f).color(color).endVertex();
+        consumer.vertex(pose, half, top, .1f).color(color).endVertex();
     }
 
     private static void ring(VertexConsumer consumer, Matrix4f matrix, double x, double y, double z, double radius,
@@ -753,7 +880,7 @@ public final class InfoPointTool {
         double inside = radius - thickness / 2, outside = radius + thickness / 2;
         float height = (float)y;
         for (int i = 1; i <= segments; i++) {
-            double angle = (2.0 * Math.PI) * i / segments;
+            double angle = (Math.PI * 2.0) * i / segments;
             double nextX = Math.cos(angle), nextZ = Math.sin(angle);
             consumer.vertex(matrix, (float)(x + previousX * inside), height, (float)(z + previousZ * inside)).color(red, green, blue, alpha).endVertex();
             consumer.vertex(matrix, (float)(x + nextX * inside), height, (float)(z + nextZ * inside)).color(red, green, blue, alpha).endVertex();

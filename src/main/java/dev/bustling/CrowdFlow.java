@@ -91,7 +91,7 @@ public final class CrowdFlow {
                   )
                   < 0.05;
          } else if (CrowdBounds.polygon(var0)) {
-            var3.triangles = PolygonTool.triangulate(NodeGeometry.polygon(var0));
+            var3.triangles = CommonPolygonGeometry.triangulate(NodeGeometry.polygon(var0));
             var3.areas = new double[var3.triangles.size()];
 
             for (int var8 = 0; var8 < var3.areas.length; var8++) {
@@ -343,7 +343,6 @@ public final class CrowdFlow {
    }
 
    public static final class State {
-      public PathBranches.Route branchRoute;
       public double progress;
       public double lane;
       public double heading;
@@ -353,5 +352,6 @@ public final class CrowdFlow {
       public int stuck;
       private long rng;
       private boolean target;
+      public PathBranches.Route branchRoute;
    }
 }

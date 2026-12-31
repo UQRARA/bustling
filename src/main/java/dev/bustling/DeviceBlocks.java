@@ -7,6 +7,7 @@ import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
@@ -16,12 +17,15 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.event.level.BlockEvent;
 
-/** Marked devices share the vanilla spawner block but have spawning disabled. */
+/** Marked devices (diffusers and sound field devices) share the vanilla spawner block with spawning disabled. */
 public final class DeviceBlocks {
     private DeviceBlocks() {}
 
     public static InteractionResult place(UseOnContext context) {
-        if (!(context.getLevel() instanceof ServerLevel level) || !ToolItems.isDevice(context.getItemInHand())) {
+        ItemStack hand = context.getItemInHand();
+        boolean isDiffuser = ToolItems.isDevice(hand);
+        boolean isSound = ToolItems.isSoundDevice(hand);
+        if (!(context.getLevel() instanceof ServerLevel level) || (!isDiffuser && !isSound)) {
             return ForgeHooks.onPlaceItemIntoWorld(context);
         }
         if (!ServerCrowdStore.writable()) return InteractionResult.FAIL;
@@ -29,14 +33,19 @@ public final class DeviceBlocks {
         InteractionResult result = ForgeHooks.onPlaceItemIntoWorld(context);
         if (result.consumesAction() && level.getBlockEntity(pos) instanceof SpawnerBlockEntity spawner) {
             disableSpawner(level, pos, spawner);
-            ServerCrowdStore.placeDiffuser(level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ(),
-                    SablePlots.plotAt(level, pos.getX() + .5, pos.getZ() + .5));
+            String dim = level.dimension().location().toString();
+            var plot = SablePlots.plotAt(level, pos.getX() + .5, pos.getZ() + .5);
+            if (isSound) {
+                String mount = SoundDeviceData.mountFromClickedFace(context.getClickedFace());
+                ServerCrowdStore.placeSoundDevice(dim, pos.getX(), pos.getY(), pos.getZ(), plot, mount);
+            } else {
+                ServerCrowdStore.placeDiffuser(dim, pos.getX(), pos.getY(), pos.getZ(), plot);
+            }
         }
         return result;
     }
 
     static void prepareSpawner(ServerLevel level, BlockPos pos) {
-        // Older custom devices may lack a block entity until first accessed after migration.
         if (level.getBlockEntity(pos) instanceof SpawnerBlockEntity spawner) disableSpawner(level, pos, spawner);
     }
 
@@ -58,27 +67,32 @@ public final class DeviceBlocks {
         if (!ServerCrowdStore.hasDevice(level, pos)) return;
         var server = level.getServer();
         BlockPos target = pos.immutable();
-        // Placement events can roll back snapshots before the world edit is approved.
         server.tell(new TickTask(server.getTickCount(), () -> {
             if (level.hasChunkAt(target) && !level.getBlockState(target).is(Blocks.SPAWNER)) {
-                ServerCrowdStore.removeDiffuser(key(level, target));
+                ServerCrowdStore.removeDeviceAt(level, target);
             }
         }));
     }
 
     static void drop(BlockEvent.BreakEvent event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || !event.getState().is(Blocks.SPAWNER)
-                || !ServerCrowdStore.hasDevice(level, event.getPos())) return;
+        if (!(event.getLevel() instanceof ServerLevel level) || !event.getState().is(Blocks.SPAWNER)) return;
+        CrowdData.Emitter device = ServerCrowdStore.deviceAt(level, event.getPos());
+        if (device == null) return;
         event.setExpToDrop(0);
-        BlockPos pos = event.getPos().immutable();
-        level.getServer().tell(new TickTask(level.getServer().getTickCount(), () -> {
-            if (event.isCanceled() || !level.hasChunkAt(pos) || level.getBlockState(pos).is(Blocks.SPAWNER)) return;
-            level.addFreshEntity(new ItemEntity(level, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5,
-                    ToolItems.Kind.DEVICE.stack()));
-        }));
+        if (event.getPlayer() != null && !event.getPlayer().isCreative()) {
+            BlockPos pos = event.getPos();
+            ItemStack dropStack = SoundDeviceData.isSoundDevice(device)
+                    ? ToolItems.Kind.SOUND_DEVICE.stack()
+                    : ToolItems.Kind.DEVICE.stack();
+            level.addFreshEntity(new ItemEntity(level, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, dropStack));
+        }
     }
 
     static String key(ServerLevel level, BlockPos pos) {
         return DiffuserData.key(level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    static String soundKey(ServerLevel level, BlockPos pos) {
+        return SoundDeviceData.key(level.dimension().location().toString(), pos.getX(), pos.getY(), pos.getZ());
     }
 }

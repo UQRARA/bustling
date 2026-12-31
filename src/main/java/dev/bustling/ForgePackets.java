@@ -13,7 +13,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 final class ForgePackets {
-    private static final String VERSION = "1";
+    private static final String VERSION = "2";
     private static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation("bustling", "layouts"))
             .networkProtocolVersion(() -> VERSION)
@@ -67,6 +67,21 @@ final class ForgePackets {
     static Registrar registration() { return REGISTRATION; }
     static boolean remote(Connection connection) { return connection != null && CHANNEL.isRemotePresent(connection); }
     static boolean hasChannel(ServerPlayer player, Type<?> type) { return player != null && player.connection != null && remote(player.connection.connection); }
-    static void sendToPlayer(ServerPlayer player, Payload packet) { CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet); }
-    static void sendToServer(Payload packet) { CHANNEL.sendToServer(packet); }
+    static boolean hasClientChannel(Type<?> type) { return ClientChannel.present(); }
+    static boolean hasClientChannel() { return ClientChannel.present(); }
+    static void sendToPlayer(ServerPlayer player, Payload packet, Payload... extra) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+        if (extra != null) for (Payload p : extra) CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), p);
+    }
+    static void sendToServer(Payload packet, Payload... extra) {
+        CHANNEL.sendToServer(packet);
+        if (extra != null) for (Payload p : extra) CHANNEL.sendToServer(p);
+    }
+
+    static final class ClientChannel {
+        static boolean present() {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            return mc != null && mc.getConnection() != null && remote(mc.getConnection().getConnection());
+        }
+    }
 }

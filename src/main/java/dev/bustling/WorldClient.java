@@ -1,4 +1,5 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -28,31 +29,35 @@ public final class WorldClient {
         SablePlots.clientCompatDisabled = WorldSystem::isCompatDisabled;
         WorldHooks.openPanel = WorldClient::openWorldPanel;
         WorldHooks.openDiffuser = DiffuserScreen::open;
+        SoundDeviceShapes.clientMountLookup = ToolModels::clientSoundMount;
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::use);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, ClientToolInput::scroll);
-        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.TickEvent.ClientTickEvent event) -> { if (event.phase == net.minecraftforge.event.TickEvent.Phase.START) refreshWorldMode(); });
+        MinecraftForge.EVENT_BUS.addListener(ClientToolInput::key);
+        MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent event) -> { if (event.phase == TickEvent.Phase.START) refreshWorldMode(); });
         MinecraftForge.EVENT_BUS.addListener(ClientToolInput::tick);
         MinecraftForge.EVENT_BUS.addListener(WorldClient::onLogin);
         MinecraftForge.EVENT_BUS.addListener(WorldClient::onLogout);
-        MinecraftForge.EVENT_BUS.addListener(DiffuserClient::draw);
-        MinecraftForge.EVENT_BUS.addListener(NodeTool::draw);
-        MinecraftForge.EVENT_BUS.addListener(OpenBoundaryRenderer::draw);
-        MinecraftForge.EVENT_BUS.addListener(InfoPointTool::draw);
+        MinecraftForge.EVENT_BUS.addListener(ShaderOverlayPass::onRenderLevelStage);
+        MinecraftForge.EVENT_BUS.addListener(SoundDeviceClient::onBlockScreenEffect);
+        MinecraftForge.EVENT_BUS.addListener(SoundDevicePlayer::tick);
+        MinecraftForge.EVENT_BUS.addListener(PresetPreviewPopup::onScreenRenderPost);
+        WantedTracker.CLIENT.setScopeResolver((emitter, x, z) -> JurisdictionZones.scopeKey(CrowdData.EMITTERS, emitter, x, z));
+        MinecraftForge.EVENT_BUS.addListener(JurisdictionClient::tick);
+        MinecraftForge.EVENT_BUS.addListener(DistrictTool::key);
         MinecraftForge.EVENT_BUS.addListener(InfoPointTool::key);
         MinecraftForge.EVENT_BUS.addListener(AreaPlacement::key);
         MinecraftForge.EVENT_BUS.addListener(PathContinuation::key);
         MinecraftForge.EVENT_BUS.addListener(NodeTool::tick);
         MinecraftForge.EVENT_BUS.addListener(NodeTool::key);
-        MinecraftForge.EVENT_BUS.addListener(WandLaser::draw);
-        MinecraftForge.EVENT_BUS.addListener(PasteEffects::draw);
         MinecraftForge.EVENT_BUS.addListener(ToolParticles::tick);
         MinecraftForge.EVENT_BUS.addListener(CrowdNavigation::tick);
+        MinecraftForge.EVENT_BUS.addListener(CrowdDynamicLights::tick);
         MinecraftForge.EVENT_BUS.addListener(CrowdUmbrellas::tick);
         MinecraftForge.EVENT_BUS.addListener(CrowdRagdolls::tick);
-        MinecraftForge.EVENT_BUS.addListener(CrowdRagdolls::render);
         CrowdRagdolls.install();
         MinecraftForge.EVENT_BUS.addListener(ClientCrowdStore::tick);
         MinecraftForge.EVENT_BUS.addListener(YsmClientModels::tick);
+        MinecraftForge.EVENT_BUS.addListener(NativeAnimLayer::tick);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, YsmClientModels::hideNameTag);
         MinecraftForge.EVENT_BUS.addListener(ToolMotion::advance);
         MinecraftForge.EVENT_BUS.addListener(DwellHud::render);
@@ -61,6 +66,7 @@ public final class WorldClient {
         WorldSystem.onRuntimeReset = WorldClient::clear;
         WorldSystem.onRagdollCombatToggled = LayoutPayloads::sendRagdollCombatMode;
         CrowdNavigation.perfTickHook = ModPerfHud::addCpuTickNs;
+        SoundDevicePlayer.ensureSoundsDir();
     }
 
     static void refreshWorldMode() {
@@ -73,7 +79,9 @@ public final class WorldClient {
         ClientCrowdStore.resetSession();
         ClientCrowdStore.openWorld(Minecraft.getInstance());
         ClientSkinPacks.reload();
+        SoundDevicePlayer.reloadCatalog();
     }
+
     private static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         WorldSystem.setLocalWorld(false);
         WorldSystem.serverComputeActive = false;
@@ -86,9 +94,16 @@ public final class WorldClient {
         PointCoverage.clear();
         PasteEffects.clear();
         CrowdRagdolls.clear();
+        WantedTracker.CLIENT.clear();
+        JurisdictionClient.clear();
+        DistrictTool.clear();
+        CombatTargetRenderer.clear();
+        CrowdDynamicLights.clear();
         CrowdUmbrellas.clear();
         ClientSkinPacks.clearRemote();
         YsmClientModels.clear();
+        NativeAnimLayer.clear();
+        SoundDevicePlayer.clear();
         ClientCrowdStore.resetSession();
         ModPerfHud.clearAll();
     }
@@ -104,19 +119,23 @@ public final class WorldClient {
         WandLaser.clear();
         PasteEffects.clear();
         CrowdRagdolls.clear();
+        WantedTracker.CLIENT.clear();
         ToolParticles.clear();
         CrowdNavigation.clear();
+        CombatTargetRenderer.clear();
+        CrowdDynamicLights.clear();
         CrowdEquipmentRender.clear();
         CrowdUmbrellas.clear();
         PointInfluence.clear();
         InvertedZones.clear();
         CrowdFootsteps.clear();
-        CrowdRagdolls.clear();
         MobMotion.clear();
         YsmClientModels.clearProxies();
+        NativeAnimLayer.clearProxies();
         RenderPolicy.clear();
         CachedShadowCaster.clear();
         CrowdRenderer.clearRuntime();
+        SoundDevicePlayer.clear();
         ModPerfHud.resetMetrics();
     }
 }

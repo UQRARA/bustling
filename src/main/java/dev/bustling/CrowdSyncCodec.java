@@ -3,114 +3,195 @@ package dev.bustling;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.network.FriendlyByteBuf;
-import static dev.bustling.LayoutPayloads.*;
 
-/** Each packet is independently decodable. Delta semantics apply only to roster membership. */
 final class CrowdSyncCodec {
-    private static final int HURT = 1, AGGRO = 2, TARGET = 4, WIDE = 8, NEXT = 16, RAW_SPEED = 32, LEVEL_Y = 64, PANIC = 128;
-    private static final int SCALE = 256;
-    private static final double YAW_STEP = Math.PI / 128;
-    private record Anchor(int x, int y, int z) {}
-    private static Anchor anchor(List<SyncActor> actors) {
-        var a = ForgeJdk.first(actors);
-        return new Anchor((int)Math.floor(a.x()), (int)Math.floor(a.y()), (int)Math.floor(a.z()));
-    }
-    private static long offset(double value, int origin) { return Math.round((value - origin) * SCALE); }
-    private static boolean fits(double value, int origin) {
-        long v = offset(value, origin);
-        return Double.isFinite(value) && v >= Short.MIN_VALUE && v <= Short.MAX_VALUE;
-    }
-    private static int flags(SyncActor a, int previous, Anchor base) {
-        int flags = (a.hurt() ? HURT : 0) | (a.aggro() ? AGGRO : 0);
-        if (a.panic()) flags |= PANIC;
-        if (a.aggroTarget() >= 0) flags |= TARGET;
-        if (a.index() == previous + 1) flags |= NEXT;
-        if (!fits(a.x(), base.x) || !fits(a.y(), base.y) || !fits(a.z(), base.z)) flags |= WIDE;
-        else if (offset(a.y(), base.y) == 0) flags |= LEVEL_Y;
-        if (!(a.speed() >= 0 && a.speed() <= 255 / 32f)) flags |= RAW_SPEED;
-        return flags;
-    }
-    static int actorSectionBytes(List<SyncActor> actors) {
-        if (actors.isEmpty()) return 0;
-        Anchor base = anchor(actors);
-        int size = 12, previous = -1;
-        for (var a : actors) {
-            int f = flags(a, previous, base);
-            size += 2 + ((f & WIDE) != 0 ? 24 : 6) + ((f & RAW_SPEED) != 0 ? 4 : 1);
-            if ((f & LEVEL_Y) != 0) size -= 2;
-            if ((f & NEXT) == 0) size += CrowdWireSize.varIntSize(a.index());
-            if ((f & TARGET) != 0) size += CrowdWireSize.varIntSize(a.aggroTarget());
-            previous = a.index();
-        }
-        return size;
-    }
-    static void write(FriendlyByteBuf b, CrowdComputeSync p) {
-        b.writeUtf(p.dim(), 128);
-        b.writeUtf(p.emitterId(), 160);
-        b.writeVarInt(p.totalCount());
-        b.writeVarLong(p.worldDay());
-        b.writeBoolean(p.full());
-        b.writeVarInt(p.actors().size());
-        if (!p.actors().isEmpty()) {
-            Anchor base = anchor(p.actors());
-            b.writeInt(base.x); b.writeInt(base.y); b.writeInt(base.z);
-            int previous = -1;
-            for (var a : p.actors()) {
-                int f = flags(a, previous, base);
-                b.writeByte(f);
-                if ((f & NEXT) == 0) b.writeVarInt(a.index());
-                if ((f & WIDE) != 0) {
-                    b.writeDouble(a.x()); b.writeDouble(a.y()); b.writeDouble(a.z());
-                } else {
-                    b.writeShort((int)offset(a.x(), base.x));
-                    if ((f & LEVEL_Y) == 0) b.writeShort((int)offset(a.y(), base.y));
-                    b.writeShort((int)offset(a.z(), base.z));
-                }
-                b.writeByte((int)Math.round(a.yaw() / YAW_STEP));
-                if ((f & RAW_SPEED) != 0) b.writeFloat(a.speed());
-                else b.writeByte(Math.round(a.speed() * 32));
-                if ((f & TARGET) != 0) b.writeVarInt(a.aggroTarget());
-                previous = a.index();
+   private static final int HURT = 1;
+   private static final int AGGRO = 2;
+   private static final int TARGET = 4;
+   private static final int WIDE = 8;
+   private static final int NEXT = 16;
+   private static final int RAW_SPEED = 32;
+   private static final int LEVEL_Y = 64;
+   private static final int PANIC = 128;
+   private static final int SCALE = 256;
+   private static final double YAW_STEP = 0.02454369260617026;
+
+   private static CrowdSyncCodec.Anchor anchor(List<LayoutPayloads.SyncActor> var0) {
+      LayoutPayloads.SyncActor var1 = (LayoutPayloads.SyncActor)Compat1201.first(var0);
+      return new CrowdSyncCodec.Anchor((int)Math.floor(var1.x()), (int)Math.floor(var1.y()), (int)Math.floor(var1.z()));
+   }
+
+   private static long offset(double var0, int var2) {
+      return Math.round((var0 - var2) * 256.0);
+   }
+
+   private static boolean fits(double var0, int var2) {
+      long var3 = offset(var0, var2);
+      return Double.isFinite(var0) && var3 >= -32768L && var3 <= 32767L;
+   }
+
+   private static int flags(LayoutPayloads.SyncActor var0, int var1, CrowdSyncCodec.Anchor var2) {
+      int var3 = (var0.hurt() ? 1 : 0) | (var0.aggro() ? 2 : 0);
+      if (var0.panic()) {
+         var3 |= 128;
+      }
+
+      if (var0.aggroTarget() >= 0) {
+         var3 |= 4;
+      }
+
+      if (var0.index() == var1 + 1) {
+         var3 |= 16;
+      }
+
+      if (!fits(var0.x(), var2.x) || !fits(var0.y(), var2.y) || !fits(var0.z(), var2.z)) {
+         var3 |= 8;
+      } else if (offset(var0.y(), var2.y) == 0L) {
+         var3 |= 64;
+      }
+
+      if (!(var0.speed() >= 0.0F) || !(var0.speed() <= 7.96875F)) {
+         var3 |= 32;
+      }
+
+      return var3;
+   }
+
+   static int actorSectionBytes(List<LayoutPayloads.SyncActor> var0) {
+      if (var0.isEmpty()) {
+         return 0;
+      } else {
+         CrowdSyncCodec.Anchor var1 = anchor(var0);
+         int var2 = 12;
+         int var3 = -1;
+
+         for (LayoutPayloads.SyncActor var4 : var0) {
+            int var6 = flags(var4, var3, var1);
+            var2 += 2 + ((var6 & 8) != 0 ? 24 : 6) + ((var6 & 32) != 0 ? 4 : 1);
+            if ((var6 & 64) != 0) {
+               var2 -= 2;
             }
-        }
-        b.writeVarInt(p.deaths().size());
-        for (var d : p.deaths()) {
-            b.writeVarInt(d.index()); b.writeDouble(d.x()); b.writeDouble(d.y()); b.writeDouble(d.z());
-        }
-    }
-    private static int count(FriendlyByteBuf b) {
-        int n = b.readVarInt();
-        if (n < 0 || n > 20000) throw new IllegalArgumentException("Invalid crowd roster size " + n);
-        return n;
-    }
-    static CrowdComputeSync read(FriendlyByteBuf b) {
-        String dim = b.readUtf(128), id = b.readUtf(160);
-        int total = b.readVarInt();
-        long day = b.readVarLong();
-        boolean full = b.readBoolean();
-        int n = count(b);
-        var actors = new ArrayList<SyncActor>(n);
-        if (n > 0) {
-            Anchor base = new Anchor(b.readInt(), b.readInt(), b.readInt());
-            int previous = -1;
-            for (int i = 0; i < n; i++) {
-                int f = b.readUnsignedByte();
-                int index = (f & NEXT) != 0 ? previous + 1 : b.readVarInt();
-                boolean wide = (f & WIDE) != 0;
-                double x = wide ? b.readDouble() : base.x + b.readShort() / (double) SCALE;
-                double y = wide ? b.readDouble() : base.y + ((f & LEVEL_Y) == 0 ? b.readShort() / (double) SCALE : 0);
-                double z = wide ? b.readDouble() : base.z + b.readShort() / (double) SCALE;
-                float yaw = (float)(b.readByte() * YAW_STEP);
-                float speed = (f & RAW_SPEED) != 0 ? b.readFloat() : b.readUnsignedByte() / 32f;
-                int target = (f & TARGET) != 0 ? b.readVarInt() : -1;
-                actors.add(new SyncActor(index, x, y, z, yaw, speed, (f & HURT) != 0, (f & AGGRO) != 0, target, (f & PANIC) != 0));
-                previous = index;
+
+            if ((var6 & 16) == 0) {
+               var2 += CrowdWireSize.varIntSize(var4.index());
             }
-        }
-        int dead = count(b);
-        var deaths = new ArrayList<SyncDeath>(dead);
-        for (int i = 0; i < dead; i++)
-            deaths.add(new SyncDeath(b.readVarInt(), b.readDouble(), b.readDouble(), b.readDouble()));
-        return new CrowdComputeSync(dim, id, total, day, full, actors, deaths);
-    }
+
+            if ((var6 & 4) != 0) {
+               var2 += CrowdWireSize.varIntSize(var4.aggroTarget());
+            }
+
+            var3 = var4.index();
+         }
+
+         return var2;
+      }
+   }
+
+   static void write(FriendlyByteBuf var0, LayoutPayloads.CrowdComputeSync var1) {
+      var0.writeUtf(var1.dim(), 128);
+      var0.writeUtf(var1.emitterId(), 160);
+      var0.writeVarInt(var1.totalCount());
+      var0.writeVarLong(var1.worldDay());
+      var0.writeBoolean(var1.full());
+      var0.writeVarInt(var1.actors().size());
+      if (!var1.actors().isEmpty()) {
+         CrowdSyncCodec.Anchor var2 = anchor(var1.actors());
+         var0.writeInt(var2.x);
+         var0.writeInt(var2.y);
+         var0.writeInt(var2.z);
+         int var3 = -1;
+
+         for (LayoutPayloads.SyncActor var4 : var1.actors()) {
+            int var6 = flags(var4, var3, var2);
+            var0.writeByte(var6);
+            if ((var6 & 16) == 0) {
+               var0.writeVarInt(var4.index());
+            }
+
+            if ((var6 & 8) != 0) {
+               var0.writeDouble(var4.x());
+               var0.writeDouble(var4.y());
+               var0.writeDouble(var4.z());
+            } else {
+               var0.writeShort((int)offset(var4.x(), var2.x));
+               if ((var6 & 64) == 0) {
+                  var0.writeShort((int)offset(var4.y(), var2.y));
+               }
+
+               var0.writeShort((int)offset(var4.z(), var2.z));
+            }
+
+            var0.writeByte((int)Math.round(var4.yaw() / 0.02454369260617026));
+            if ((var6 & 32) != 0) {
+               var0.writeFloat(var4.speed());
+            } else {
+               var0.writeByte(Math.round(var4.speed() * 32.0F));
+            }
+
+            if ((var6 & 4) != 0) {
+               var0.writeVarInt(var4.aggroTarget());
+            }
+
+            var3 = var4.index();
+         }
+      }
+
+      var0.writeVarInt(var1.deaths().size());
+
+      for (LayoutPayloads.SyncDeath var7 : var1.deaths()) {
+         var0.writeVarInt(var7.index());
+         var0.writeDouble(var7.x());
+         var0.writeDouble(var7.y());
+         var0.writeDouble(var7.z());
+      }
+   }
+
+   private static int count(FriendlyByteBuf var0) {
+      int var1 = var0.readVarInt();
+      if (var1 >= 0 && var1 <= 20000) {
+         return var1;
+      } else {
+         throw new IllegalArgumentException("Invalid crowd roster size " + var1);
+      }
+   }
+
+   static LayoutPayloads.CrowdComputeSync read(FriendlyByteBuf var0) {
+      String var1 = var0.readUtf(128);
+      String var2 = var0.readUtf(160);
+      int var3 = var0.readVarInt();
+      long var4 = var0.readVarLong();
+      boolean var6 = var0.readBoolean();
+      int var7 = count(var0);
+      ArrayList var8 = new ArrayList(var7);
+      if (var7 > 0) {
+         CrowdSyncCodec.Anchor var9 = new CrowdSyncCodec.Anchor(var0.readInt(), var0.readInt(), var0.readInt());
+         int var10 = -1;
+
+         for (int var11 = 0; var11 < var7; var11++) {
+            short var12 = var0.readUnsignedByte();
+            int var13 = (var12 & 16) != 0 ? var10 + 1 : var0.readVarInt();
+            boolean var14 = (var12 & 8) != 0;
+            double var15 = var14 ? var0.readDouble() : var9.x + var0.readShort() / 256.0;
+            double var17 = var14 ? var0.readDouble() : var9.y + ((var12 & 64) == 0 ? var0.readShort() / 256.0 : 0.0);
+            double var19 = var14 ? var0.readDouble() : var9.z + var0.readShort() / 256.0;
+            float var21 = (float)(var0.readByte() * 0.02454369260617026);
+            float var22 = (var12 & 32) != 0 ? var0.readFloat() : var0.readUnsignedByte() / 32.0F;
+            int var23 = (var12 & 4) != 0 ? var0.readVarInt() : -1;
+            var8.add(new LayoutPayloads.SyncActor(var13, var15, var17, var19, var21, var22, (var12 & 1) != 0, (var12 & 2) != 0, var23, (var12 & 128) != 0));
+            var10 = var13;
+         }
+      }
+
+      int var24 = count(var0);
+      ArrayList var25 = new ArrayList(var24);
+
+      for (int var26 = 0; var26 < var24; var26++) {
+         var25.add(new LayoutPayloads.SyncDeath(var0.readVarInt(), var0.readDouble(), var0.readDouble(), var0.readDouble()));
+      }
+
+      return new LayoutPayloads.CrowdComputeSync(var1, var2, var3, var4, var6, var8, var25);
+   }
+
+   private record Anchor(int x, int y, int z) {
+   }
 }

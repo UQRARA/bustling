@@ -1,56 +1,80 @@
 package dev.bustling;
 
-/** Detect sustained lack of net displacement, including walkers shuffling in place.
- * The caller still sweeps and reserves every step. Never teleports or changes the destination. */
 final class CrowdRelief {
-    private long start, last, until, cooldown;
-    private double originX, originZ, heading;
-    private int peers;
-    private double freeX, freeZ;
+   private long start;
+   private long last;
+   private long until;
+   private long cooldown;
+   private double originX;
+   private double originZ;
+   private double heading;
+   private int peers;
+   private double freeX;
+   private double freeZ;
 
-    boolean sample(long tick, int index, double x, double z) {
-        if (tick < until && tick >= last && tick - last <= 5) { last = tick; return false; }
-        if (tick - last > 5 || tick < last || tick < cooldown || Math.hypot(x-originX,z-originZ) > .34) {
-            start = tick;
-            originX = x;
-            originZ = z;
-            until = 0;
-        }
-        last = tick;
-        if (tick-start < 32 + (index & 7)) return false;
-        start = tick;
-        originX = x;
-        originZ = z;
-        peers = 0;
-        freeX = freeZ = 0;
-        return true;
-    }
+   boolean sample(long var1, int var3, double var4, double var6) {
+      if (var1 < this.until && var1 >= this.last && var1 - this.last <= 5L) {
+         this.last = var1;
+         return false;
+      } else {
+         if (var1 - this.last > 5L || var1 < this.last || var1 < this.cooldown || Math.hypot(var4 - this.originX, var6 - this.originZ) > 0.34) {
+            this.start = var1;
+            this.originX = var4;
+            this.originZ = var6;
+            this.until = 0L;
+         }
 
-    void observe(double dx, double dz) {
-        double d = Math.hypot(dx,dz);
-        if (d > 1.6) return;
-        peers++;
-        if (d < 1e-5) return;
-        freeX -= dx * (1.65-d) / d;
-        freeZ -= dz * (1.65-d) / d;
-    }
+         this.last = var1;
+         if (var1 - this.start < 32 + (var3 & 7)) {
+            return false;
+         } else {
+            this.start = var1;
+            this.originX = var4;
+            this.originZ = var6;
+            this.peers = 0;
+            this.freeX = this.freeZ = 0.0;
+            return true;
+         }
+      }
+   }
 
-    interface Clear { boolean test(double x, double z); }
+   void observe(double var1, double var3) {
+      double var5 = Math.hypot(var1, var3);
+      if (!(var5 > 1.6)) {
+         this.peers++;
+         if (!(var5 < 1.0E-5)) {
+            this.freeX -= var1 * (1.65 - var5) / var5;
+            this.freeZ -= var3 * (1.65 - var5) / var5;
+         }
+      }
+   }
 
-    void choose(int index, Clear clear) {
-        if (peers < 3) return;
-        double outward = Math.hypot(freeX,freeZ) < .15 ? index * 2.399963 : Math.atan2(freeX,freeZ);
-        for (int k=0; k<5; k++) {
-            int side = ((k+index)&1) == 0 ? 1 : -1;
-            double angle = outward + side*((k+1)/2)*.78;
-            if (!clear.test(originX+.8*Math.sin(angle),originZ+.8*Math.cos(angle))) continue;
-            heading = angle;
-            until = last + 15;
-            cooldown = until + 24;
-            break;
-        }
-    }
+   void choose(int var1, CrowdRelief.Clear var2) {
+      if (this.peers >= 3) {
+         double var3 = Math.hypot(this.freeX, this.freeZ) < 0.15 ? var1 * 2.399963 : Math.atan2(this.freeX, this.freeZ);
 
-    boolean escaping(long tick) { return tick < until && tick >= last; }
-    double heading() { return heading; }
+         for (int var5 = 0; var5 < 5; var5++) {
+            int var6 = (var5 + var1 & 1) == 0 ? 1 : -1;
+            double var7 = var3 + var6 * ((var5 + 1) / 2) * 0.78;
+            if (var2.test(this.originX + 0.8 * Math.sin(var7), this.originZ + 0.8 * Math.cos(var7))) {
+               this.heading = var7;
+               this.until = this.last + 15L;
+               this.cooldown = this.until + 24L;
+               break;
+            }
+         }
+      }
+   }
+
+   boolean escaping(long var1) {
+      return var1 < this.until && var1 >= this.last;
+   }
+
+   double heading() {
+      return this.heading;
+   }
+
+   interface Clear {
+      boolean test(double var1, double var3);
+   }
 }

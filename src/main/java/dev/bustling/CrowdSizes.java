@@ -2,138 +2,183 @@ package dev.bustling;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Map.Entry;
 
-/** Per-entity body scale preset (Small ~1.5m, Medium standard ~1.875m, Large ~2.5m). */
 final class CrowdSizes {
-    enum Tier {
-        MEDIUM("medium", 1.875f, "edit.size.medium", UiIcons.SIZE_MEDIUM, 0xa0b4be),
-        LARGE("large", 2.5f, "edit.size.large", UiIcons.SIZE_LARGE, 0xf2bd74),
-        SMALL("small", 1.5f, "edit.size.small", UiIcons.SIZE_SMALL, 0x7de3c8);
+   private CrowdSizes() {
+   }
 
-        final String id;
-        final float renderedHeight;
-        final String key;
-        final int icon;
-        final int tint;
+   static CrowdSizes.Tier parse(String var0) {
+      if ("large".equalsIgnoreCase(var0)) {
+         return CrowdSizes.Tier.LARGE;
+      } else {
+         return "small".equalsIgnoreCase(var0) ? CrowdSizes.Tier.SMALL : CrowdSizes.Tier.MEDIUM;
+      }
+   }
 
-        Tier(String id, float renderedHeight, String key, int icon, int tint) {
-            this.id = id;
-            this.renderedHeight = renderedHeight;
-            this.key = key;
-            this.icon = icon;
-            this.tint = tint;
-        }
-
-        Tier next() {
-            Tier[] all = values();
-            return all[(ordinal() + 1) % all.length];
-        }
-
-        float scaleFactor() {
-            return renderedHeight / 1.875f;
-        }
-    }
-
-    private CrowdSizes() {}
-
-    static Tier parse(String raw) {
-        if ("large".equalsIgnoreCase(raw)) return Tier.LARGE;
-        if ("small".equalsIgnoreCase(raw)) return Tier.SMALL;
-        return Tier.MEDIUM;
-    }
-
-    static boolean valid(Map<String, String> sizes) {
-        if (sizes == null) return true;
-        if (sizes.size() > 512) return false;
-        for (var entry : sizes.entrySet()) {
-            String key = entry.getKey(), value = entry.getValue();
-            if (key == null || key.isBlank() || key.length() > 300) return false;
-            if (!("small".equals(value) || "large".equals(value) || "medium".equals(value))) return false;
-        }
-        return true;
-    }
-
-    static Tier get(CrowdData.Emitter row, CrowdData.Emitter.MobWeight mob) {
-        if (row == null || mob == null || row.objectSizes == null) return Tier.MEDIUM;
-        String key = ObjectEntries.key(mob);
-        String raw = row.objectSizes.get(key);
-        if (raw == null && mob.entryId != null) raw = row.objectSizes.get(mob.id + "|" + (mob.nbt == null ? "" : mob.nbt));
-        return parse(raw);
-    }
-
-    static void set(CrowdData.Emitter row, CrowdData.Emitter.MobWeight mob, Tier tier) {
-        if (row == null || mob == null) return;
-        String key = ObjectEntries.key(mob);
-        if (tier == null || tier == Tier.MEDIUM) {
-            if (row.objectSizes != null) {
-                row.objectSizes.remove(key);
-                if (row.objectSizes.isEmpty()) row.objectSizes = null;
+   static boolean valid(Map<String, String> var0) {
+      if (var0 == null) {
+         return true;
+      } else if (var0.size() > 512) {
+         return false;
+      } else {
+         for (Entry var1 : var0.entrySet()) {
+            String var3 = (String)var1.getKey();
+            String var4 = (String)var1.getValue();
+            if (var3 == null || var3.isBlank() || var3.length() > 300) {
+               return false;
             }
-            return;
-        }
-        if (row.objectSizes == null) row.objectSizes = new HashMap<>();
-        row.objectSizes.put(key, tier.id);
-    }
 
-    static void prune(CrowdData.Emitter row) {
-        if (row == null || row.objectSizes == null) return;
-        Set<String> valid = new HashSet<>();
-        if (row.mobs != null) {
-            for (var mob : row.mobs) if (mob != null) valid.add(ObjectEntries.key(mob));
-        }
-        valid.add("bustling:steve|");
-        valid.add("bustling:alex|");
-        row.objectSizes.keySet().retainAll(valid);
-        if (row.objectSizes.isEmpty()) row.objectSizes = null;
-    }
+            if (!"small".equals(var4) && !"large".equals(var4) && !"medium".equals(var4)) {
+               return false;
+            }
+         }
 
-    static CrowdData.Emitter.MobWeight pickedModel(CrowdData.Emitter row, int index) {
-        if (row == null || AppearanceModes.isWhite(row)) return null;
-        var model = CrowdRoster.pick(row, index);
-        if (model != null) return model;
-        var rows = AppearanceModes.rows(row);
-        if (rows.isEmpty()) return null;
-        if (rows.size() == 2 && AppearanceModes.isDefault(rows.get(0)) && AppearanceModes.isDefault(rows.get(1))) {
-            return rows.get((index & 1) == 0 ? 0 : 1);
-        }
-        return ForgeJdk.first(rows);
-    }
+         return true;
+      }
+   }
 
-    static Tier tierFor(CrowdData.Emitter row, int index) {
-        if (row == null || row.objectSizes == null || AppearanceModes.isWhite(row)) return Tier.MEDIUM;
-        return get(row, pickedModel(row, index));
-    }
+   static CrowdSizes.Tier get(CrowdData.Emitter var0, CrowdData.Emitter.MobWeight var1) {
+      if (var0 != null && var1 != null && var0.objectSizes != null) {
+         String var2 = ObjectEntries.key(var1);
+         String var3 = var0.objectSizes.get(var2);
+         if (var3 == null && var1.entryId != null) {
+            var3 = var0.objectSizes.get(var1.id + "|" + (var1.nbt == null ? "" : var1.nbt));
+         }
 
-    static boolean isSmall(CrowdData.Emitter row, int index) {
-        return tierFor(row, index) == Tier.SMALL;
-    }
+         return parse(var3);
+      } else {
+         return CrowdSizes.Tier.MEDIUM;
+      }
+   }
 
-    static boolean isLarge(CrowdData.Emitter row, int index) {
-        return tierFor(row, index) == Tier.LARGE;
-    }
+   static void set(CrowdData.Emitter var0, CrowdData.Emitter.MobWeight var1, CrowdSizes.Tier var2) {
+      if (var0 != null && var1 != null) {
+         String var3 = ObjectEntries.key(var1);
+         if (var2 != null && var2 != CrowdSizes.Tier.MEDIUM) {
+            if (var0.objectSizes == null) {
+               var0.objectSizes = new HashMap<>();
+            }
 
-    static double paceMultiplier(CrowdData.Emitter row, int index) {
-        return tierFor(row, index) == Tier.LARGE ? 0.72 : 1.0;
-    }
+            var0.objectSizes.put(var3, var2.id);
+         } else {
+            if (var0.objectSizes != null) {
+               var0.objectSizes.remove(var3);
+               if (var0.objectSizes.isEmpty()) {
+                  var0.objectSizes = null;
+               }
+            }
+         }
+      }
+   }
 
-    static double gaitMultiplier(CrowdData.Emitter row, int index) {
-        return switch (tierFor(row, index)) {
-            case SMALL -> 1.24;
-            case MEDIUM -> 1.0;
-            case LARGE -> 0.68;
-        };
-    }
+   static void prune(CrowdData.Emitter var0) {
+      if (var0 != null && var0.objectSizes != null) {
+         HashSet var1 = new HashSet();
+         if (var0.mobs != null) {
+            for (CrowdData.Emitter.MobWeight var2 : var0.mobs) {
+               if (var2 != null) {
+                  var1.add(ObjectEntries.key(var2));
+               }
+            }
+         }
 
-    static float scaleFactor(CrowdData.Emitter row, int index) {
-        return tierFor(row, index).scaleFactor();
-    }
+         var1.add("bustling:steve|");
+         var1.add("bustling:alex|");
+         var0.objectSizes.keySet().retainAll(var1);
+         if (var0.objectSizes.isEmpty()) {
+            var0.objectSizes = null;
+         }
+      }
+   }
 
-    /** ASM target called by patched CrowdRenderer instead of Ghost.size(). */
-    public static float renderedSize(CrowdSampler.Ghost ghost, CrowdData.Emitter row) {
-        if (ghost == null) return 1.875f;
-        Tier tier = tierFor(row, ghost.idx());
-        return tier == Tier.MEDIUM ? ghost.size() : ghost.size() * tier.scaleFactor();
-    }
+   static CrowdData.Emitter.MobWeight pickedModel(CrowdData.Emitter var0, int var1) {
+      if (var0 != null && !AppearanceModes.isWhite(var0)) {
+         CrowdData.Emitter.MobWeight var2 = CrowdRoster.pick(var0, var1);
+         if (var2 != null) {
+            return var2;
+         } else {
+            List var3 = AppearanceModes.rows(var0);
+            if (var3.isEmpty()) {
+               return null;
+            } else {
+               return var3.size() == 2
+                     && AppearanceModes.isDefault((CrowdData.Emitter.MobWeight)var3.get(0))
+                     && AppearanceModes.isDefault((CrowdData.Emitter.MobWeight)var3.get(1))
+                  ? (CrowdData.Emitter.MobWeight)var3.get((var1 & 1) == 0 ? 0 : 1)
+                  : (CrowdData.Emitter.MobWeight)Compat1201.first(var3);
+            }
+         }
+      } else {
+         return null;
+      }
+   }
+
+   static CrowdSizes.Tier tierFor(CrowdData.Emitter var0, int var1) {
+      return var0 != null && var0.objectSizes != null && !AppearanceModes.isWhite(var0) ? get(var0, pickedModel(var0, var1)) : CrowdSizes.Tier.MEDIUM;
+   }
+
+   static boolean isSmall(CrowdData.Emitter var0, int var1) {
+      return tierFor(var0, var1) == CrowdSizes.Tier.SMALL;
+   }
+
+   static boolean isLarge(CrowdData.Emitter var0, int var1) {
+      return tierFor(var0, var1) == CrowdSizes.Tier.LARGE;
+   }
+
+   static double paceMultiplier(CrowdData.Emitter var0, int var1) {
+      return tierFor(var0, var1) == CrowdSizes.Tier.LARGE ? 0.72 : 1.0;
+   }
+
+   static double gaitMultiplier(CrowdData.Emitter var0, int var1) {
+      return switch (tierFor(var0, var1)) {
+         case MEDIUM -> 1.0;
+         case LARGE -> 0.68;
+         case SMALL -> 1.24;
+      };
+   }
+
+   static float scaleFactor(CrowdData.Emitter var0, int var1) {
+      return tierFor(var0, var1).scaleFactor();
+   }
+
+   public static float renderedSize(CrowdSampler.Ghost var0, CrowdData.Emitter var1) {
+      if (var0 == null) {
+         return 1.875F;
+      } else {
+         CrowdSizes.Tier var2 = tierFor(var1, var0.idx());
+         return var2 == CrowdSizes.Tier.MEDIUM ? var0.size() : var0.size() * var2.scaleFactor();
+      }
+   }
+
+   static enum Tier {
+      MEDIUM("medium", 1.875F, "edit.size.medium", 51, 10532030),
+      LARGE("large", 2.5F, "edit.size.large", 52, 15908212),
+      SMALL("small", 1.5F, "edit.size.small", 50, 8250312);
+
+      final String id;
+      final float renderedHeight;
+      final String key;
+      final int icon;
+      final int tint;
+
+      private Tier(String var3, float var4, String var5, int var6, int var7) {
+         this.id = var3;
+         this.renderedHeight = var4;
+         this.key = var5;
+         this.icon = var6;
+         this.tint = var7;
+      }
+
+      CrowdSizes.Tier next() {
+         CrowdSizes.Tier[] var1 = values();
+         return var1[(this.ordinal() + 1) % var1.length];
+      }
+
+      float scaleFactor() {
+         return this.renderedHeight / 1.875F;
+      }
+   }
 }

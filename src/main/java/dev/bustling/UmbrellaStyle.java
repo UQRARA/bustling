@@ -4,69 +4,113 @@ import java.util.EnumSet;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-/** The standard canopy has its own palette. Each walker keeps a stable choice. */
 final class UmbrellaStyle {
-    enum Color {
-        SAGE(0x789781), NAVY(0x526b84), OCHRE(0xc09b60),
-        CLAY(0xb67161), PLUM(0x90748b), CREAM(0xd4cbb4);
-        final int rgb;
-        Color(int rgb) { this.rgb = rgb; }
-        String key() { return name().toLowerCase(Locale.ROOT); }
-    }
+   static final int DEFAULT_PERCENT = 60;
+   static final EnumSet<UmbrellaStyle.Color> colors = EnumSet.allOf(UmbrellaStyle.Color.class);
+   static int percent = 60;
 
-    static final int DEFAULT_PERCENT = 60;
-    static final EnumSet<Color> colors = EnumSet.allOf(Color.class);
-    static int percent = DEFAULT_PERCENT;
-    static void load(int chance, String palette) {
-        percent = ForgeJdk.clamp(chance, 0, 100);
-        colors.clear();
-        if (palette == null) colors.addAll(EnumSet.allOf(Color.class));
-        else for (String key : palette.split(",")) {
-            for (Color c : Color.values()) if (c.key().equals(key.trim())) colors.add(c);
-        }
-    }
-    static String palette() { return colors.stream().map(Color::key).collect(Collectors.joining(",")); }
+   static void load(int var0, String var1) {
+      percent = Compat1201.clamp((long)var0, 0, 100);
+      colors.clear();
+      if (var1 == null) {
+         colors.addAll(EnumSet.allOf(UmbrellaStyle.Color.class));
+      } else {
+         String[] var5;
+         for (String var2 : var5 = var1.split(",")) {
+            UmbrellaStyle.Color[] var9;
+            for (UmbrellaStyle.Color var6 : var9 = UmbrellaStyle.Color.values()) {
+               if (var6.key().equals(var2.trim())) {
+                  colors.add(var6);
+               }
+            }
+         }
+      }
+   }
 
-    static long seed(String layout, int actor) {
-        long n = ((long)layout.hashCode() << 32) ^ Integer.toUnsignedLong(actor);
-        n = (n ^ (n >>> 30)) * 0xbf58476d1ce4e5b9L;
-        n = (n ^ (n >>> 27)) * 0x94d049bb133111ebL;
-        return n ^ (n >>> 31);
-    }
-    static boolean selected(long seed) { return (seed >>> 1) % 100 < percent && !colors.isEmpty(); }
-    static int delay(long seed) { return 4 + (int)((seed >>> 32) % 49); }
-    static Color color(long seed) {
-        int index = (int)((seed >>> 16) % colors.size());
-        for (Color color : colors) if (index-- == 0) return color;
-        throw new IllegalStateException("Empty umbrella palette");
-    }
+   static String palette() {
+      return colors.stream().map(UmbrellaStyle.Color::key).collect(Collectors.joining(","));
+   }
 
-    // Lift the folded umbrella first. Closing folds the fabric before the wrist descends.
-    private static float ease(float value) {
-        float v = ForgeJdk.clamp(value, 0, 1);
-        return v * v * (3 - 2 * v);
-    }
-    static float arm(float progress) { return ease(progress / .58f); }
-    static float canopy(float progress) { return ease((progress - .36f) / .64f); }
+   static long seed(String var0, int var1) {
+      long var2 = (long)var0.hashCode() << 32 ^ Integer.toUnsignedLong(var1);
+      var2 = (var2 ^ var2 >>> 30) * -4658895280553007687L;
+      var2 = (var2 ^ var2 >>> 27) * -7723592293110705685L;
+      return var2 ^ var2 >>> 31;
+   }
 
-    /** A reversal starts at the current openness, even midway through opening. Time is in game ticks. */
-    static final class Motion {
-        private boolean raised;
-        private double start;
-        private float from;
-        void target(boolean next, double time, int delay) {
-            if (raised == next) return;
-            from = linear(time);
-            raised = next;
-            start = time + (raised ? delay : 0);
-        }
-        private float linear(double time) {
-            float step = (float)(Math.max(0, time - start) / 16);
-            return ForgeJdk.clamp(from + (raised ? step : -step), 0, 1);
-        }
-        float blend(double time) {
-            float v = linear(time);
-            return v * v * (3 - 2 * v);
-        }
-    }
+   static boolean selected(long var0) {
+      return (var0 >>> 1) % 100L < percent && !colors.isEmpty();
+   }
+
+   static int delay(long var0) {
+      return 4 + (int)((var0 >>> 32) % 49L);
+   }
+
+   static UmbrellaStyle.Color color(long var0) {
+      int var2 = (int)((var0 >>> 16) % colors.size());
+
+      for (UmbrellaStyle.Color var3 : colors) {
+         if (var2-- == 0) {
+            return var3;
+         }
+      }
+
+      throw new IllegalStateException("Empty umbrella palette");
+   }
+
+   private static float ease(float var0) {
+      float var1 = Compat1201.clamp(var0, 0.0F, 1.0F);
+      return var1 * var1 * (3.0F - 2.0F * var1);
+   }
+
+   static float arm(float var0) {
+      return ease(var0 / 0.58F);
+   }
+
+   static float canopy(float var0) {
+      return ease((var0 - 0.36F) / 0.64F);
+   }
+
+   static enum Color {
+      SAGE(7903105),
+      NAVY(5401476),
+      OCHRE(12622688),
+      CLAY(11956577),
+      PLUM(9467019),
+      CREAM(13945780);
+
+      final int rgb;
+
+      private Color(int var3) {
+         this.rgb = var3;
+      }
+
+      String key() {
+         return this.name().toLowerCase(Locale.ROOT);
+      }
+   }
+
+   static final class Motion {
+      private boolean raised;
+      private double start;
+      private float from;
+
+      void target(boolean var1, double var2, int var4) {
+         if (this.raised != var1) {
+            this.from = this.linear(var2);
+            this.raised = var1;
+            this.start = var2 + (this.raised ? var4 : 0);
+         }
+      }
+
+      private float linear(double var1) {
+         float var3 = (float)(Math.max(0.0, var1 - this.start) / 16.0);
+         return Compat1201.clamp(this.from + (this.raised ? var3 : -var3), 0.0F, 1.0F);
+      }
+
+      float blend(double var1) {
+         float var3 = this.linear(var1);
+         return var3 * var3 * (3.0F - 2.0F * var3);
+      }
+   }
 }

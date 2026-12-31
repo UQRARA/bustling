@@ -4,30 +4,39 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 
-/** Resolve the group on the simulation thread. No synthetic attacker entity is needed. */
 final class CrowdAttribution {
-    private CrowdAttribution() {}
+   private CrowdAttribution() {
+   }
 
-    static Component group(CrowdData.Emitter row, int index) {
-        if (row == null || index < 0) return null;
-        for (var range : CrowdRoster.teams(row)) {
-            if (index < range.first() || index >= range.end()) continue;
-            var team = range.team();
-            if (team.mode() == CrowdTeams.Mode.WANDER) return null;
-            if (team.id() != null && !team.id().isBlank()) return Component.literal(team.id());
-            int number = team.byObject() ? CrowdTeams.numberOf(CrowdTeams.of(row),team)
-                    : Math.max(1, CrowdTeams.of(row).indexOf(team) + 1);
-            return Component.translatableWithFallback("bustling.team.default_id", "Group %s", number);
-        }
-        return null;
-    }
+   static Component group(CrowdData.Emitter var0, int var1) {
+      if (var0 != null && var1 >= 0) {
+         for (CrowdRoster.TeamRange var2 : CrowdRoster.teams(var0)) {
+            if (var1 >= var2.first() && var1 < var2.end()) {
+               CrowdTeams.Team var4 = var2.team();
+               if (var4.mode() == CrowdTeams.Mode.WANDER) {
+                  return null;
+               }
 
-    static DamageSource named(DamageSource source, Component group) {
-        if (group == null) return source;
-        return new DamageSource(source.typeHolder(), source.getSourcePosition()) {
-            @Override public Component getLocalizedDeathMessage(LivingEntity victim) {
-                return Component.translatable("death.attack.mob", victim.getDisplayName(), group);
+               if (var4.id() != null && !var4.id().isBlank()) {
+                  return Component.literal(var4.id());
+               }
+
+               int var5 = var4.byObject() ? CrowdTeams.numberOf(CrowdTeams.of(var0), var4) : Math.max(1, CrowdTeams.of(var0).indexOf(var4) + 1);
+               return Component.translatableWithFallback("bustling.team.default_id", "Group %s", new Object[]{var5});
             }
-        };
-    }
+         }
+
+         return null;
+      } else {
+         return null;
+      }
+   }
+
+   static DamageSource named(DamageSource var0, final Component var1) {
+      return var1 == null ? var0 : new DamageSource(var0.typeHolder(), var0.getSourcePosition()) {
+         public Component getLocalizedDeathMessage(LivingEntity var1x) {
+            return Component.translatable("death.attack.mob", new Object[]{var1x.getDisplayName(), var1});
+         }
+      };
+   }
 }

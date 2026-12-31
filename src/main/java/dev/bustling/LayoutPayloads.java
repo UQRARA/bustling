@@ -1,504 +1,910 @@
 package dev.bustling;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.WeakHashMap;
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
-import dev.bustling.ForgePackets;
-
 
 public final class LayoutPayloads {
-    private static final int MAX_ASSEMBLIES = 8;
-    private static final WeakHashMap<ServerPlayer, LayoutTransfer.Assembly> EDITS = new WeakHashMap<>();
-    private static final boolean DEBUG_SYNC = Boolean.getBoolean("bustling.debugSync");
+   private static final int MAX_ASSEMBLIES = 8;
+   private static final WeakHashMap<ServerPlayer, LayoutTransfer.Assembly> EDITS = new WeakHashMap<>();
+   private static final boolean DEBUG_SYNC = Boolean.getBoolean("bustling.debugSync");
+   private static int sentRadius = Integer.MIN_VALUE;
+   private static long nextRefresh;
+   private static int sentPlayer;
 
-    private LayoutPayloads() {}
+   private LayoutPayloads() {
+   }
 
-    static void register(ForgePackets.Registrar registrar) {
-        registrar.playToClient(Sync.TYPE, Sync.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientCrowdStore.applyPart(payload.part())));
-        registrar.playToServer(BehaviorEdit.TYPE, BehaviorEdit.CODEC, (payload, context) ->
-                context.enqueueWork(() -> {
-                    if (context.player() instanceof ServerPlayer player) ServerCrowdCompute.editBehavior(player, payload);
-                }));
-        registrar.playToClient(BehaviorState.TYPE, BehaviorState.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientBehavior.receive(payload)));
-        registrar.playToServer(PlayerInfluence.TYPE, PlayerInfluence.CODEC, (payload, context) ->
-                context.enqueueWork(() -> {
-                    if (context.player() instanceof ServerPlayer player)
-                        ServerCrowdCompute.setInfluence(player, payload.radius());
-                }));
-        registrar.playToServer(Edit.TYPE, Edit.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) receiveEdit(player, payload.part());
-        }));
-        registrar.playToServer(DoorToggle.TYPE, DoorToggle.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) CrowdDoors.applyServer(player, payload.pos(), payload.open());
-        }));
-        registrar.playToClient(ServerComputeState.TYPE, ServerComputeState.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientSync.onComputeState(payload.enabled())));
-        registrar.playToClient(CrowdComputeSync.TYPE, CrowdComputeSync.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientSync.onComputeSync(payload)));
-        registrar.playToServer(CrowdHitRequest.TYPE, CrowdHitRequest.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) {
-                if (DEBUG_SYNC) {
-                    System.out.println("[Bustling-Debug] Server recv CrowdHitRequest player=" + player.getScoreboardName()
-                            + " id=" + payload.emitterId() + " idx=" + payload.actorIndex() + " dmg=" + payload.damage());
-                }
-                ServerCrowdCompute.handleClientHit(player, payload);
+   static void register(ForgePackets.Registrar var1) {
+      var1.playToClient(
+         LayoutPayloads.Sync.TYPE, LayoutPayloads.Sync.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> ClientCrowdStore.applyPart(var0x.part()))
+      );
+      var1.playToServer(LayoutPayloads.BehaviorEdit.TYPE, LayoutPayloads.BehaviorEdit.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> {
+         if (var1x.player() instanceof ServerPlayer var2) {
+            ServerCrowdCompute.editBehavior(var2, var0x);
+         }
+      }));
+      var1.playToClient(
+         LayoutPayloads.BehaviorState.TYPE, LayoutPayloads.BehaviorState.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> ClientBehavior.receive(var0x))
+      );
+      var1.playToServer(LayoutPayloads.PlayerInfluence.TYPE, LayoutPayloads.PlayerInfluence.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> {
+         if (var1x.player() instanceof ServerPlayer var2) {
+            ServerCrowdCompute.setInfluence(var2, var0x.radius());
+         }
+      }));
+      var1.playToServer(LayoutPayloads.Edit.TYPE, LayoutPayloads.Edit.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> {
+         if (var1x.player() instanceof ServerPlayer var2) {
+            receiveEdit(var2, var0x.part());
+         }
+      }));
+      var1.playToServer(LayoutPayloads.DoorToggle.TYPE, LayoutPayloads.DoorToggle.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> {
+         if (var1x.player() instanceof ServerPlayer var2) {
+            CrowdDoors.applyServer(var2, var0x.pos(), var0x.open());
+         }
+      }));
+      var1.playToClient(
+         LayoutPayloads.ServerComputeState.TYPE,
+         LayoutPayloads.ServerComputeState.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(() -> LayoutPayloads.ClientSync.onComputeState(var0x.enabled()))
+      );
+      var1.playToClient(
+         LayoutPayloads.CrowdComputeSync.TYPE,
+         LayoutPayloads.CrowdComputeSync.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(() -> LayoutPayloads.ClientSync.onComputeSync(var0x))
+      );
+      var1.playToServer(
+         LayoutPayloads.CrowdHitRequest.TYPE,
+         LayoutPayloads.CrowdHitRequest.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(
+            () -> {
+               if (var1x.player() instanceof ServerPlayer var2) {
+                  if (DEBUG_SYNC) {
+                     System.out
+                        .println(
+                           "[Bustling-Debug] Server recv CrowdHitRequest player="
+                              + var2.getScoreboardName()
+                              + " id="
+                              + var0x.emitterId()
+                              + " idx="
+                              + var0x.actorIndex()
+                              + " dmg="
+                              + var0x.damage()
+                        );
+                  }
+
+                  ServerCrowdCompute.handleClientHit(var2, var0x);
+               }
             }
-        }));
-        registrar.playToClient(CrowdHitBroadcast.TYPE, CrowdHitBroadcast.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientSync.onHitBroadcast(payload)));
-        registrar.playToClient(RagdollState.TYPE, RagdollState.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientSync.onRagdollState(payload)));
-        registrar.playToServer(RagdollCombatMode.TYPE, RagdollCombatMode.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) {
-                ServerCrowdCompute.handleClientRagdollToggle(player, payload.enabled());
+         )
+      );
+      var1.playToClient(
+         LayoutPayloads.CrowdHitBroadcast.TYPE,
+         LayoutPayloads.CrowdHitBroadcast.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(() -> LayoutPayloads.ClientSync.onHitBroadcast(var0x))
+      );
+      var1.playToClient(
+         LayoutPayloads.RagdollState.TYPE,
+         LayoutPayloads.RagdollState.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(() -> LayoutPayloads.ClientSync.onRagdollState(var0x))
+      );
+      var1.playToServer(LayoutPayloads.RagdollCombatMode.TYPE, LayoutPayloads.RagdollCombatMode.CODEC, (var0x, var1x) -> var1x.enqueueWork(() -> {
+         if (var1x.player() instanceof ServerPlayer var2) {
+            ServerCrowdCompute.handleClientRagdollToggle(var2, var0x.enabled());
+         }
+      }));
+      var1.playToServer(
+         LayoutPayloads.CrowdStrikeRequest.TYPE,
+         LayoutPayloads.CrowdStrikeRequest.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(
+            () -> {
+               if (var1x.player() instanceof ServerPlayer var2) {
+                  if (DEBUG_SYNC) {
+                     System.out
+                        .println(
+                           "[Bustling-Debug] Server recv CrowdStrikeRequest player="
+                              + var2.getScoreboardName()
+                              + " id="
+                              + var0x.emitterId()
+                              + " idx="
+                              + var0x.actorIndex()
+                              + " target="
+                              + var0x.targetEntityId()
+                              + " dmg="
+                              + var0x.damage()
+                              + " gun="
+                              + var0x.isGun()
+                        );
+                  }
+
+                  ServerCrowdCompute.handleWalkerStrike(var2, var0x);
+               }
             }
-        }));
-        registrar.playToServer(CrowdStrikeRequest.TYPE, CrowdStrikeRequest.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) {
-                if (DEBUG_SYNC) {
-                    System.out.println("[Bustling-Debug] Server recv CrowdStrikeRequest player=" + player.getScoreboardName()
-                            + " id=" + payload.emitterId() + " idx=" + payload.actorIndex()
-                            + " target=" + payload.targetEntityId() + " dmg=" + payload.damage() + " gun=" + payload.isGun());
-                }
-                ServerCrowdCompute.handleWalkerStrike(player, payload);
+         )
+      );
+      var1.playToServer(
+         LayoutPayloads.CrowdGunFxRequest.TYPE,
+         LayoutPayloads.CrowdGunFxRequest.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(
+            () -> {
+               if (var1x.player() instanceof ServerPlayer var2) {
+                  if (DEBUG_SYNC) {
+                     System.out
+                        .println(
+                           "[Bustling-Debug] Server recv CrowdGunFxRequest player="
+                              + var2.getScoreboardName()
+                              + " id="
+                              + var0x.emitterId()
+                              + " idx="
+                              + var0x.actorIndex()
+                        );
+                  }
+
+                  ServerCrowdCompute.handleWalkerGunFx(var2, var0x);
+               }
             }
-        }));
-        registrar.playToServer(CrowdGunFxRequest.TYPE, CrowdGunFxRequest.CODEC, (payload, context) -> context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) {
-                if (DEBUG_SYNC) {
-                    System.out.println("[Bustling-Debug] Server recv CrowdGunFxRequest player=" + player.getScoreboardName()
-                            + " id=" + payload.emitterId() + " idx=" + payload.actorIndex());
-                }
-                ServerCrowdCompute.handleWalkerGunFx(player, payload);
-            }
-        }));
-        registrar.playToClient(CrowdGunFxBroadcast.TYPE, CrowdGunFxBroadcast.CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientSync.onGunFxBroadcast(payload)));
-    }
+         )
+      );
+      var1.playToClient(
+         LayoutPayloads.CrowdGunFxBroadcast.TYPE,
+         LayoutPayloads.CrowdGunFxBroadcast.CODEC,
+         (var0x, var1x) -> var1x.enqueueWork(() -> LayoutPayloads.ClientSync.onGunFxBroadcast(var0x))
+      );
+   }
 
-    static void sendRagdollCombatMode(boolean enabled) {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            var conn = mc != null ? mc.getConnection() : null;
-            if (WorldSystem.serverComputeActive && conn != null && ForgePackets.remote(conn.getConnection()) && ForgePackets.remote(conn.getConnection())) {
-                ForgePackets.sendToServer(new RagdollCombatMode(enabled));
-            }
-        } catch (Throwable ignored) {}
-    }
+   static void sendClientHit(String var0, String var1, int var2, int var3, float var4, float var5, boolean var6, boolean var7, byte var8, Vec3 var9, Vec3 var10) {
+      ForgePackets.sendToServer(
+         new LayoutPayloads.CrowdHitRequest(
+            var0 == null ? "minecraft:overworld" : var0,
+            var1 == null ? "" : var1,
+            var2,
+            var3,
+            var4,
+            var5,
+            var6,
+            var7,
+            var8,
+            (float)var9.x,
+            (float)var9.y,
+            (float)var9.z,
+            (float)var10.x,
+            (float)var10.y,
+            (float)var10.z
+         ),
+         new ForgePackets.Payload[0]
+      );
+   }
 
-    static boolean canSendHit(Minecraft mc) {
-        var conn = mc.getConnection();
-        return WorldSystem.serverComputeActive && conn != null && ForgePackets.remote(conn.getConnection());
-    }
+   static void sendWalkerStrike(
+      String var0, String var1, int var2, int var3, float var4, float var5, float var6, float var7, boolean var8, double var9, double var11, double var13
+   ) {
+      ForgePackets.sendToServer(
+         new LayoutPayloads.CrowdStrikeRequest(
+            var0 == null ? "minecraft:overworld" : var0,
+            var1 == null ? "" : var1,
+            var2,
+            var3,
+            var4,
+            var5,
+            var6,
+            var7,
+            var8,
+            (float)var9,
+            (float)var11,
+            (float)var13
+         ),
+         new ForgePackets.Payload[0]
+      );
+   }
 
-    static void sendClientHit(String dim, String emitterId, int actorIndex, int partOrdinal,
-                              float damage, float kbFactor, boolean allowDismember, boolean explosive, byte bloodKind,
-                              Vec3 srcPos, Vec3 dir) {
-        ForgePackets.sendToServer(new CrowdHitRequest(
-                dim == null ? "minecraft:overworld" : dim,
-                emitterId == null ? "" : emitterId,
-                actorIndex, partOrdinal, damage, kbFactor, allowDismember, explosive, bloodKind,
-                (float) srcPos.x, (float) srcPos.y, (float) srcPos.z,
-                (float) dir.x, (float) dir.y, (float) dir.z));
-    }
+   static void sendWalkerGunFx(String var0, String var1, int var2, Vec3 var3, Vec3 var4, BlockHitResult var5) {
+      boolean var6 = var5 != null;
+      BlockPos var7 = var6 ? var5.getBlockPos() : BlockPos.ZERO;
+      byte var8 = var6 ? (byte)var5.getDirection().ordinal() : 0;
+      ForgePackets.sendToServer(
+         new LayoutPayloads.CrowdGunFxRequest(
+            var0 == null ? "minecraft:overworld" : var0,
+            var1 == null ? "" : var1,
+            var2,
+            (float)var3.x,
+            (float)var3.y,
+            (float)var3.z,
+            (float)var4.x,
+            (float)var4.y,
+            (float)var4.z,
+            var6,
+            var7,
+            var8
+         ),
+         new ForgePackets.Payload[0]
+      );
+   }
 
-    static boolean canSendStrike(Minecraft mc) {
-        var conn = mc != null ? mc.getConnection() : null;
-        return WorldSystem.serverComputeActive && conn != null && ForgePackets.remote(conn.getConnection());
-    }
+   static void resetServer() {
+      EDITS.clear();
+   }
 
-    static void sendWalkerStrike(String dim, String emitterId, int actorIndex, int targetEntityId,
-                                 float damage, float kbX, float kbY, float kbZ,
-                                 boolean isGun, double muzzleX, double muzzleY, double muzzleZ) {
-        ForgePackets.sendToServer(new CrowdStrikeRequest(
-                dim == null ? "minecraft:overworld" : dim,
-                emitterId == null ? "" : emitterId,
-                actorIndex, targetEntityId, damage, kbX, kbY, kbZ, isGun,
-                (float) muzzleX, (float) muzzleY, (float) muzzleZ));
-    }
-
-    static boolean canSendGunFx(Minecraft mc) {
-        var conn = mc != null ? mc.getConnection() : null;
-        return WorldSystem.serverComputeActive && conn != null && ForgePackets.remote(conn.getConnection());
-    }
-
-    static void sendWalkerGunFx(String dim, String emitterId, int actorIndex,
-                                Vec3 muzzle, Vec3 end, BlockHitResult blockHit) {
-        boolean hasBlock = blockHit != null;
-        BlockPos bp = hasBlock ? blockHit.getBlockPos() : BlockPos.ZERO;
-        byte dirOrd = hasBlock ? (byte) blockHit.getDirection().ordinal() : 0;
-        ForgePackets.sendToServer(new CrowdGunFxRequest(
-                dim == null ? "minecraft:overworld" : dim,
-                emitterId == null ? "" : emitterId,
-                actorIndex,
-                (float) muzzle.x, (float) muzzle.y, (float) muzzle.z,
-                (float) end.x, (float) end.y, (float) end.z,
-                hasBlock, bp, dirOrd));
-    }
-
-    private static final class ClientSync {
-        private static final java.util.Map<String, Integer> LAST_COUNT = new java.util.HashMap<>();
-        private static final java.util.Map<String, Long> LAST_LOG_MS = new java.util.HashMap<>();
-
-        static void onRagdollState(RagdollState state) {
-            WorldSystem.applyRagdollState(state.enabled(), state.mayManage());
-            if (DEBUG_SYNC) System.out.println("[Bustling-Debug] Client recv RagdollState enabled=" + WorldSystem.ragdollCombat);
-        }
-
-        static void onComputeState(boolean enabled) {
-            WorldClient.refreshWorldMode();
-            if (WorldSystem.localWorld) return;
-            var mc = net.minecraft.client.Minecraft.getInstance();
-            var conn = mc.getConnection();
-            boolean inReplay = ServerCrowdCompute.isReplayServer(mc.getSingleplayerServer());
-            enabled = enabled && (inReplay || conn != null && ForgePackets.remote(conn.getConnection()));
-            WorldSystem.serverComputeActive = enabled;
-            ClientBehavior.remote = null;
-            if (!enabled) {
-                WorldSystem.applyRagdollState(false, false);
-                CrowdNavigation.clearServerSnapshots();
-            }
-            WorldSystem.invalidate();
-            if (!inReplay) ToolHud.notify(Texts.tr(enabled ? "server_compute.enabled" : "server_compute.disabled"));
-            if (DEBUG_SYNC) {
-                System.out.println("[Bustling-Debug] Client recv ServerComputeState enabled=" + enabled);
-            }
-        }
-
-        static void onComputeSync(CrowdComputeSync payload) {
-            if (!WorldSystem.serverComputeActive) return;
-            var actors = new ArrayList<CrowdNavigation.SyncedActor>(payload.actors().size());
-            for (SyncActor a : payload.actors()) {
-                actors.add(new CrowdNavigation.SyncedActor(a.index(), a.x(), a.y(), a.z(),
-                        a.yaw(), a.speed(), a.hurt(), a.aggro(), a.aggroTarget(), a.panic()));
-            }
-            var deaths = new ArrayList<CrowdNavigation.SyncedDeathSite>(payload.deaths().size());
-            for (SyncDeath d : payload.deaths()) {
-                deaths.add(new CrowdNavigation.SyncedDeathSite(d.index(), d.x(), d.y(), d.z()));
-            }
-            CrowdNavigation.applyServerSnapshot(payload.dim(), payload.emitterId(), payload.totalCount(),
-                    payload.worldDay(), payload.full(), actors, deaths);
-            if (payload.full() && WorldSystem.ragdollCombat) CrowdRagdolls.applyServerDeaths(payload.dim(), payload.emitterId(), payload.worldDay(), deaths);
-            if (DEBUG_SYNC) {
-                long now = System.currentTimeMillis();
-                Integer prev = LAST_COUNT.get(payload.emitterId());
-                long prevT = LAST_LOG_MS.getOrDefault(payload.emitterId(), 0L);
-                if (prev == null || prev != payload.totalCount() || payload.totalCount() == 0 || now - prevT >= 2500L) {
-                    LAST_COUNT.put(payload.emitterId(), payload.totalCount());
-                    LAST_LOG_MS.put(payload.emitterId(), now);
-                    int moving = 0;
-                    for (CrowdNavigation.SyncedActor a : actors) if (a.speed() > 0.05f) moving++;
-                    String sample = actors.isEmpty() ? "none" : String.format(java.util.Locale.ROOT,
-                            "idx=%d pos=(%.2f,%.2f,%.2f) yaw=%.1f spd=%.2f aggro=%s tgt=%d",
-                            actors.get(0).index(), actors.get(0).x(), actors.get(0).y(), actors.get(0).z(),
-                            actors.get(0).yaw(), actors.get(0).speed(), actors.get(0).aggro(), actors.get(0).aggroTarget());
-                    System.out.println("[Bustling-Debug] Client recv CrowdComputeSync id=" + payload.emitterId()
-                            + " total=" + payload.totalCount() + " actors=" + actors.size() + " moving=" + moving
-                            + " deaths=" + deaths.size() + " planned=" + WorldSystem.totalPlanned()
-                            + " sample=[" + sample + "]");
-                    Bustling.LOGGER.info("[Bustling-Debug] Client recv CrowdComputeSync id={} total={} actors={} moving={} deaths={} planned={} sample=[{}]",
-                            payload.emitterId(), payload.totalCount(), actors.size(), moving, deaths.size(),
-                            WorldSystem.totalPlanned(), sample);
-                }
-            }
-        }
-
-        static void onHitBroadcast(CrowdHitBroadcast payload) {
-            if (DEBUG_SYNC) {
-                System.out.println("[Bustling-Debug] Client recv CrowdHitBroadcast id=" + payload.emitterId()
-                        + " idx=" + payload.actorIndex() + " attacker=" + payload.attackerEntityId()
-                        + " hp=" + payload.newHp() + " fatal=" + payload.fatal());
-            }
-            if (WorldSystem.serverComputeActive && WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedHit(payload);
-        }
-
-        static void onGunFxBroadcast(CrowdGunFxBroadcast payload) {
-            if (DEBUG_SYNC) {
-                System.out.println("[Bustling-Debug] Client recv CrowdGunFxBroadcast id=" + payload.emitterId()
-                        + " idx=" + payload.actorIndex());
-            }
-            if (WorldSystem.serverComputeActive && WorldSystem.ragdollCombat) CrowdRagdolls.applySyncedGunFx(payload);
-        }
-    }
-
-    static void resetServer() { EDITS.clear(); }
-
-    private static void receiveEdit(ServerPlayer player, LayoutTransfer.Part part) {
-        long now = System.nanoTime();
-        EDITS.values().removeIf(assembly -> assembly.expired(now));
-        if (part.index() == 0) {
-            if (!EDITS.containsKey(player) && EDITS.size() >= MAX_ASSEMBLIES) return;
-            EDITS.put(player, new LayoutTransfer.Assembly());
-        }
-        var assembly = EDITS.get(player);
-        if (assembly == null) return;
-        String json = assembly.append(part, now, LayoutTransfer.EDIT_BYTES);
-        if (assembly.expired(now)) EDITS.remove(player);
-        if (json != null) ServerCrowdStore.handleClientEdit(json, player);
-    }
-
-    private static void encode(FriendlyByteBuf buf, LayoutTransfer.Part part) {
-        buf.writeVarInt(part.index());
-        buf.writeVarInt(part.total());
-        buf.writeByteArray(part.bytes());
-    }
-
-    private static LayoutTransfer.Part decode(FriendlyByteBuf buf) {
-        return new LayoutTransfer.Part(buf.readVarInt(), buf.readVarInt(), buf.readByteArray(LayoutTransfer.PART_BYTES));
-    }
-
-    record SyncActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget, boolean panic) {
-        SyncActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget) {
-            this(index,x,y,z,yaw,speed,hurt,aggro,aggroTarget,false);
-        }
-    }
-    record SyncDeath(int index, double x, double y, double z) {}
-
-    record ServerComputeState(boolean enabled) implements ForgePackets.Payload {
-        static final ForgePackets.Type<ServerComputeState> TYPE = new ForgePackets.Type<>(ServerComputeState.class, new ResourceLocation("bustling", "server_compute_state"));
-        static final ForgePackets.Codec<FriendlyByteBuf, ServerComputeState> CODEC = ForgePackets.Codec.of(
-                (buf, val) -> buf.writeBoolean(val.enabled),
-                buf -> new ServerComputeState(buf.readBoolean()));
-        @Override public ForgePackets.Type<ServerComputeState> type() { return TYPE; }
-    }
-
-    record CrowdComputeSync(String dim, String emitterId, int totalCount, long worldDay, boolean full,
-                            List<SyncActor> actors, List<SyncDeath> deaths) implements ForgePackets.Payload {
-        static final ForgePackets.Type<CrowdComputeSync> TYPE = new ForgePackets.Type<>(CrowdComputeSync.class, new ResourceLocation("bustling", "crowd_compute_sync_v2"));
-        static final ForgePackets.Codec<FriendlyByteBuf, CrowdComputeSync> CODEC = ForgePackets.Codec.of(CrowdSyncCodec::write, CrowdSyncCodec::read);
-        @Override public ForgePackets.Type<CrowdComputeSync> type() { return TYPE; }
-    }
-
-    record CrowdHitRequest(String dim, String emitterId, int actorIndex, int partOrdinal,
-                           float damage, float kbFactor, boolean allowDismember, boolean explosive, byte bloodKind,
-                           float srcX, float srcY, float srcZ, float dirX, float dirY, float dirZ) implements ForgePackets.Payload {
-        static final ForgePackets.Type<CrowdHitRequest> TYPE = new ForgePackets.Type<>(CrowdHitRequest.class, new ResourceLocation("bustling", "crowd_hit_req"));
-        static final ForgePackets.Codec<FriendlyByteBuf, CrowdHitRequest> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> {
-                    buf.writeUtf(v.dim, 128);
-                    buf.writeUtf(v.emitterId, 160);
-                    buf.writeVarInt(v.actorIndex);
-                    buf.writeVarInt(v.partOrdinal);
-                    buf.writeFloat(v.damage);
-                    buf.writeFloat(v.kbFactor);
-                    int flags = (v.allowDismember ? 1 : 0) | (v.explosive ? 2 : 0);
-                    buf.writeByte(flags);
-                    buf.writeByte((int) v.bloodKind);
-                    buf.writeFloat(v.srcX); buf.writeFloat(v.srcY); buf.writeFloat(v.srcZ);
-                    buf.writeFloat(v.dirX); buf.writeFloat(v.dirY); buf.writeFloat(v.dirZ);
-                },
-                buf -> {
-                    String dim = buf.readUtf(128);
-                    String id = buf.readUtf(160);
-                    int idx = buf.readVarInt();
-                    int part = buf.readVarInt();
-                    float dmg = buf.readFloat();
-                    float kb = buf.readFloat();
-                    int flags = buf.readByte();
-                    byte bk = buf.readByte();
-                    return new CrowdHitRequest(dim, id, idx, part, dmg, kb, (flags & 1) != 0, (flags & 2) != 0, bk,
-                            buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat());
-                });
-        @Override public ForgePackets.Type<CrowdHitRequest> type() { return TYPE; }
-    }
-
-    record CrowdHitBroadcast(String dim, String emitterId, int actorIndex, int attackerEntityId,
-                             int partOrdinal, float damage, float kbFactor, float newHp, boolean fatal,
-                             boolean groupAggro, boolean allowDismember, boolean explosive, byte bloodKind,
-                             float hitX, float hitY, float hitZ,
-                             float srcX, float srcY, float srcZ,
-                             float dirX, float dirY, float dirZ) implements ForgePackets.Payload {
-        static final ForgePackets.Type<CrowdHitBroadcast> TYPE = new ForgePackets.Type<>(CrowdHitBroadcast.class, new ResourceLocation("bustling", "crowd_hit_bcast"));
-        static final ForgePackets.Codec<FriendlyByteBuf, CrowdHitBroadcast> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> {
-                    buf.writeUtf(v.dim, 128);
-                    buf.writeUtf(v.emitterId, 160);
-                    buf.writeVarInt(v.actorIndex);
-                    buf.writeVarInt(v.attackerEntityId);
-                    buf.writeVarInt(v.partOrdinal);
-                    buf.writeFloat(v.damage);
-                    buf.writeFloat(v.kbFactor);
-                    buf.writeFloat(v.newHp);
-                    int flags = (v.fatal ? 1 : 0) | (v.groupAggro ? 2 : 0) | (v.allowDismember ? 4 : 0) | (v.explosive ? 8 : 0);
-                    buf.writeByte(flags);
-                    buf.writeByte((int) v.bloodKind);
-                    buf.writeFloat(v.hitX); buf.writeFloat(v.hitY); buf.writeFloat(v.hitZ);
-                    buf.writeFloat(v.srcX); buf.writeFloat(v.srcY); buf.writeFloat(v.srcZ);
-                    buf.writeFloat(v.dirX); buf.writeFloat(v.dirY); buf.writeFloat(v.dirZ);
-                },
-                buf -> {
-                    String dim = buf.readUtf(128);
-                    String id = buf.readUtf(160);
-                    int idx = buf.readVarInt();
-                    int attacker = buf.readVarInt();
-                    int part = buf.readVarInt();
-                    float dmg = buf.readFloat();
-                    float kb = buf.readFloat();
-                    float hp = buf.readFloat();
-                    int flags = buf.readByte();
-                    byte bk = buf.readByte();
-                    return new CrowdHitBroadcast(dim, id, idx, attacker, part, dmg, kb, hp,
-                            (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, bk,
-                            buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                            buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                            buf.readFloat(), buf.readFloat(), buf.readFloat());
-                });
-        @Override public ForgePackets.Type<CrowdHitBroadcast> type() { return TYPE; }
-    }
-
-    record RagdollState(boolean enabled, boolean mayManage) implements ForgePackets.Payload {
-        static final ForgePackets.Type<RagdollState> TYPE = new ForgePackets.Type<>(RagdollState.class, new ResourceLocation("bustling", "ragdoll_state"));
-        static final ForgePackets.Codec<FriendlyByteBuf, RagdollState> CODEC = ForgePackets.Codec.of(
-                (buf, state) -> { buf.writeBoolean(state.enabled()); buf.writeBoolean(state.mayManage()); },
-                buf -> new RagdollState(buf.readBoolean(), buf.readBoolean()));
-        @Override public ForgePackets.Type<RagdollState> type() { return TYPE; }
-    }
-
-    record BehaviorEdit(boolean initial, String rules) implements ForgePackets.Payload {
-        static final ForgePackets.Type<BehaviorEdit> TYPE = new ForgePackets.Type<>(BehaviorEdit.class, new ResourceLocation("bustling", "behavior_edit"));
-        static final ForgePackets.Codec<FriendlyByteBuf, BehaviorEdit> CODEC = ForgePackets.Codec.of(
-                (b,s) -> { b.writeBoolean(s.initial); b.writeUtf(s.rules, 12000); }, b -> new BehaviorEdit(b.readBoolean(), b.readUtf(12000)));
-        @Override public ForgePackets.Type<BehaviorEdit> type() { return TYPE; }
-    }
-    record BehaviorState(boolean unset, String rules) implements ForgePackets.Payload {
-        static final ForgePackets.Type<BehaviorState> TYPE = new ForgePackets.Type<>(BehaviorState.class, new ResourceLocation("bustling", "behavior_state"));
-        static final ForgePackets.Codec<FriendlyByteBuf, BehaviorState> CODEC = ForgePackets.Codec.of(
-                (b,s) -> { b.writeBoolean(s.unset); b.writeUtf(s.rules, 12000); }, b -> new BehaviorState(b.readBoolean(), b.readUtf(12000)));
-        @Override public ForgePackets.Type<BehaviorState> type() { return TYPE; }
-    }
-
-    record PlayerInfluence(int radius) implements ForgePackets.Payload {
-        static final ForgePackets.Type<PlayerInfluence> TYPE = new ForgePackets.Type<>(PlayerInfluence.class, new ResourceLocation("bustling", "player_influence"));
-        static final ForgePackets.Codec<FriendlyByteBuf, PlayerInfluence> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> buf.writeByte(v.radius), buf -> new PlayerInfluence(buf.readByte()));
-        @Override public ForgePackets.Type<PlayerInfluence> type() { return TYPE; }
-    }
-
-    private static int sentRadius = Integer.MIN_VALUE;
-    private static long nextRefresh;
-    private static int sentPlayer;
-    static void updateInfluence(Minecraft mc, long tick) {
-        var conn = mc.getConnection();
-        if (!WorldSystem.serverComputeActive || conn == null || mc.player == null || !ForgePackets.remote(conn.getConnection())) {
-            sentRadius = Integer.MIN_VALUE;
+   private static void receiveEdit(ServerPlayer var0, LayoutTransfer.Part var1) {
+      long var2 = System.nanoTime();
+      EDITS.values().removeIf(var2x -> var2x.expired(var2));
+      if (var1.index() == 0) {
+         if (!EDITS.containsKey(var0) && EDITS.size() >= 8) {
             return;
-        }
-        int radius = WorldSystem.enabled && WorldSystem.activeEnabled && WorldSystem.avoidPlayers
-                ? ForgeJdk.clamp(WorldSystem.playerRadius, -30, 30) : 0;
-        if (radius == sentRadius && sentPlayer == mc.player.getId() && tick < nextRefresh && nextRefresh - tick <= 100) return;
-        ForgePackets.sendToServer(new PlayerInfluence(radius));
-        sentRadius = radius;
-        sentPlayer = mc.player.getId();
-        nextRefresh = tick + 100;
-    }
+         }
 
-    record RagdollCombatMode(boolean enabled) implements ForgePackets.Payload {
-        static final ForgePackets.Type<RagdollCombatMode> TYPE = new ForgePackets.Type<>(RagdollCombatMode.class, new ResourceLocation("bustling", "ragdoll_mode"));
-        static final ForgePackets.Codec<FriendlyByteBuf, RagdollCombatMode> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> buf.writeBoolean(v.enabled),
-                buf -> new RagdollCombatMode(buf.readBoolean()));
-        @Override public ForgePackets.Type<RagdollCombatMode> type() { return TYPE; }
-    }
+         EDITS.put(var0, new LayoutTransfer.Assembly());
+      }
 
-    record CrowdStrikeRequest(String dim, String emitterId, int actorIndex, int targetEntityId,
-                              float damage, float kbX, float kbY, float kbZ, boolean isGun,
-                              float muzzleX, float muzzleY, float muzzleZ) implements ForgePackets.Payload {
-        static final ForgePackets.Type<CrowdStrikeRequest> TYPE = new ForgePackets.Type<>(CrowdStrikeRequest.class, new ResourceLocation("bustling", "crowd_strike_req"));
-        static final ForgePackets.Codec<FriendlyByteBuf, CrowdStrikeRequest> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> {
-                    buf.writeUtf(v.dim, 128);
-                    buf.writeUtf(v.emitterId, 160);
-                    buf.writeVarInt(v.actorIndex);
-                    buf.writeVarInt(v.targetEntityId);
-                    buf.writeFloat(v.damage);
-                    buf.writeFloat(v.kbX); buf.writeFloat(v.kbY); buf.writeFloat(v.kbZ);
-                    buf.writeBoolean(v.isGun);
-                    buf.writeFloat(v.muzzleX); buf.writeFloat(v.muzzleY); buf.writeFloat(v.muzzleZ);
-                },
-                buf -> new CrowdStrikeRequest(
-                        buf.readUtf(128), buf.readUtf(160), buf.readVarInt(), buf.readVarInt(),
-                        buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readBoolean(),
-                        buf.readFloat(), buf.readFloat(), buf.readFloat()));
-        @Override public ForgePackets.Type<CrowdStrikeRequest> type() { return TYPE; }
-    }
+      LayoutTransfer.Assembly var4 = EDITS.get(var0);
+      if (var4 != null) {
+         String var5 = var4.append(var1, var2, 4194304);
+         if (var4.expired(var2)) {
+            EDITS.remove(var0);
+         }
 
-    record CrowdGunFxRequest(String dim, String emitterId, int actorIndex,
-                             float muzzleX, float muzzleY, float muzzleZ,
-                             float endX, float endY, float endZ,
-                             boolean hasBlockHit, BlockPos blockPos, byte hitFaceOrdinal) implements ForgePackets.Payload {
-        static final ForgePackets.Type<CrowdGunFxRequest> TYPE = new ForgePackets.Type<>(CrowdGunFxRequest.class, new ResourceLocation("bustling", "crowd_gunfx_req"));
-        static final ForgePackets.Codec<FriendlyByteBuf, CrowdGunFxRequest> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> {
-                    buf.writeUtf(v.dim, 128);
-                    buf.writeUtf(v.emitterId, 160);
-                    buf.writeVarInt(v.actorIndex);
-                    buf.writeFloat(v.muzzleX); buf.writeFloat(v.muzzleY); buf.writeFloat(v.muzzleZ);
-                    buf.writeFloat(v.endX); buf.writeFloat(v.endY); buf.writeFloat(v.endZ);
-                    buf.writeBoolean(v.hasBlockHit);
-                    buf.writeBlockPos(v.blockPos);
-                    buf.writeByte((int) v.hitFaceOrdinal);
-                },
-                buf -> new CrowdGunFxRequest(
-                        buf.readUtf(128), buf.readUtf(160), buf.readVarInt(),
-                        buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                        buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                        buf.readBoolean(), buf.readBlockPos(), buf.readByte()));
-        @Override public ForgePackets.Type<CrowdGunFxRequest> type() { return TYPE; }
-    }
+         if (var5 != null) {
+            ServerCrowdStore.handleClientEdit(var5, var0);
+         }
+      }
+   }
 
-    record CrowdGunFxBroadcast(String dim, String emitterId, int actorIndex,
-                               float muzzleX, float muzzleY, float muzzleZ,
-                               float endX, float endY, float endZ,
-                               boolean hasBlockHit, BlockPos blockPos, byte hitFaceOrdinal) implements ForgePackets.Payload {
-        static final ForgePackets.Type<CrowdGunFxBroadcast> TYPE = new ForgePackets.Type<>(CrowdGunFxBroadcast.class, new ResourceLocation("bustling", "crowd_gunfx_bcast"));
-        static final ForgePackets.Codec<FriendlyByteBuf, CrowdGunFxBroadcast> CODEC = ForgePackets.Codec.of(
-                (buf, v) -> {
-                    buf.writeUtf(v.dim, 128);
-                    buf.writeUtf(v.emitterId, 160);
-                    buf.writeVarInt(v.actorIndex);
-                    buf.writeFloat(v.muzzleX); buf.writeFloat(v.muzzleY); buf.writeFloat(v.muzzleZ);
-                    buf.writeFloat(v.endX); buf.writeFloat(v.endY); buf.writeFloat(v.endZ);
-                    buf.writeBoolean(v.hasBlockHit);
-                    buf.writeBlockPos(v.blockPos);
-                    buf.writeByte((int) v.hitFaceOrdinal);
-                },
-                buf -> new CrowdGunFxBroadcast(
-                        buf.readUtf(128), buf.readUtf(160), buf.readVarInt(),
-                        buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                        buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                        buf.readBoolean(), buf.readBlockPos(), buf.readByte()));
-        @Override public ForgePackets.Type<CrowdGunFxBroadcast> type() { return TYPE; }
-    }
+   private static void encode(FriendlyByteBuf var0, LayoutTransfer.Part var1) {
+      var0.writeVarInt(var1.index());
+      var0.writeVarInt(var1.total());
+      var0.writeByteArray(var1.bytes());
+   }
 
-    public record Sync(LayoutTransfer.Part part) implements ForgePackets.Payload {
-        static final ForgePackets.Type<Sync> TYPE = new ForgePackets.Type<>(Sync.class, new ResourceLocation("bustling", "layout_sync"));
-        static final ForgePackets.Codec<FriendlyByteBuf, Sync> CODEC = ForgePackets.Codec.of(
-                (buf, value) -> encode(buf, value.part), buf -> new Sync(decode(buf)));
-        @Override public ForgePackets.Type<Sync> type() { return TYPE; }
-        public int remainingBatches() { return Math.max(0, part.total() - 1 - part.index()); }
-    }
+   private static LayoutTransfer.Part decode(FriendlyByteBuf var0) {
+      return new LayoutTransfer.Part(var0.readVarInt(), var0.readVarInt(), var0.readByteArray(24576));
+   }
 
-    record Edit(LayoutTransfer.Part part) implements ForgePackets.Payload {
-        static final ForgePackets.Type<Edit> TYPE = new ForgePackets.Type<>(Edit.class, new ResourceLocation("bustling", "layout_edit"));
-        static final ForgePackets.Codec<FriendlyByteBuf, Edit> CODEC = ForgePackets.Codec.of(
-                (buf, value) -> encode(buf, value.part), buf -> new Edit(decode(buf)));
-        @Override public ForgePackets.Type<Edit> type() { return TYPE; }
-    }
+   static void sendRagdollCombatMode(boolean var0) {
+      ClientOps.sendRagdollCombatMode(var0);
+   }
 
-    record DoorToggle(BlockPos pos, boolean open) implements ForgePackets.Payload {
-        static final ForgePackets.Type<DoorToggle> TYPE = new ForgePackets.Type<>(DoorToggle.class, new ResourceLocation("bustling", "door_toggle"));
-        static final ForgePackets.Codec<FriendlyByteBuf, DoorToggle> CODEC = ForgePackets.Codec.of(
-                (buf, value) -> { buf.writeBlockPos(value.pos); buf.writeBoolean(value.open); },
-                buf -> new DoorToggle(buf.readBlockPos(), buf.readBoolean()));
-        @Override public ForgePackets.Type<DoorToggle> type() { return TYPE; }
-    }
+   static final class ClientOps {
+      static void sendRagdollCombatMode(boolean var0) {
+         try {
+            net.minecraft.client.Minecraft var1 = net.minecraft.client.Minecraft.getInstance();
+            if (WorldSystem.serverComputeActive
+               && var1 != null && var1.getConnection() != null
+               && ForgePackets.hasClientChannel(LayoutPayloads.RagdollState.TYPE)
+               && ForgePackets.hasClientChannel(LayoutPayloads.RagdollCombatMode.TYPE)) {
+               ForgePackets.sendToServer(new LayoutPayloads.RagdollCombatMode(var0));
+            }
+         } catch (Throwable ignored) {}
+      }
+
+      static boolean canSendHit(net.minecraft.client.Minecraft var0) {
+         return WorldSystem.serverComputeActive && var0 != null && var0.getConnection() != null
+            && ForgePackets.hasClientChannel(LayoutPayloads.CrowdHitRequest.TYPE);
+      }
+
+      static boolean canSendStrike(net.minecraft.client.Minecraft var0) {
+         return WorldSystem.serverComputeActive && var0 != null && var0.getConnection() != null
+            && ForgePackets.hasClientChannel(LayoutPayloads.CrowdStrikeRequest.TYPE);
+      }
+
+      static boolean canSendGunFx(net.minecraft.client.Minecraft var0) {
+         return WorldSystem.serverComputeActive && var0 != null && var0.getConnection() != null
+            && ForgePackets.hasClientChannel(LayoutPayloads.CrowdGunFxRequest.TYPE);
+      }
+
+      static void updateInfluence(net.minecraft.client.Minecraft var0, long var1) {
+         if (WorldSystem.serverComputeActive && var0 != null && var0.getConnection() != null && var0.player != null
+            && ForgePackets.hasClientChannel(LayoutPayloads.PlayerInfluence.TYPE)) {
+            int var4 = WorldSystem.enabled && WorldSystem.activeEnabled && WorldSystem.avoidPlayers
+               ? Compat1201.clamp((long)WorldSystem.playerRadius, -30, 30) : 0;
+            if (var4 != LayoutPayloads.sentRadius
+               || LayoutPayloads.sentPlayer != var0.player.getId()
+               || var1 >= LayoutPayloads.nextRefresh
+               || LayoutPayloads.nextRefresh - var1 > 100L) {
+               ForgePackets.sendToServer(new LayoutPayloads.PlayerInfluence(var4));
+               LayoutPayloads.sentRadius = var4;
+               LayoutPayloads.sentPlayer = var0.player.getId();
+               LayoutPayloads.nextRefresh = var1 + 100L;
+            }
+         } else {
+            LayoutPayloads.sentRadius = Integer.MIN_VALUE;
+         }
+      }
+   }
+
+   record BehaviorEdit(boolean initial, String rules) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.BehaviorEdit> TYPE = new ForgePackets.Type<>(LayoutPayloads.BehaviorEdit.class, Compat1201.rl("bustling", "behavior_edit"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.BehaviorEdit> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> { var0.writeBoolean(var1.initial); var0.writeUtf(var1.rules, 12000); },
+         var0 -> new LayoutPayloads.BehaviorEdit(var0.readBoolean(), var0.readUtf(12000))
+      );
+
+      public ForgePackets.Type<LayoutPayloads.BehaviorEdit> type() {
+         return TYPE;
+      }
+   }
+
+   record BehaviorState(boolean unset, String rules) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.BehaviorState> TYPE = new ForgePackets.Type<>(LayoutPayloads.BehaviorState.class, Compat1201.rl("bustling", "behavior_state"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.BehaviorState> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> { var0.writeBoolean(var1.unset); var0.writeUtf(var1.rules, 12000); },
+         var0 -> new LayoutPayloads.BehaviorState(var0.readBoolean(), var0.readUtf(12000))
+      );
+
+      public ForgePackets.Type<LayoutPayloads.BehaviorState> type() {
+         return TYPE;
+      }
+   }
+
+   private static final class ClientSync {
+      private static final Map<String, Integer> LAST_COUNT = new HashMap<>();
+      private static final Map<String, Long> LAST_LOG_MS = new HashMap<>();
+
+      static void onRagdollState(LayoutPayloads.RagdollState var0) {
+         WorldSystem.applyRagdollState(var0.enabled(), var0.mayManage());
+         if (LayoutPayloads.DEBUG_SYNC) {
+            System.out.println("[Bustling-Debug] Client recv RagdollState enabled=" + WorldSystem.ragdollCombat);
+         }
+      }
+
+      static void onComputeState(boolean var0) {
+         WorldClient.refreshWorldMode();
+         if (!WorldSystem.localWorld) {
+            net.minecraft.client.Minecraft var1 = net.minecraft.client.Minecraft.getInstance();
+            net.minecraft.client.multiplayer.ClientPacketListener var2 = var1.getConnection();
+            boolean var3 = ServerCrowdCompute.isReplayServer(var1.getSingleplayerServer());
+            var0 = var0 && (var3 || var2 != null && ForgePackets.hasClientChannel());
+            WorldSystem.serverComputeActive = var0;
+            ClientBehavior.remote = null;
+            if (!var0) {
+               WorldSystem.applyRagdollState(false, false);
+               CrowdNavigation.clearServerSnapshots();
+            }
+
+            WorldSystem.invalidate();
+            if (!var3) {
+               ToolHud.notify(Texts.tr(var0 ? "server_compute.enabled" : "server_compute.disabled"));
+            }
+
+            if (LayoutPayloads.DEBUG_SYNC) {
+               System.out.println("[Bustling-Debug] Client recv ServerComputeState enabled=" + var0);
+            }
+         }
+      }
+
+      static void onComputeSync(LayoutPayloads.CrowdComputeSync var0) {
+         if (WorldSystem.serverComputeActive) {
+            ArrayList var1 = new ArrayList(var0.actors().size());
+
+            for (LayoutPayloads.SyncActor var3 : var0.actors()) {
+               var1.add(
+                  new CrowdNavigation.SyncedActor(
+                     var3.index(), var3.x(), var3.y(), var3.z(), var3.yaw(), var3.speed(), var3.hurt(), var3.aggro(), var3.aggroTarget(), var3.panic()
+                  )
+               );
+            }
+
+            ArrayList var11 = new ArrayList(var0.deaths().size());
+
+            for (LayoutPayloads.SyncDeath var4 : var0.deaths()) {
+               var11.add(new CrowdNavigation.SyncedDeathSite(var4.index(), var4.x(), var4.y(), var4.z()));
+            }
+
+            CrowdNavigation.applyServerSnapshot(var0.dim(), var0.emitterId(), var0.totalCount(), var0.worldDay(), var0.full(), var1, var11);
+            if (var0.full() && WorldSystem.ragdollCombat) {
+               CrowdRagdolls.applyServerDeaths(var0.dim(), var0.emitterId(), var0.worldDay(), var11);
+            }
+
+            if (LayoutPayloads.DEBUG_SYNC) {
+               long var13 = System.currentTimeMillis();
+               Integer var5 = LAST_COUNT.get(var0.emitterId());
+               long var6 = LAST_LOG_MS.getOrDefault(var0.emitterId(), 0L);
+               if (var5 == null || var5 != var0.totalCount() || var0.totalCount() == 0 || var13 - var6 >= 2500L) {
+                  LAST_COUNT.put(var0.emitterId(), var0.totalCount());
+                  LAST_LOG_MS.put(var0.emitterId(), var13);
+                  int var8 = 0;
+
+                  for (CrowdNavigation.SyncedActor var10 : (List<CrowdNavigation.SyncedActor>)var1) {
+                     if (var10.speed() > 0.05F) {
+                        var8++;
+                     }
+                  }
+
+                  String var14 = var1.isEmpty()
+                     ? "none"
+                     : String.format(
+                        Locale.ROOT,
+                        "idx=%d pos=(%.2f,%.2f,%.2f) yaw=%.1f spd=%.2f aggro=%s tgt=%d",
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).index(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).x(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).y(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).z(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).yaw(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).speed(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).aggro(),
+                        ((CrowdNavigation.SyncedActor)var1.get(0)).aggroTarget()
+                     );
+                  System.out
+                     .println(
+                        "[Bustling-Debug] Client recv CrowdComputeSync id="
+                           + var0.emitterId()
+                           + " total="
+                           + var0.totalCount()
+                           + " actors="
+                           + var1.size()
+                           + " moving="
+                           + var8
+                           + " deaths="
+                           + var11.size()
+                           + " planned="
+                           + WorldSystem.totalPlanned()
+                           + " sample=["
+                           + var14
+                           + "]"
+                     );
+                  Bustling.LOGGER
+                     .info(
+                        "[Bustling-Debug] Client recv CrowdComputeSync id={} total={} actors={} moving={} deaths={} planned={} sample=[{}]",
+                        new Object[]{var0.emitterId(), var0.totalCount(), var1.size(), var8, var11.size(), WorldSystem.totalPlanned(), var14}
+                     );
+               }
+            }
+         }
+      }
+
+      static void onHitBroadcast(LayoutPayloads.CrowdHitBroadcast var0) {
+         if (LayoutPayloads.DEBUG_SYNC) {
+            System.out
+               .println(
+                  "[Bustling-Debug] Client recv CrowdHitBroadcast id="
+                     + var0.emitterId()
+                     + " idx="
+                     + var0.actorIndex()
+                     + " attacker="
+                     + var0.attackerEntityId()
+                     + " hp="
+                     + var0.newHp()
+                     + " fatal="
+                     + var0.fatal()
+               );
+         }
+
+         if (WorldSystem.serverComputeActive && WorldSystem.ragdollCombat) {
+            CrowdRagdolls.applySyncedHit(var0);
+         }
+      }
+
+      static void onGunFxBroadcast(LayoutPayloads.CrowdGunFxBroadcast var0) {
+         if (LayoutPayloads.DEBUG_SYNC) {
+            System.out.println("[Bustling-Debug] Client recv CrowdGunFxBroadcast id=" + var0.emitterId() + " idx=" + var0.actorIndex());
+         }
+
+         if (WorldSystem.serverComputeActive && WorldSystem.ragdollCombat) {
+            CrowdRagdolls.applySyncedGunFx(var0);
+         }
+      }
+   }
+
+   record CrowdComputeSync(
+      String dim, String emitterId, int totalCount, long worldDay, boolean full, List<LayoutPayloads.SyncActor> actors, List<LayoutPayloads.SyncDeath> deaths
+   ) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.CrowdComputeSync> TYPE = new ForgePackets.Type<>(LayoutPayloads.CrowdComputeSync.class, Compat1201.rl("bustling", "crowd_compute_sync_v2"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.CrowdComputeSync> CODEC = ForgePackets.Codec.of(CrowdSyncCodec::write, CrowdSyncCodec::read);
+
+      public ForgePackets.Type<LayoutPayloads.CrowdComputeSync> type() {
+         return TYPE;
+      }
+   }
+
+   record CrowdGunFxBroadcast(
+      String dim,
+      String emitterId,
+      int actorIndex,
+      float muzzleX,
+      float muzzleY,
+      float muzzleZ,
+      float endX,
+      float endY,
+      float endZ,
+      boolean hasBlockHit,
+      BlockPos blockPos,
+      byte hitFaceOrdinal
+   ) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.CrowdGunFxBroadcast> TYPE = new ForgePackets.Type<>(LayoutPayloads.CrowdGunFxBroadcast.class, Compat1201.rl("bustling", "crowd_gunfx_bcast"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.CrowdGunFxBroadcast> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> {
+            var0.writeUtf(var1.dim, 128);
+            var0.writeUtf(var1.emitterId, 160);
+            var0.writeVarInt(var1.actorIndex);
+            var0.writeFloat(var1.muzzleX);
+            var0.writeFloat(var1.muzzleY);
+            var0.writeFloat(var1.muzzleZ);
+            var0.writeFloat(var1.endX);
+            var0.writeFloat(var1.endY);
+            var0.writeFloat(var1.endZ);
+            var0.writeBoolean(var1.hasBlockHit);
+            var0.writeBlockPos(var1.blockPos);
+            var0.writeByte(var1.hitFaceOrdinal);
+         },
+         var0 -> new LayoutPayloads.CrowdGunFxBroadcast(
+            var0.readUtf(128),
+            var0.readUtf(160),
+            var0.readVarInt(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readBoolean(),
+            var0.readBlockPos(),
+            var0.readByte()
+         )
+      );
+
+      public ForgePackets.Type<LayoutPayloads.CrowdGunFxBroadcast> type() {
+         return TYPE;
+      }
+   }
+
+   record CrowdGunFxRequest(
+      String dim,
+      String emitterId,
+      int actorIndex,
+      float muzzleX,
+      float muzzleY,
+      float muzzleZ,
+      float endX,
+      float endY,
+      float endZ,
+      boolean hasBlockHit,
+      BlockPos blockPos,
+      byte hitFaceOrdinal
+   ) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.CrowdGunFxRequest> TYPE = new ForgePackets.Type<>(LayoutPayloads.CrowdGunFxRequest.class, Compat1201.rl("bustling", "crowd_gunfx_req"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.CrowdGunFxRequest> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> {
+            var0.writeUtf(var1.dim, 128);
+            var0.writeUtf(var1.emitterId, 160);
+            var0.writeVarInt(var1.actorIndex);
+            var0.writeFloat(var1.muzzleX);
+            var0.writeFloat(var1.muzzleY);
+            var0.writeFloat(var1.muzzleZ);
+            var0.writeFloat(var1.endX);
+            var0.writeFloat(var1.endY);
+            var0.writeFloat(var1.endZ);
+            var0.writeBoolean(var1.hasBlockHit);
+            var0.writeBlockPos(var1.blockPos);
+            var0.writeByte(var1.hitFaceOrdinal);
+         },
+         var0 -> new LayoutPayloads.CrowdGunFxRequest(
+            var0.readUtf(128),
+            var0.readUtf(160),
+            var0.readVarInt(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readBoolean(),
+            var0.readBlockPos(),
+            var0.readByte()
+         )
+      );
+
+      public ForgePackets.Type<LayoutPayloads.CrowdGunFxRequest> type() {
+         return TYPE;
+      }
+   }
+
+   record CrowdHitBroadcast(
+      String dim,
+      String emitterId,
+      int actorIndex,
+      int attackerEntityId,
+      int partOrdinal,
+      float damage,
+      float kbFactor,
+      float newHp,
+      boolean fatal,
+      boolean groupAggro,
+      boolean allowDismember,
+      boolean explosive,
+      byte bloodKind,
+      float hitX,
+      float hitY,
+      float hitZ,
+      float srcX,
+      float srcY,
+      float srcZ,
+      float dirX,
+      float dirY,
+      float dirZ
+   ) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.CrowdHitBroadcast> TYPE = new ForgePackets.Type<>(LayoutPayloads.CrowdHitBroadcast.class, Compat1201.rl("bustling", "crowd_hit_bcast"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.CrowdHitBroadcast> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> {
+            var0.writeUtf(var1.dim, 128);
+            var0.writeUtf(var1.emitterId, 160);
+            var0.writeVarInt(var1.actorIndex);
+            var0.writeVarInt(var1.attackerEntityId);
+            var0.writeVarInt(var1.partOrdinal);
+            var0.writeFloat(var1.damage);
+            var0.writeFloat(var1.kbFactor);
+            var0.writeFloat(var1.newHp);
+            int var2 = (var1.fatal ? 1 : 0) | (var1.groupAggro ? 2 : 0) | (var1.allowDismember ? 4 : 0) | (var1.explosive ? 8 : 0);
+            var0.writeByte(var2);
+            var0.writeByte(var1.bloodKind);
+            var0.writeFloat(var1.hitX);
+            var0.writeFloat(var1.hitY);
+            var0.writeFloat(var1.hitZ);
+            var0.writeFloat(var1.srcX);
+            var0.writeFloat(var1.srcY);
+            var0.writeFloat(var1.srcZ);
+            var0.writeFloat(var1.dirX);
+            var0.writeFloat(var1.dirY);
+            var0.writeFloat(var1.dirZ);
+         },
+         var0 -> {
+            String var1 = var0.readUtf(128);
+            String var2 = var0.readUtf(160);
+            int var3 = var0.readVarInt();
+            int var4 = var0.readVarInt();
+            int var5 = var0.readVarInt();
+            float var6 = var0.readFloat();
+            float var7 = var0.readFloat();
+            float var8 = var0.readFloat();
+            byte var9 = var0.readByte();
+            byte var10 = var0.readByte();
+            return new LayoutPayloads.CrowdHitBroadcast(
+               var1,
+               var2,
+               var3,
+               var4,
+               var5,
+               var6,
+               var7,
+               var8,
+               (var9 & 1) != 0,
+               (var9 & 2) != 0,
+               (var9 & 4) != 0,
+               (var9 & 8) != 0,
+               var10,
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat()
+            );
+         }
+      );
+
+      public ForgePackets.Type<LayoutPayloads.CrowdHitBroadcast> type() {
+         return TYPE;
+      }
+   }
+
+   record CrowdHitRequest(
+      String dim,
+      String emitterId,
+      int actorIndex,
+      int partOrdinal,
+      float damage,
+      float kbFactor,
+      boolean allowDismember,
+      boolean explosive,
+      byte bloodKind,
+      float srcX,
+      float srcY,
+      float srcZ,
+      float dirX,
+      float dirY,
+      float dirZ
+   ) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.CrowdHitRequest> TYPE = new ForgePackets.Type<>(LayoutPayloads.CrowdHitRequest.class, Compat1201.rl("bustling", "crowd_hit_req"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.CrowdHitRequest> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> {
+            var0.writeUtf(var1.dim, 128);
+            var0.writeUtf(var1.emitterId, 160);
+            var0.writeVarInt(var1.actorIndex);
+            var0.writeVarInt(var1.partOrdinal);
+            var0.writeFloat(var1.damage);
+            var0.writeFloat(var1.kbFactor);
+            int var2 = (var1.allowDismember ? 1 : 0) | (var1.explosive ? 2 : 0);
+            var0.writeByte(var2);
+            var0.writeByte(var1.bloodKind);
+            var0.writeFloat(var1.srcX);
+            var0.writeFloat(var1.srcY);
+            var0.writeFloat(var1.srcZ);
+            var0.writeFloat(var1.dirX);
+            var0.writeFloat(var1.dirY);
+            var0.writeFloat(var1.dirZ);
+         },
+         var0 -> {
+            String var1 = var0.readUtf(128);
+            String var2 = var0.readUtf(160);
+            int var3 = var0.readVarInt();
+            int var4 = var0.readVarInt();
+            float var5 = var0.readFloat();
+            float var6 = var0.readFloat();
+            byte var7 = var0.readByte();
+            byte var8 = var0.readByte();
+            return new LayoutPayloads.CrowdHitRequest(
+               var1,
+               var2,
+               var3,
+               var4,
+               var5,
+               var6,
+               (var7 & 1) != 0,
+               (var7 & 2) != 0,
+               var8,
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat(),
+               var0.readFloat()
+            );
+         }
+      );
+
+      public ForgePackets.Type<LayoutPayloads.CrowdHitRequest> type() {
+         return TYPE;
+      }
+   }
+
+   record CrowdStrikeRequest(
+      String dim,
+      String emitterId,
+      int actorIndex,
+      int targetEntityId,
+      float damage,
+      float kbX,
+      float kbY,
+      float kbZ,
+      boolean isGun,
+      float muzzleX,
+      float muzzleY,
+      float muzzleZ
+   ) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.CrowdStrikeRequest> TYPE = new ForgePackets.Type<>(LayoutPayloads.CrowdStrikeRequest.class, Compat1201.rl("bustling", "crowd_strike_req"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.CrowdStrikeRequest> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> {
+            var0.writeUtf(var1.dim, 128);
+            var0.writeUtf(var1.emitterId, 160);
+            var0.writeVarInt(var1.actorIndex);
+            var0.writeVarInt(var1.targetEntityId);
+            var0.writeFloat(var1.damage);
+            var0.writeFloat(var1.kbX);
+            var0.writeFloat(var1.kbY);
+            var0.writeFloat(var1.kbZ);
+            var0.writeBoolean(var1.isGun);
+            var0.writeFloat(var1.muzzleX);
+            var0.writeFloat(var1.muzzleY);
+            var0.writeFloat(var1.muzzleZ);
+         },
+         var0 -> new LayoutPayloads.CrowdStrikeRequest(
+            var0.readUtf(128),
+            var0.readUtf(160),
+            var0.readVarInt(),
+            var0.readVarInt(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readBoolean(),
+            var0.readFloat(),
+            var0.readFloat(),
+            var0.readFloat()
+         )
+      );
+
+      public ForgePackets.Type<LayoutPayloads.CrowdStrikeRequest> type() {
+         return TYPE;
+      }
+   }
+
+   record DoorToggle(BlockPos pos, boolean open) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.DoorToggle> TYPE = new ForgePackets.Type<>(LayoutPayloads.DoorToggle.class, Compat1201.rl("bustling", "door_toggle"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.DoorToggle> CODEC = ForgePackets.Codec.of((var0, var1) -> {
+         var0.writeBlockPos(var1.pos);
+         var0.writeBoolean(var1.open);
+      }, var0 -> new LayoutPayloads.DoorToggle(var0.readBlockPos(), var0.readBoolean()));
+
+      public ForgePackets.Type<LayoutPayloads.DoorToggle> type() {
+         return TYPE;
+      }
+   }
+
+   record Edit(LayoutTransfer.Part part) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.Edit> TYPE = new ForgePackets.Type<>(LayoutPayloads.Edit.class, Compat1201.rl("bustling", "layout_edit"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.Edit> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> LayoutPayloads.encode(var0, var1.part), var0 -> new LayoutPayloads.Edit(LayoutPayloads.decode(var0))
+      );
+
+      public ForgePackets.Type<LayoutPayloads.Edit> type() {
+         return TYPE;
+      }
+   }
+
+   record PlayerInfluence(int radius) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.PlayerInfluence> TYPE = new ForgePackets.Type<>(LayoutPayloads.PlayerInfluence.class, Compat1201.rl("bustling", "player_influence"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.PlayerInfluence> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> var0.writeByte(var1.radius), var0 -> new LayoutPayloads.PlayerInfluence(var0.readByte())
+      );
+
+      public ForgePackets.Type<LayoutPayloads.PlayerInfluence> type() {
+         return TYPE;
+      }
+   }
+
+   record RagdollCombatMode(boolean enabled) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.RagdollCombatMode> TYPE = new ForgePackets.Type<>(LayoutPayloads.RagdollCombatMode.class, Compat1201.rl("bustling", "ragdoll_mode"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.RagdollCombatMode> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> var0.writeBoolean(var1.enabled), var0 -> new LayoutPayloads.RagdollCombatMode(var0.readBoolean())
+      );
+
+      public ForgePackets.Type<LayoutPayloads.RagdollCombatMode> type() {
+         return TYPE;
+      }
+   }
+
+   record RagdollState(boolean enabled, boolean mayManage) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.RagdollState> TYPE = new ForgePackets.Type<>(LayoutPayloads.RagdollState.class, Compat1201.rl("bustling", "ragdoll_state"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.RagdollState> CODEC = ForgePackets.Codec.of((var0, var1) -> {
+         var0.writeBoolean(var1.enabled());
+         var0.writeBoolean(var1.mayManage());
+      }, var0 -> new LayoutPayloads.RagdollState(var0.readBoolean(), var0.readBoolean()));
+
+      public ForgePackets.Type<LayoutPayloads.RagdollState> type() {
+         return TYPE;
+      }
+   }
+
+   record ServerComputeState(boolean enabled) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.ServerComputeState> TYPE = new ForgePackets.Type<>(LayoutPayloads.ServerComputeState.class, Compat1201.rl("bustling", "server_compute_state"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.ServerComputeState> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> var0.writeBoolean(var1.enabled), var0 -> new LayoutPayloads.ServerComputeState(var0.readBoolean())
+      );
+
+      public ForgePackets.Type<LayoutPayloads.ServerComputeState> type() {
+         return TYPE;
+      }
+   }
+
+   public record Sync(LayoutTransfer.Part part) implements ForgePackets.Payload {
+      static final ForgePackets.Type<LayoutPayloads.Sync> TYPE = new ForgePackets.Type<>(LayoutPayloads.Sync.class, Compat1201.rl("bustling", "layout_sync"));
+      static final ForgePackets.Codec<FriendlyByteBuf, LayoutPayloads.Sync> CODEC = ForgePackets.Codec.of(
+         (var0, var1) -> LayoutPayloads.encode(var0, var1.part), var0 -> new LayoutPayloads.Sync(LayoutPayloads.decode(var0))
+      );
+
+      public ForgePackets.Type<LayoutPayloads.Sync> type() {
+         return TYPE;
+      }
+
+      public int remainingBatches() {
+         return Math.max(0, this.part.total() - 1 - this.part.index());
+      }
+   }
+
+   record SyncActor(int index, double x, double y, double z, float yaw, float speed, boolean hurt, boolean aggro, int aggroTarget, boolean panic) {
+      SyncActor(int var1, double var2, double var4, double var6, float var8, float var9, boolean var10, boolean var11, int var12) {
+         this(var1, var2, var4, var6, var8, var9, var10, var11, var12, false);
+      }
+   }
+
+   record SyncDeath(int index, double x, double y, double z) {
+   }
 }

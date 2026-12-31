@@ -1,62 +1,82 @@
 package dev.bustling;
 
-/** Local population curve with a damped transition when conditions change abruptly. */
+import java.util.Locale;
+
 final class EnvironmentPopulation {
-    enum Condition {
-        DAWN(70), DAY(100), DUSK(70), NIGHT(40), CLEAR(100), RAIN(70), SNOW(50);
-        final int defaultPercent;
-        Condition(int defaultPercent) { this.defaultPercent = defaultPercent; }
-        String key() { return name().toLowerCase(java.util.Locale.ROOT); }
-    }
-    private static final double RETENTION_PER_TICK = 0.92;
-    private double first = 1.0;
-    private double ratio = 1.0;
+   private static final double RETENTION_PER_TICK = 0.92;
+   private double first = 1.0;
+   private double ratio = 1.0;
 
-    static double daylight(long dayTime) {
-        return daylight(dayTime, .7, 1, .7, .4);
-    }
+   static double daylight(long var0) {
+      return daylight(var0, 0.7, 1.0, 0.7, 0.4);
+   }
 
-    static double daylight(long dayTime, double dawn, double day, double dusk, double night) {
-        long time = Math.floorMod(dayTime, 24_000);
-        if (time < 2_000) return transition(night, dawn, day, (time + 2_000) / 4_000.0);
-        if (time < 12_000) return day;
-        if (time < 16_000) return transition(day, dusk, night, (time - 12_000) / 4_000.0);
-        if (time < 22_000) return night;
-        return transition(night, dawn, day, (time - 22_000) / 4_000.0);
-    }
+   static double daylight(long var0, double var2, double var4, double var6, double var8) {
+      long var10 = Math.floorMod(var0, 24000);
+      if (var10 < 2000L) {
+         return transition(var8, var2, var4, (var10 + 2000L) / 4000.0);
+      } else if (var10 < 12000L) {
+         return var4;
+      } else if (var10 < 16000L) {
+         return transition(var4, var6, var8, (var10 - 12000L) / 4000.0);
+      } else {
+         return var10 < 22000L ? var8 : transition(var8, var2, var4, (var10 - 22000L) / 4000.0);
+      }
+   }
 
-    private static double transition(double from, double midpoint, double to, double amount) {
-        double t = ease(amount);
-        return t < .5 ? from + (midpoint - from) * t * 2 : midpoint + (to - midpoint) * (t * 2 - 1);
-    }
+   private static double transition(double var0, double var2, double var4, double var6) {
+      double var8 = ease(var6);
+      return var8 < 0.5 ? var0 + (var2 - var0) * var8 * 2.0 : var2 + (var4 - var2) * (var8 * 2.0 - 1.0);
+   }
 
-    static double precipitation(double strength, double wetRatio) {
-        return precipitation(strength, 1, wetRatio);
-    }
+   static double precipitation(double var0, double var2) {
+      return precipitation(var0, 1.0, var2);
+   }
 
-    static double precipitation(double strength, double clear, double wet) {
-        return clear + (wet - clear) * ease(strength);
-    }
+   static double precipitation(double var0, double var2, double var4) {
+      return var2 + (var4 - var2) * ease(var0);
+   }
 
-    private static double ease(double progress) {
-        double t = ForgeJdk.clamp(progress, 0.0, 1.0);
-        return t * t * (3.0 - 2.0 * t);
-    }
+   private static double ease(double var0) {
+      double var2 = Compat1201.clamp(var0, 0.0, 1.0);
+      return var2 * var2 * (3.0 - 2.0 * var2);
+   }
 
-    void reset(double target) {
-        first = ratio = target;
-    }
+   void reset(double var1) {
+      this.first = this.ratio = var1;
+   }
 
-    void advance(double target, long ticks) {
-        double retention = Math.pow(RETENTION_PER_TICK, ticks);
-        // Two successive filters ease into and out of sudden time, weather, or setting changes.
-        double firstOffset = first - target;
-        first = target + retention * firstOffset;
-        ratio = target + retention * (ratio - target + ticks * (1.0 - RETENTION_PER_TICK) * firstOffset);
-        if (Math.abs(ratio - target) < 0.0001 && Math.abs(first - target) < 0.0001) reset(target);
-    }
+   void advance(double var1, long var3) {
+      double var5 = Math.pow(0.92, var3);
+      double var7 = this.first - var1;
+      this.first = var1 + var5 * var7;
+      this.ratio = var1 + var5 * (this.ratio - var1 + var3 * 0.07999999999999996 * var7);
+      if (Math.abs(this.ratio - var1) < 1.0E-4 && Math.abs(this.first - var1) < 1.0E-4) {
+         this.reset(var1);
+      }
+   }
 
-    double ratio() {
-        return ratio;
-    }
+   double ratio() {
+      return this.ratio;
+   }
+
+   static enum Condition {
+      DAWN(70),
+      DAY(100),
+      DUSK(70),
+      NIGHT(40),
+      CLEAR(100),
+      RAIN(70),
+      SNOW(50);
+
+      final int defaultPercent;
+
+      private Condition(int var3) {
+         this.defaultPercent = var3;
+      }
+
+      String key() {
+         return this.name().toLowerCase(Locale.ROOT);
+      }
+   }
 }

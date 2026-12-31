@@ -12,8 +12,25 @@ final class PointCoverage {
 
     private PointCoverage() {}
 
+    static CrowdData.Emitter armedSpawnDistrict(CrowdData.Emitter point) {
+        if (point == null || !JurisdictionZones.isDistrictArmedSpawn(point)) return null;
+        return JurisdictionZones.districtArmedDistrict(PathBranches.activeEmitters(), point);
+    }
+
+    static CrowdData.Emitter freeSpawnDistrict(CrowdData.Emitter point) {
+        if (point == null || !InfoPoints.isSpawn(point) || owner(point) != null || armedSpawnDistrict(point) != null) return null;
+        return JurisdictionZones.freeSpawnDistrict(PathBranches.activeEmitters(), point);
+    }
+
+    static CrowdData.Emitter pointDistrict(CrowdData.Emitter point) {
+        if (point == null || !InfoPoints.isPoint(point) || point.subLevel != null || point.a == null) return null;
+        String dim = point.dim == null || point.dim.isBlank() ? "minecraft:overworld" : point.dim;
+        return JurisdictionZones.findAt(PathBranches.activeEmitters(), dim, point.a[0], point.a[2]);
+    }
+
     static boolean reachable(CrowdData.Emitter point) {
-        return owner(point) != null;
+        return owner(point) != null || armedSpawnDistrict(point) != null
+                || freeSpawnDistrict(point) != null || pointDistrict(point) != null;
     }
 
     static CrowdData.Emitter owner(CrowdData.Emitter point) {
@@ -39,6 +56,7 @@ final class PointCoverage {
     }
 
     private static CrowdData.Emitter findOwner(CrowdData.Emitter point) {
+        if (JurisdictionZones.isDistrictArmedSpawn(point)) return null;
         for (var layout : PathBranches.activeEmitters()) {
             if (InfoPoints.coveredBy(point, layout)) return layout;
         }
@@ -46,5 +64,5 @@ final class PointCoverage {
     }
 
     static void clearServer() { SERVER_OWNERS.clear(); serverRevision = Long.MIN_VALUE; }
-    static void clear() { OWNERS.clear(); }
+    static void clear() { OWNERS.clear(); revision = Long.MIN_VALUE; }
 }

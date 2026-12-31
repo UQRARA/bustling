@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntityType;
@@ -84,6 +83,7 @@ public final class MobPickerScreen extends Screen {
       this.addRenderableWidget(
          Button.builder(Component.literal("返回"), var1x -> this.onClose()).bounds(this.left + var3 + var4 - 60, this.top + var2 - 24, 60, 18).build()
       );
+      PickerSkin.layout(this, this.left, this.top, this.page, this.pages());
    }
 
    private void rebuild() {
@@ -93,23 +93,6 @@ public final class MobPickerScreen extends Screen {
    }
 
    public void render(GuiGraphics var1, int var2, int var3, float var4) {
-      this.renderBackground(var1);
-      int var5 = Math.min(340, this.width - 12);
-      int var6 = Math.min(210, this.height - 12);
-      var1.fill(this.left, this.top, this.left + var5, this.top + var6, -534765536);
-      var1.fill(this.left, this.top, this.left + var5, this.top + 16, -6661195);
-      var1.fill(this.left, this.top + 16, this.left + var5, this.top + 17, -3100448);
-
-      for (Renderable var8 : this.renderables) {
-         var8.render(var1, var2, var3, var4);
-      }
-
-      var1.drawCenteredString(this.font, this.title, this.left + var5 / 2, this.top + 4, 16777215);
-      String var9 = "第 " + (this.page + 1) + " / " + this.pages() + " 页    共 " + this.types().size() + " 种实体";
-      var1.drawString(this.font, var9, this.left + 8, this.top + var6 - 22, -6297345, false);
-      CrowdData.Emitter var10 = EditTool.selected();
-      if (var10 != null) {
-         var1.drawString(this.font, "加入: " + var10.id, this.left + 8, this.top + 20, -4214560, false);
-      }
+      PickerSkin.paint(this, var1, var2, var3, var4, this.left, this.top, this.page, this.pages(), this.types().size());
    }
 }

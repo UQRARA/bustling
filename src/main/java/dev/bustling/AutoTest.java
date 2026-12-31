@@ -1,11 +1,11 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 
 public final class AutoTest {
    private static boolean spawned = false;
@@ -19,9 +19,8 @@ public final class AutoTest {
       return System.getProperty("bustling.autotest") != null;
    }
 
-   public static void onTick(ClientTickEvent var0) {
-        if (var0.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+   public static void onTick(TickEvent.ClientTickEvent var0) {
+        if (var0.phase != TickEvent.Phase.END) return;
       if (enabled()) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.level != null && var1.player != null) {

@@ -40,7 +40,6 @@ public final class ClientInit {
       ToolConfig.load();
       IEventBus var1 = MinecraftForge.EVENT_BUS;
       var1.addListener(CrowdRenderRange::draw);
-      var1.addListener(SelectionRenderer::onRenderLevel);
       var1.addListener(AutoTest::onTick);
       var1.addListener(CrowdDemo::onTick);
       var1.addListener(DebugGive::onTick);

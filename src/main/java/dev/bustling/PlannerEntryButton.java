@@ -1,39 +1,43 @@
 package dev.bustling;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
 final class PlannerEntryButton extends AbstractWidget {
-    private static final ResourceLocation ICON = new ResourceLocation("bustling", "textures/gui/map_planner.png");
-    private final Runnable action;
+   private static final ResourceLocation ICON = Compat1201.rl("bustling", "textures/gui/map_planner.png");
+   private final Runnable action;
 
-    PlannerEntryButton(int x, int y, int size, Runnable action) {
-        super(x, y, size, size, Component.literal(Texts.tr("planner.title")));
-        this.action = action;
-        setTooltip(Tooltip.create(getMessage()));
-    }
+   PlannerEntryButton(int var1, int var2, int var3, Runnable var4) {
+      super(var1, var2, var3, var3, Component.literal(Texts.tr("planner.title")));
+      this.action = var4;
+      this.setTooltip(Tooltip.create(this.getMessage()));
+   }
 
-    @Override public void onClick(double x, double y) { action.run(); }
+   public void onClick(double var1, double var3) {
+      this.action.run();
+   }
 
-    @Override public boolean keyPressed(int key, int scan, int modifiers) {
-        if (!active || !visible || !net.minecraft.client.gui.navigation.CommonInputs.selected(key)) return false;
-        playDownSound(net.minecraft.client.Minecraft.getInstance().getSoundManager());
-        action.run();
-        return true;
-    }
+   public boolean keyPressed(int var1, int var2, int var3) {
+      if (this.active && this.visible && CommonInputs.selected(var1)) {
+         this.playDownSound(Minecraft.getInstance().getSoundManager());
+         this.action.run();
+         return true;
+      } else {
+         return false;
+      }
+   }
 
-    @Override protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        int x = getX(), y = getY(), size = getWidth();
-        boolean highlight = isHoveredOrFocused();
-        g.fill(x, y, x + size, y + size, highlight ? 0xff8daeba : 0xff252932);
-        g.fill(x + 1, y + 1, x + size - 1, y + size - 1, highlight ? 0xff404d59 : 0xff303943);
-        int icon = size - 6;
-        g.blit(ICON, x + 3, y + 3, icon, icon, 0, 0, 24, 24, 24, 24);
-    }
+   protected void renderWidget(GuiGraphics var1, int var2, int var3, float var4) {
+      PanelSkin.mapButton(var1, this);
+   }
 
-    @Override protected void updateWidgetNarration(NarrationElementOutput output) { defaultButtonNarrationText(output); }
+   protected void updateWidgetNarration(NarrationElementOutput var1) {
+      this.defaultButtonNarrationText(var1);
+   }
 }

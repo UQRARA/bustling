@@ -2,6 +2,11 @@ package dev.bustling;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.bustling.CrowdData.Emitter;
+import dev.bustling.CrowdData.Emitter.MobWeight;
+import dev.bustling.CrowdData.Emitter.SkinWeight;
+import dev.bustling.CrowdSampler.Ghost;
+import dev.bustling.SkinLibrary.Skin;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -37,9 +42,9 @@ public final class CrowdRenderer {
    private static final long T0_NS = System.nanoTime();
    private static final boolean LOG_MOVE = System.getProperty("bustling.movelog") != null;
    private static double lastMoveLog = -1.0;
-   private static final ResourceLocation SKIN_WIDE = new ResourceLocation("textures/entity/player/wide/steve.png");
-   private static final ResourceLocation SKIN_SLIM = new ResourceLocation("textures/entity/player/slim/alex.png");
-   private static final ResourceLocation WHITE = new ResourceLocation("bustling", "textures/entity/white.png");
+   private static final ResourceLocation SKIN_WIDE = Compat1201.mcRl("textures/entity/player/wide/steve.png");
+   private static final ResourceLocation SKIN_SLIM = Compat1201.mcRl("textures/entity/player/slim/alex.png");
+   private static final ResourceLocation WHITE = Compat1201.rl("bustling", "textures/entity/white.png");
    private static final RenderType RT_WIDE = RenderType.entityCutout(SKIN_WIDE);
    private static final RenderType RT_SLIM = RenderType.entityCutout(SKIN_SLIM);
    private static final RenderType RT_WHITE = RenderType.entityCutoutNoCull(WHITE);
@@ -50,7 +55,7 @@ public final class CrowdRenderer {
    private static final double GROUND_MAX_DELTA = 1.5;
    private static final double BODY_RADIUS = 0.3;
    private static final double PUSH_MAX = 0.45;
-   private static final List<CrowdSampler.Ghost> SAMPLE = new ArrayList<>(512);
+   private static final List<Ghost> SAMPLE = new ArrayList<>(512);
    private static final Quaternionf ROT = new Quaternionf();
    private static final Map<String, double[]> GROUND = new HashMap<>();
    private static final Map<Long, Double> GROUND_CACHE = new HashMap<>();
@@ -81,8 +86,9 @@ public final class CrowdRenderer {
    private static final Map<String, double[]> PLAYER_PUSH = new HashMap<>();
    private static float retreatYaw = Float.NaN;
 
+   static void releaseSkin(ResourceLocation id){CUTOUT.remove(id);}
    private static RenderType cutout(ResourceLocation var0) {
-      return CUTOUT.computeIfAbsent(var0, RenderType::entityCutout);
+      return CUTOUT.computeIfAbsent(var0, RenderType::entityCutoutNoCull);
    }
 
    private CrowdRenderer() {
@@ -117,7 +123,7 @@ public final class CrowdRenderer {
                   RenderPolicy.begin();
                   CachedShadowCaster.beginFrame();
                   double var2 = (System.nanoTime() - T0_NS) / 1.0E9;
-                  double var4 = var1.getDeltaFrameTime() / 20.0;
+                  double var4 = Minecraft.getInstance().getDeltaFrameTime() / 20.0;
                   float var6 = var0.getPartialTick();
                   double var7 = 0.0;
                   if (var1.player != null) {
@@ -136,12 +142,13 @@ public final class CrowdRenderer {
                   PoseStack var10 = var0.getPoseStack();
                   BufferSource var66 = var1.renderBuffers().bufferSource();
                   int var12 = 0;
+                  int nativeDrawn = 0;
                   int var13 = 0;
                   boolean var14 = false;
                   HashSet<RenderType> var15 = new HashSet<>();
                   String var16 = var1.level == null ? "" : var1.level.dimension().location().toString();
 
-                  for (CrowdData.Emitter var18 : CrowdData.EMITTERS) {
+                  for (Emitter var18 : CrowdData.EMITTERS) {
                      if (var18.enabled && CrowdRoster.requested(var18) > 0 && (var18.dim == null || var18.dim.isBlank() || var18.dim.equals(var16))) {
                         SAMPLE.clear();
                         List var10002 = SAMPLE;
@@ -151,7 +158,7 @@ public final class CrowdRenderer {
                         int var19 = SAMPLE.size();
                         if (LOG_MOVE && var19 > 0 && var2 - lastMoveLog > 0.9) {
                            lastMoveLog = var2;
-                           CrowdSampler.Ghost var20 = SAMPLE.get(0);
+                           Ghost var20 = SAMPLE.get(0);
                            Bustling.LOGGER
                               .info(
                                  "[Bustling][move] t={} x={} z={} n={}",
@@ -178,17 +185,17 @@ public final class CrowdRenderer {
                            boolean var23 = !AppearanceModes.entityAppearance("skin", var18.appearance);
                            double var24 = 0.0;
                            if (!var23 && var18.skins != null) {
-                              for (CrowdData.Emitter.SkinWeight var27 : var18.skins) {
+                              for (SkinWeight var27 : var18.skins) {
                                  if (var27.weight > 0.0) {
                                     var24 += var27.weight;
                                  }
                               }
                            }
 
-                           double var70 = WorldSystem.visibleRadius;
+                           double var70 = CrowdRenderRange.distance(var18) > 0.0 ? Math.min(512.0, CrowdRenderRange.distance(var18)) : 64.0;
 
                            for (int var28 = 0; var28 < var19; var28++) {
-                              CrowdSampler.Ghost var29 = SAMPLE.get(var28);
+                              Ghost var29 = SAMPLE.get(var28);
                               double var30 = var29.x() + (var69 != null ? var69[var28] : 0.0);
                               double var32 = var29.z() + (var21 != null ? var21[var28] : 0.0);
                               double var34 = var29.y();
@@ -221,34 +228,38 @@ public final class CrowdRenderer {
                                     float var45 = 0.45F * (float)(CrowdSizes.renderedSize(var29, var18) / 1.875);
                                     if (CrowdPresence.visible(
                                        var0.getFrustum(),
-                                       new AABB(var30 - var45, var34 - 0.2, var32 - var45, var30 + var45, var34 + CrowdSizes.renderedSize(var29, var18) + 0.2, var32 + var45),
+                                       new AABB(
+                                          var30 - var45,
+                                          var34 - 0.2,
+                                          var32 - var45,
+                                          var30 + var45,
+                                          var34 + CrowdSizes.renderedSize(var29, var18) + 0.2,
+                                          var32 + var45
+                                       ),
                                        var18,
                                        var29
                                     )) {
                                        PlayerModel var46;
                                        RenderType var47;
-                                       byte var48;
+                                       byte var48; Skin chosen=null;
                                        if (var23) {
                                           var46 = (var29.idx() & 1) == 0 ? wide : slim;
                                           var47 = RT_WHITE;
                                           var48 = -1;
-                                          var14 = true;
                                        } else {
-                                          SkinLibrary.Skin var49 = pickSkin(var18, var29.idx(), var24);
+                                          Skin var49 = chosen = pickSkin(var18, var29.idx(), var24);
                                           if (var49 == null) {
                                              boolean var50 = (var29.idx() & 1) == 1;
                                              var46 = var50 ? slim : wide;
                                              var47 = var50 ? RT_SLIM : RT_WIDE;
                                           } else {
                                              var46 = var49.slim() ? slim : wide;
-                                             var47 = cutout(var49.texture());
+                                             var47 = ClientSkinPacks.translucent(var49)?RenderType.entityTranslucent(var49.texture()):cutout(var49.texture());
                                           }
 
                                           var48 = -1;
-                                          var15.add(var47);
                                        }
 
-                                       VertexConsumer var78 = var66.getBuffer(var47);
                                        float var79 = Math.max(0.0F, Math.min(1.0F, var29.move()));
                                        float var51 = (float)Math.sin(var29.gait()) * 0.62F * var79;
                                        var46.rightArm.xRot = var51;
@@ -270,8 +281,10 @@ public final class CrowdRenderer {
                                        float var53 = (float)(-Math.toDegrees(var52));
                                        float var54 = (float)Math.toRadians(180.0F - var53);
                                        float var55 = (float)(CrowdSizes.renderedSize(var29, var18) / 2.0);
-                                       int var56 = CrowdRenderRange.light(var1.level, BlockPos.containing(var30, var34 + CrowdSizes.renderedSize(var29, var18) * 0.5, var32));
-                                       CrowdData.Emitter.MobWeight var57 = pickMobEntry(var18, var29.idx());
+                                       int var56 = CrowdRenderRange.light(
+                                          var1.level, BlockPos.containing(var30, var34 + CrowdSizes.renderedSize(var29, var18) * 0.5, var32)
+                                       );
+                                       MobWeight var57 = pickMobEntry(var18, var29.idx());
                                        String var58 = var57 == null ? null : ClientSkinPacks.entityId(var57.id);
                                        if (var58 != null) {
                                           Entity var59 = mobFor(var18.id, var29.idx(), var58, var57.nbt);
@@ -299,6 +312,39 @@ public final class CrowdRenderer {
                                           }
                                        }
 
+                                       if (!var23 && NativeAnimLayer.active() && var43 <= NativeAnimLayer.MAX_DIST_SQ && nativeDrawn < NativeAnimLayer.MAX_PER_FRAME) {
+                                          Entity nativeProxy = NativeAnimLayer.instance(var18.id, var29.idx(), chosen, (var29.idx() & 1) == 1);
+                                          if (nativeProxy != null) {
+                                             float nativeYaw = Float.isNaN(retreatYaw) ? var36 : retreatYaw;
+                                             NativeAnimLayer.prepareFrame(nativeProxy, var30, var34, var32, nativeYaw);
+                                             var10.pushPose();
+                                             boolean renderedNative = false;
+                                             try {
+                                                CrowdRenderSpace.translate(var10, var77, var39, var41);
+                                                var10.mulPose(ROT.identity().rotateY(nativeYaw));
+                                                CrowdEquipmentRender.mob(var1.getEntityRenderDispatcher(), nativeProxy, 0.0, 0.0, 0.0, 0.0F, var6, var10, var66, var56, var18, var29);
+                                                renderedNative = true;
+                                             } catch (Throwable failure) {
+                                                NativeAnimLayer.onRenderFailure(failure);
+                                             } finally {
+                                                var10.popPose();
+                                             }
+                                             if (renderedNative) {
+                                                CrowdRenderSpace.groundShadow(var1, var10, var66, var30, var34, var32, CrowdSizes.renderedSize(var29, var18), var6);
+                                                CachedShadowCaster.capture(var18, var29, null);
+                                                nativeDrawn++;
+                                                var12++;
+                                                continue;
+                                             }
+                                          }
+                                       }
+
+                                       if (var23) {
+                                          var14 = true;
+                                       } else {
+                                          var15.add(var47);
+                                       }
+                                       VertexConsumer var78 = var66.getBuffer(var47);
                                        var10.pushPose();
                                        CrowdRenderSpace.translate(var10, var77, var39, var41);
                                        var10.mulPose(ROT.identity().rotateY(var54));
@@ -306,7 +352,7 @@ public final class CrowdRenderer {
                                        var10.scale(var55, var55, var55);
                                        var10.translate(0.0F, -1.501F, 0.0F);
                                        CrowdPlayerAnimation.renderPlayer(
-                                          var46, var10, var78, var56, OverlayTexture.NO_OVERLAY, var48, ClientSkinPacks.hasPackSkin(var57), var29, var18, var66
+                                          var46, var10, var78, var56, OverlayTexture.NO_OVERLAY, var48, !var23 && chosen!=null && ClientSkinPacks.hasPackSkin(var57),var29,var18,var66,false,chosen,CrowdRenderRange.distant(var30,var34,var32)
                                        );
                                        var10.popPose();
                                        CrowdRenderSpace.groundShadow(var1, var10, var66, var30, var34, var32, CrowdSizes.renderedSize(var29, var18), var6);
@@ -326,15 +372,12 @@ public final class CrowdRenderer {
                      Integer.valueOf(lastPushed);
                   }
 
-                  for (RenderType var68 : var15) {
-                     var66.endBatch(var68);
-                  }
+                  for (RenderType rt : var15) if (!ClientCompat1201.sortOnUpload(rt)) var66.endBatch(rt);
+         if (var14 && !ClientCompat1201.sortOnUpload(RT_WHITE)) var66.endBatch(RT_WHITE);
+         for (RenderType rt : var15) if (ClientCompat1201.sortOnUpload(rt)) var66.endBatch(rt);
+         if (var14 && ClientCompat1201.sortOnUpload(RT_WHITE)) var66.endBatch(RT_WHITE);
 
-                  if (var14) {
-                     var66.endBatch(RT_WHITE);
-                  }
-
-                  if (AutoTest.enabled() && var1.level.getGameTime() >= lastLogTick + 100L) {
+         if (AutoTest.enabled() && var1.level.getGameTime() >= lastLogTick + 100L) {
                      lastLogTick = var1.level.getGameTime();
                      Bustling.LOGGER.info("[Bustling][autotest] ghosts={} drawn={} cam={} {} {}", new Object[]{var13, lastDrawn, var65.x, var65.y, var65.z});
                   }
@@ -349,7 +392,7 @@ public final class CrowdRenderer {
       }
    }
 
-   private static SkinLibrary.Skin pickSkin(CrowdData.Emitter var0, int var1, double var2) {
+   private static Skin pickSkin(Emitter var0, int var1, double var2) {
       return ClientSkinPacks.selectSkin(var0, var1);
    }
 
@@ -375,7 +418,7 @@ public final class CrowdRenderer {
       }
    }
 
-   private static double[] navStep(Minecraft var0, CrowdData.Emitter var1, CrowdSampler.Ghost var2, int var3, int var4, double var5, double var7) {
+   private static double[] navStep(Minecraft var0, Emitter var1, Ghost var2, int var3, int var4, double var5, double var7) {
       double[] var9 = NAV.get(var1.id);
       if (var9 == null || var9.length < var4 * 10) {
          var9 = new double[Math.max(10, var4 * 10)];
@@ -492,7 +535,7 @@ public final class CrowdRenderer {
       }
    }
 
-   private static double[] bboxOf(CrowdData.Emitter var0) {
+   private static double[] bboxOf(Emitter var0) {
       double[] var1 = BBOX.get(var0.id);
       if (var1 != null && var1[4] == var0.count) {
          return var1;
@@ -527,9 +570,7 @@ public final class CrowdRenderer {
       return null;
    }
 
-   private static double[] funnelStep(
-      Minecraft var0, CrowdData.Emitter var1, CrowdSampler.Ghost var2, int var3, int var4, double var5, double var7, double var9
-   ) {
+   private static double[] funnelStep(Minecraft var0, Emitter var1, Ghost var2, int var3, int var4, double var5, double var7, double var9) {
       double[] var11 = NAV.get(var1.id);
       if (var11 == null || var11.length < var4 * 4) {
          var11 = new double[Math.max(4, var4 * 4)];
@@ -625,7 +666,7 @@ public final class CrowdRenderer {
       }
    }
 
-   private static double[] pathStep(Minecraft var0, CrowdData.Emitter var1, CrowdSampler.Ghost var2, int var3, int var4, double var5, double var7, double var9) {
+   private static double[] pathStep(Minecraft var0, Emitter var1, Ghost var2, int var3, int var4, double var5, double var7, double var9) {
       double[] var11 = HIST_XZ.get(var1.id);
       if (var11 == null || var11.length < var4 * 48 * 2) {
          var11 = new double[Math.max(2, var4 * 48 * 2)];
@@ -786,9 +827,7 @@ public final class CrowdRenderer {
       }
    }
 
-   private static double[] followStep(
-      Minecraft var0, CrowdData.Emitter var1, CrowdSampler.Ghost var2, int var3, int var4, double var5, double var7, double var9
-   ) {
+   private static double[] followStep(Minecraft var0, Emitter var1, Ghost var2, int var3, int var4, double var5, double var7, double var9) {
       double[] var11 = NAV.get(var1.id);
       if (var11 == null || var11.length < var4 * 4) {
          var11 = new double[Math.max(4, var4 * 4)];
@@ -821,7 +860,7 @@ public final class CrowdRenderer {
       return new double[]{var11[var12], var11[var12 + 1], var11[var12 + 2], var2.yaw()};
    }
 
-   private static double pickTurn(CrowdData.Emitter var0, int var1, long var2) {
+   private static double pickTurn(Emitter var0, int var1, long var2) {
       long var4 = mix(var0.id.hashCode() * 31L + var1 * 7919L + var2 / 20L * 104729L);
 
       return switch (Math.floorMod(var4, 3)) {
@@ -894,15 +933,15 @@ public final class CrowdRenderer {
       return YsmClientModels.instance(var0, var1, var2, var3);
    }
 
-   private static CrowdData.Emitter.MobWeight pickMobEntry(CrowdData.Emitter var0, int var1) {
+   private static MobWeight pickMobEntry(Emitter var0, int var1) {
       return CrowdRoster.pick(var0, var1);
    }
 
-   private static String pickMobId(CrowdData.Emitter var0, int var1) {
+   private static String pickMobId(Emitter var0, int var1) {
       if (var0.mobs != null && !var0.mobs.isEmpty()) {
          double var2 = 0.0;
 
-         for (CrowdData.Emitter.MobWeight var5 : var0.mobs) {
+         for (MobWeight var5 : var0.mobs) {
             if (var5.weight > 0.0) {
                var2 += var5.weight;
             }
@@ -915,7 +954,7 @@ public final class CrowdRenderer {
             double var6 = 0.0;
             String var8 = null;
 
-            for (CrowdData.Emitter.MobWeight var10 : var0.mobs) {
+            for (MobWeight var10 : var0.mobs) {
                if (!(var10.weight <= 0.0)) {
                   var6 += var10.weight;
                   var8 = var10.id;
@@ -1002,7 +1041,7 @@ public final class CrowdRenderer {
       }
    }
 
-   private static void computePush(List<CrowdSampler.Ghost> var0, double var1, double[] var3, double[] var4) {
+   private static void computePush(List<Ghost> var0, double var1, double[] var3, double[] var4) {
       CrowdNavigation.separate(var0, var1, var3, var4);
    }
 

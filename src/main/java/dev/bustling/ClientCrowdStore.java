@@ -1,4 +1,5 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -19,22 +20,25 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.event.TickEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.fml.loading.FMLPaths;
-import dev.bustling.ForgePackets;
 
 /** Local metadata cache. Device deletion waits for the server's authoritative snapshot. */
 public final class ClientCrowdStore {
     private static final Gson GSON = new Gson();
     private static final Map<String, JsonElement> DIFFUSER_SYNC = new LinkedHashMap<>();
+    private static final Map<String, Integer> LIVE_POWER = new LinkedHashMap<>();
     private static final ArrayDeque<PendingEdit> PENDING_EDITS = new ArrayDeque<>();
     private static final LinkedHashMap<CrowdEdits.Key, CrowdData.Emitter> SERVER_ROWS = new LinkedHashMap<>();
     private static final LayoutTransfer.Assembly SYNC = new LayoutTransfer.Assembly();
     private static final int MAX_PENDING = 32;
+    private static final long REFRESH_RETRY_BASE = 2_000_000_000L;
     private static long serverRevision = -1;
     private static long refreshSentAt;
+    private static boolean refreshNeeded;
+    private static long nextRefreshRetryAt;
+    private static int refreshFailures;
     private static String syncNotice = "";
     private record PendingEdit(CrowdEdits.Request request, long sentAt) {}
     private static Map<CrowdEdits.Key, JsonObject> known = Map.of();
@@ -77,6 +81,10 @@ public final class ClientCrowdStore {
             SERVER_ROWS.clear();
             SERVER_ROWS.putAll(decoded);
             synchronizedEdits = snapshot.editProtocol() == CrowdEdits.PROTOCOL;
+            refreshSentAt = 0;
+            refreshNeeded = false;
+            nextRefreshRetryAt = 0;
+            refreshFailures = 0;
             if (!synchronizedEdits) PENDING_EDITS.clear();
             reconcile(snapshot.editAck(), snapshot.editAccepted(), null);
         } catch (RuntimeException malformed) {
@@ -90,7 +98,7 @@ public final class ClientCrowdStore {
         try {
             var delta = GSON.fromJson(json, CrowdEdits.Delta.class);
             if (delta == null || delta.revision() < 0 || delta.removals() == null) return;
-            if (refreshSentAt != 0 && !delta.full()) return;
+            if ((refreshSentAt != 0 || refreshNeeded) && !delta.full()) return;
             var upserts = rows(delta.upserts());
             if (upserts == null) return;
             Set<CrowdEdits.Key> removals = new LinkedHashSet<>();
@@ -107,12 +115,18 @@ public final class ClientCrowdStore {
                     recover("notice.layout_resync");
                     return;
                 }
-                for (var key : removals) SERVER_ROWS.remove(key);
+                for (var key : removals) {
+                    SERVER_ROWS.remove(key);
+                    LIVE_POWER.remove(key.id());
+                }
             }
             SERVER_ROWS.putAll(upserts);
             serverRevision = delta.revision();
             synchronizedEdits = true;
             refreshSentAt = 0;
+            refreshNeeded = false;
+            nextRefreshRetryAt = 0;
+            refreshFailures = 0;
             removals.addAll(upserts.keySet());
             reconcile(delta.editAck(), delta.editAccepted(), delta.full() ? null : removals);
         } catch (RuntimeException malformed) {
@@ -134,13 +148,12 @@ public final class ClientCrowdStore {
     }
 
     private static void reconcile(long ack, boolean accepted, Set<CrowdEdits.Key> affected) {
-        // A pending multi-row command is replayed as one unit, including when a remote edit conflicts.
         if (affected != null) {
             for (var pending : PENDING_EDITS) for (var change : pending.request().changes()) affected.add(change.key());
         }
         boolean mine = false;
-        while (!PENDING_EDITS.isEmpty() && ForgeJdk.first(PENDING_EDITS).request().sequence() <= ack) {
-            if (PENDING_EDITS.removeFirst().request().sequence() == ack) mine = true;
+        while (!PENDING_EDITS.isEmpty() && Compat1201.first(PENDING_EDITS).request().sequence() <= ack) {
+            if (Compat1201.removeFirst(PENDING_EDITS).request().sequence() == ack) mine = true;
         }
         if (mine && !accepted) {
             syncNotice = "notice.layout_rejected";
@@ -159,7 +172,20 @@ public final class ClientCrowdStore {
                 } else {
                     var previous = effective.get(change.key());
                     var next = GSON.fromJson(change.after(), CrowdData.Emitter.class);
-                    if (DiffuserData.isDiffuser(previous)) next.enabled = previous.enabled;
+                    if (SoundDeviceData.isAnyDevice(previous)) {
+                        boolean turningOnRed = Boolean.TRUE.equals(next.redstoneControlled) && !Boolean.TRUE.equals(previous.redstoneControlled);
+                        boolean turningOffRed = !Boolean.TRUE.equals(next.redstoneControlled) && Boolean.TRUE.equals(previous.redstoneControlled);
+                        if (turningOnRed) {
+                            next.enabled = false;
+                            next.redstonePower = 0;
+                        } else if (turningOffRed) {
+                            next.enabled = true;
+                            next.redstonePower = 0;
+                        } else {
+                            next.enabled = previous.enabled;
+                            next.redstonePower = previous.redstonePower;
+                        }
+                    }
                     effective.put(change.key(), next);
                 }
             }
@@ -175,7 +201,7 @@ public final class ClientCrowdStore {
         } else {
             for (var key : affected) {
                 versions.remove(key);
-                if (key.id().startsWith("diffuser:")) DIFFUSER_SYNC.remove(key.id());
+                if (SoundDeviceData.isDeviceId(key.id())) DIFFUSER_SYNC.remove(key.id());
             }
         }
         for (var entry : effective.entrySet()) {
@@ -186,13 +212,22 @@ public final class ClientCrowdStore {
                 continue;
             }
             var serialized = GSON.toJsonTree(entry.getValue());
-            // Keep live rows separate from the server's copy, as the tools edit them in place.
             var row = before != null && GSON.toJsonTree(before).equals(serialized)
                     ? before : GSON.fromJson(serialized, CrowdData.Emitter.class);
+            if (SoundDeviceData.isAnyDevice(row)) {
+                Integer savedPower = LIVE_POWER.get(row.id);
+                if (savedPower != null) {
+                    row.redstonePower = savedPower;
+                } else if (before != null) {
+                    row.redstonePower = before.redstonePower;
+                } else if (Boolean.TRUE.equals(row.redstoneControlled) && row.enabled) {
+                    row.redstonePower = 15;
+                }
+            }
             display.add(row);
             versions.put(key, CrowdEdits.value(row));
             var confirmed = SERVER_ROWS.get(key);
-            if (DiffuserData.isDiffuser(confirmed)) DIFFUSER_SYNC.put(row.id, GSON.toJsonTree(confirmed));
+            if (SoundDeviceData.isAnyDevice(confirmed)) DIFFUSER_SYNC.put(row.id, GSON.toJsonTree(confirmed));
         }
         if (!CrowdData.EMITTERS.equals(display)) {
             CrowdData.EMITTERS.clear();
@@ -222,26 +257,48 @@ public final class ClientCrowdStore {
         ToolHud.notify(Texts.tr(key));
         if (!fragmented()) return;
         synchronizedEdits = false;
+        refreshNeeded = true;
         long now = System.nanoTime();
         if (refreshSentAt != 0 && now - refreshSentAt < LayoutTransfer.TIMEOUT) return;
-        refreshSentAt = now;
+        refreshSentAt = 0;
+        trySendRefresh(now);
+    }
+
+    private static void trySendRefresh(long now) {
+        if (!refreshNeeded || refreshSentAt != 0 || !fragmented()) return;
+        if (nextRefreshRetryAt != 0 && now - nextRefreshRetryAt < 0) return;
         try {
             sendEdit("{\"refresh\":true}");
+            refreshSentAt = now;
+            nextRefreshRetryAt = 0;
+            refreshFailures = 0;
         } catch (RuntimeException unavailable) {
-            // Tick will retry after the timeout while the connection remains open.
+            refreshSentAt = 0;
+            refreshFailures = Math.min(refreshFailures + 1, 4);
+            long backoff = Math.min(LayoutTransfer.TIMEOUT, REFRESH_RETRY_BASE << (refreshFailures - 1));
+            nextRefreshRetryAt = now + backoff;
         }
     }
 
-    static void tick(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
+    static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != null && mc.player != null && mc.screen == null) {
             PlannerTerrain.captureNearby(mc);
         }
         long now = System.nanoTime();
-        if (!PENDING_EDITS.isEmpty() && now - ForgeJdk.first(PENDING_EDITS).sentAt() >= LayoutTransfer.TIMEOUT
-                || refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
+        if (!PENDING_EDITS.isEmpty() && now - Compat1201.first(PENDING_EDITS).sentAt() >= LayoutTransfer.TIMEOUT) {
             recover("notice.layout_timeout");
+        } else if (refreshSentAt != 0 && now - refreshSentAt >= LayoutTransfer.TIMEOUT && fragmented()) {
+            refreshSentAt = 0;
+            refreshNeeded = true;
+            if (!"notice.layout_timeout".equals(syncNotice)) {
+                syncNotice = "notice.layout_timeout";
+                ToolHud.notify(Texts.tr(syncNotice));
+            }
+            trySendRefresh(now);
+        } else if (refreshNeeded && refreshSentAt == 0 && fragmented()) {
+            trySendRefresh(now);
         }
     }
 
@@ -251,20 +308,46 @@ public final class ClientCrowdStore {
     }
 
     static void applyDevicePower(String id, boolean powered) {
+        applyDevicePower(id, powered, powered ? 15 : 0);
+    }
+
+    static void applyDevicePower(String id, boolean powered, int power) {
+        if (id == null) return;
+        int clamped = Compat1201.clamp(power, 0, 15);
+        boolean active = powered && clamped > 0;
+        LIVE_POWER.put(id, clamped);
         JsonElement snapshot = DIFFUSER_SYNC.get(id);
-        if (snapshot == null) return;
         for (var authoritative : SERVER_ROWS.values()) {
-            if (id.equals(authoritative.id) && DiffuserData.isDiffuser(authoritative)) {
-                authoritative.enabled = powered;
+            if (id.equals(authoritative.id) && SoundDeviceData.isAnyDevice(authoritative)) {
+                if (Boolean.TRUE.equals(authoritative.redstoneControlled)) {
+                    authoritative.enabled = active;
+                }
+                authoritative.redstonePower = clamped;
                 break;
             }
         }
         for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
-            if (!id.equals(emitter.id) || !DiffuserData.isDiffuser(emitter) || !Boolean.TRUE.equals(emitter.redstoneControlled)) continue;
-            snapshot.getAsJsonObject().addProperty("enabled", powered);
-            if (emitter.enabled != powered) {
-                emitter.enabled = powered;
-                WorldSystem.invalidate();
+            if (!id.equals(emitter.id) || !SoundDeviceData.isAnyDevice(emitter)) continue;
+            int prevPower = emitter.redstonePower;
+            boolean tierEdge = ToolModels.analogTier(prevPower) != ToolModels.analogTier(clamped);
+            if (!Boolean.TRUE.equals(emitter.redstoneControlled)) {
+                emitter.redstonePower = clamped;
+                if (tierEdge) ToolModels.refreshDevices();
+                return;
+            }
+            if (snapshot != null && snapshot.isJsonObject()) {
+                snapshot.getAsJsonObject().addProperty("enabled", active);
+            }
+            boolean changed = emitter.enabled != active || prevPower != clamped;
+            emitter.enabled = active;
+            emitter.redstonePower = clamped;
+            if (tierEdge) ToolModels.refreshDevices();
+            if (changed) {
+                if (DiffuserData.isDiffuser(emitter)) {
+                    WorldSystem.invalidate();
+                } else if (SoundDeviceData.isSoundDevice(emitter)) {
+                    SoundDevicePlayer.onRedstonePowerChanged(emitter, prevPower, clamped);
+                }
             }
             return;
         }
@@ -272,7 +355,7 @@ public final class ClientCrowdStore {
 
     static boolean supportsDevicePower() {
         var connection = Minecraft.getInstance().getConnection();
-        return connection != null && ForgePackets.remote(connection.getConnection()) && ForgePackets.remote(connection.getConnection());
+        return connection != null && ForgePackets.hasClientChannel() && ForgePackets.hasClientChannel();
     }
 
     public static void resetSession() {
@@ -280,11 +363,15 @@ public final class ClientCrowdStore {
         localWritable = true;
         pendingRemoval = null;
         DIFFUSER_SYNC.clear();
+        LIVE_POWER.clear();
         PENDING_EDITS.clear();
         SERVER_ROWS.clear();
         SYNC.clear();
         serverRevision = -1;
         refreshSentAt = 0;
+        refreshNeeded = false;
+        nextRefreshRetryAt = 0;
+        refreshFailures = 0;
         syncNotice = "";
         known = Map.of();
         synchronizedEdits = false;
@@ -296,6 +383,7 @@ public final class ClientCrowdStore {
         EditTool.clear();
         ToolModels.clearDevices();
         ClientDevicePlacements.clear();
+        SoundDevicePlayer.clear();
         WorldSystem.invalidate();
         WorldSystem.resetEnvironment();
         WorldClient.clear();
@@ -303,13 +391,13 @@ public final class ClientCrowdStore {
 
     private static boolean canSend(Minecraft mc) {
         var connection = mc.getConnection();
-        return connection != null && ForgePackets.remote(connection.getConnection());
+        return connection != null && ForgePackets.hasClientChannel();
     }
 
     private static boolean fragmented() {
         var connection = Minecraft.getInstance().getConnection();
-        return connection != null && ForgePackets.remote(connection.getConnection())
-                && ForgePackets.remote(connection.getConnection());
+        return connection != null && ForgePackets.hasClientChannel()
+                && ForgePackets.hasClientChannel();
     }
 
     private static void sendEdit(String json) {
@@ -327,11 +415,11 @@ public final class ClientCrowdStore {
         var changes = new ArrayList<CrowdEdits.Change>();
         current.forEach((key, after) -> {
             JsonObject before = known.get(key);
-            if (key.id().startsWith("diffuser:") && before == null) return;
+            if (SoundDeviceData.isDeviceId(key.id()) && before == null) return;
             if (!after.equals(before)) changes.add(new CrowdEdits.Change(key, before, after));
         });
         known.forEach((key, before) -> {
-            if (!key.id().startsWith("diffuser:") && !current.containsKey(key)) {
+            if (!SoundDeviceData.isDeviceId(key.id()) && !current.containsKey(key)) {
                 changes.add(new CrowdEdits.Change(key, before, null));
             }
         });
@@ -384,7 +472,7 @@ public final class ClientCrowdStore {
         if (!canImportLegacy()) return 0;
         var existing = CrowdEdits.values(CrowdData.EMITTERS);
         var incoming = read(legacyFile()).values().stream().filter(row -> dimension.equals(row.dim)
-                && !DiffuserData.isDiffuser(row) && !existing.containsKey(CrowdEdits.key(row))).toList();
+                && !SoundDeviceData.isAnyDevice(row) && !existing.containsKey(CrowdEdits.key(row))).toList();
         if (incoming.isEmpty()) return 0;
         CrowdData.EMITTERS.addAll(incoming);
         try {
@@ -432,6 +520,7 @@ public final class ClientCrowdStore {
     }
 
     public static void save() {
+        CrowdPresence.markInteractiveEdit();
         PathBranches.normalize(CrowdData.EMITTERS);
         var current = LayoutHistory.record();
         WorldSystem.invalidate();

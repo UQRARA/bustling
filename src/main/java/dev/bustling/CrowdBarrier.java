@@ -4,71 +4,91 @@ import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
+import net.minecraft.core.BlockPos.MutableBlockPos;
+import net.minecraft.core.Direction.Axis;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** Give thin barriers a full footprint while retaining their actual collision height. */
 final class CrowdBarrier {
-    private static final class Cache {
-        final Long2DoubleOpenHashMap heights = new Long2DoubleOpenHashMap();
-        Level level;
-        long tick = Long.MIN_VALUE;
-        Cache() { heights.defaultReturnValue(-1); }
-    }
-    private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
+   private static final ThreadLocal<CrowdBarrier.Cache> CACHE = ThreadLocal.withInitial(CrowdBarrier.Cache::new);
 
-    private CrowdBarrier() {}
+   private CrowdBarrier() {
+   }
 
-    static void clear() {
-        Cache c = CACHE.get();
-        c.heights.clear();
-        c.level = null;
-        c.tick = Long.MIN_VALUE;
-    }
+   static void clear() {
+      CrowdBarrier.Cache var0 = CACHE.get();
+      var0.heights.clear();
+      var0.level = null;
+      var0.tick = Long.MIN_VALUE;
+   }
 
-    static void invalidate(BlockPos pos) {
-        CACHE.get().heights.remove(pos.asLong());
-    }
+   static void invalidate(BlockPos var0) {
+      CACHE.get().heights.remove(var0.asLong());
+   }
 
-    static List<VoxelShape> envelopes(Level level, AABB bounds) {
-        if (level == null) return List.of();
-        Cache c = CACHE.get();
-        long tick = level.getGameTime();
-        if (c.level != level || c.tick != tick) {
-            c.heights.clear();
-            c.level = level;
-            c.tick = tick;
-        }
-        List<VoxelShape> shapes = null;
-        var pos = new BlockPos.MutableBlockPos();
-        for (int x = (int)Math.floor(bounds.minX); x < Math.ceil(bounds.maxX); x++) {
-            for (int z = (int)Math.floor(bounds.minZ); z < Math.ceil(bounds.maxZ); z++) {
-                for (int y = (int)Math.floor(bounds.minY) - 1; y < Math.ceil(bounds.maxY); y++) {
-                    double top = y + height(level, c, pos.set(x, y, z));
-                    if (top <= y || top <= bounds.minY) continue;
-                    if (shapes == null) shapes = new ArrayList<>();
-                    shapes.add(Shapes.create(x, y, z, x + 1, top, z + 1));
-                }
+   static List<VoxelShape> envelopes(Level var0, AABB var1) {
+      if (var0 == null) {
+         return List.of();
+      } else {
+         CrowdBarrier.Cache var2 = CACHE.get();
+         long var3 = var0.getGameTime();
+         if (var2.level != var0 || var2.tick != var3) {
+            var2.heights.clear();
+            var2.level = var0;
+            var2.tick = var3;
+         }
+
+         ArrayList var5 = null;
+         MutableBlockPos var6 = new MutableBlockPos();
+
+         for (int var7 = (int)Math.floor(var1.minX); var7 < Math.ceil(var1.maxX); var7++) {
+            for (int var8 = (int)Math.floor(var1.minZ); var8 < Math.ceil(var1.maxZ); var8++) {
+               for (int var9 = (int)Math.floor(var1.minY) - 1; var9 < Math.ceil(var1.maxY); var9++) {
+                  double var10 = var9 + height(var0, var2, var6.set(var7, var9, var8));
+                  if (!(var10 <= var9) && !(var10 <= var1.minY)) {
+                     if (var5 == null) {
+                        var5 = new ArrayList();
+                     }
+
+                     var5.add(Shapes.create(var7, var9, var8, var7 + 1, var10, var8 + 1));
+                  }
+               }
             }
-        }
-        return shapes == null ? List.of() : shapes;
-    }
+         }
 
-    private static double height(Level level, Cache c, BlockPos pos) {
-        long key = pos.asLong();
-        double known = c.heights.get(key);
-        if (known >= 0) return known;
-        var state = level.getBlockState(pos);
-        boolean barrier = state.is(BlockTags.FENCES) || state.is(BlockTags.WALLS)
-                || state.getBlock() instanceof FenceGateBlock && !state.getValue(FenceGateBlock.OPEN);
-        var collision = barrier ? state.getCollisionShape(level, pos) : Shapes.empty();
-        double height = collision.isEmpty() ? 0 : collision.max(Direction.Axis.Y);
-        c.heights.put(key, height);
-        return height;
-    }
+         return var5 == null ? List.of() : (List<VoxelShape>)(List<?>)var5;
+      }
+   }
+
+   private static double height(Level var0, CrowdBarrier.Cache var1, BlockPos var2) {
+      long var3 = var2.asLong();
+      double var5 = var1.heights.get(var3);
+      if (var5 >= 0.0) {
+         return var5;
+      } else {
+         BlockState var7 = var0.getBlockState(var2);
+         boolean var8 = var7.is(BlockTags.FENCES)
+            || var7.is(BlockTags.WALLS)
+            || var7.getBlock() instanceof FenceGateBlock && !(Boolean)var7.getValue(FenceGateBlock.OPEN);
+         VoxelShape var9 = var8 ? var7.getCollisionShape(var0, var2) : Shapes.empty();
+         double var10 = var9.isEmpty() ? 0.0 : var9.max(Axis.Y);
+         var1.heights.put(var3, var10);
+         return var10;
+      }
+   }
+
+   private static final class Cache {
+      final Long2DoubleOpenHashMap heights = new Long2DoubleOpenHashMap();
+      Level level;
+      long tick = Long.MIN_VALUE;
+
+      Cache() {
+         this.heights.defaultReturnValue(-1.0);
+      }
+   }
 }

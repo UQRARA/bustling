@@ -7,139 +7,185 @@ import java.util.IdentityHashMap;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.MultiBufferSource.BufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Replays the previous color pass in Iris without running the crowd simulation again. */
 public final class CachedShadowCaster {
-    private static final int MAX_CASTERS = 2048;
-    private static final double MAX_DISTANCE_SQUARED = 64 * 64;
-    private static final IdentityHashMap<CrowdData.Emitter, Boolean> CURRENT = new IdentityHashMap<>();
-    private static final HashMap<UUID, ShadowSpace> SPACES = new HashMap<>();
+   private static final int MAX_CASTERS = 2048;
+   private static final double MAX_DISTANCE_SQUARED = 4096.0;
+   private static final IdentityHashMap<CrowdData.Emitter, Boolean> CURRENT = new IdentityHashMap<>();
+   private static final HashMap<UUID, CachedShadowCaster.ShadowSpace> SPACES = new HashMap<>();
+   private static CachedShadowCaster.Frame published = new CachedShadowCaster.Frame();
+   private static CachedShadowCaster.Frame writing = new CachedShadowCaster.Frame();
+   private static ClientLevel world;
+   private static boolean recording;
+   private static boolean hookVisited;
 
-    private record ShadowSpace(SablePlots.Frame frame, Vec3 camera) {}
+   private CachedShadowCaster() {
+   }
 
-    private static final class Entry {
-        CrowdData.Emitter emitter;
-        CrowdSampler.Ghost ghost;
-        Entity entity;
-        boolean white;
+   public static void clear() {
+      published.clear();
+      writing.begin();
+      CURRENT.clear();
+      SPACES.clear();
+      world = null;
+      recording = false;
+   }
 
-        void clear() { emitter = null; ghost = null; entity = null; }
-    }
-
-    private static final class Frame {
-        final ArrayList<Entry> entries = new ArrayList<>();
-        int size, previousSize;
-
-        void begin() { previousSize = size; size = 0; }
-        void finish() { for (int i = size; i < previousSize; i++) entries.get(i).clear(); }
-        void clear() { entries.clear(); size = previousSize = 0; }
-
-        Entry next() {
-            if (size == entries.size()) entries.add(new Entry());
-            return entries.get(size++);
-        }
-    }
-
-    private static Frame published = new Frame(), writing = new Frame();
-    private static ClientLevel world;
-    private static boolean recording, hookVisited;
-
-    private CachedShadowCaster() {}
-
-    public static void clear() {
-        published.clear();
-        writing.begin();
-        CURRENT.clear();
-        SPACES.clear();
-        world = null;
-        recording = false;
-    }
-
-    public static void beginFrame() {
-        var level = Minecraft.getInstance().level;
-        if (!WorldSystem.enabled || !WorldSystem.shadows || level == null) {
+   public static void beginFrame() {
+      ClientLevel var0 = Minecraft.getInstance().level;
+      if (WorldSystem.enabled && WorldSystem.shadows && var0 != null) {
+         if (world != var0) {
             clear();
-            return;
-        }
-        if (world != level) {
-            clear();
-            world = level;
-        }
-        recording = true;
-        writing.clear();
-    }
+            world = var0;
+         }
 
-    public static void capture(CrowdData.Emitter row, CrowdSampler.Ghost ghost, Entity entity) {
-        if (!recording || !WorldSystem.enabled || !WorldSystem.shadows || row == null || ghost == null || writing.size >= MAX_CASTERS) return;
-        if (!Double.isFinite(ghost.x()) || !Double.isFinite(ghost.y()) || !Double.isFinite(ghost.z())
-                || !Float.isFinite(ghost.size()) || ghost.size() <= 0) return;
-        var entry = writing.next();
-        entry.emitter = row;
-        entry.ghost = ghost;
-        entry.white = AppearanceModes.isWhite(row);
-        entry.entity = entry.white ? null : entity;
-    }
+         recording = true;
+         writing.clear();
+      } else {
+         clear();
+      }
+   }
 
-    public static void endFrame() {
-        if (!recording) return;
-        recording = false;
-        if (!WorldSystem.enabled || !WorldSystem.shadows || Minecraft.getInstance().level != world) {
-            clear();
-            return;
-        }
-        writing.finish();
-        var old = published;
-        published = writing;
-        writing = old;
-    }
+   public static void capture(CrowdData.Emitter var0, CrowdSampler.Ghost var1, Entity var2) {
+      if (recording && WorldSystem.enabled && WorldSystem.shadows && var0 != null && var1 != null && writing.size < 2048) {
+         if (Double.isFinite(var1.x()) && Double.isFinite(var1.y()) && Double.isFinite(var1.z()) && Float.isFinite(var1.size()) && !(var1.size() <= 0.0F)) {
+            CachedShadowCaster.Entry var3 = writing.next();
+            var3.emitter = var0;
+            var3.ghost = var1;
+            var3.white = AppearanceModes.isWhite(var0);
+            var3.entity = var3.white ? null : var2;
+         }
+      }
+   }
 
-    public static void render(PoseStack pose, MultiBufferSource.BufferSource buffers, float partial, Frustum frustum,
-                              double cameraX, double cameraY, double cameraZ) {
-        if (!WorldSystem.enabled || !WorldSystem.shadows) return;
-        hookVisited = true;
-        var level = Minecraft.getInstance().level;
-        if (level == null || level != world || published.size == 0) return;
-        if (CrowdData.EMITTERS.isEmpty()) {
+   public static void endFrame() {
+      if (recording) {
+         recording = false;
+         if (WorldSystem.enabled && WorldSystem.shadows && Minecraft.getInstance().level == world) {
+            writing.finish();
+            CachedShadowCaster.Frame var0 = published;
+            published = writing;
+            writing = var0;
+         } else {
             clear();
-            return;
-        }
-        CURRENT.clear();
-        SPACES.clear();
-        for (var row : CrowdData.EMITTERS) if (row != null && row.enabled) CURRENT.put(row, true);
-        var camera = new Vec3(cameraX, cameraY, cameraZ);
-        try {
-            for (int index = 0; index < published.size; index++) {
-                Entry entry = published.entries.get(index);
-                var row = entry.emitter;
-                if (!CURRENT.containsKey(row) || AppearanceModes.isWhite(row) != entry.white) continue;
-                var space = row.subLevel == null ? null : SPACES.computeIfAbsent(row.subLevel, id -> {
-                    var frame = SablePlots.frame(level, row, true);
-                    return frame == null ? null : new ShadowSpace(frame, frame.toPlot(camera));
-                });
-                if (space == null && row.subLevel != null) continue;
-                var ghost = entry.ghost;
-                Vec3 localCamera = space == null ? camera : space.camera;
-                if (localCamera.distanceToSqr(ghost.x(), ghost.y(), ghost.z()) > MAX_DISTANCE_SQUARED) continue;
-                // Iris's terrain-adapted frustum can omit a moving plot. The shadow map clips its projected geometry.
-                if (frustum != null && space == null) {
-                    double radius = Math.max(.18, .3 * ghost.size() / 1.875), height = Math.max(.4, ghost.size());
-                    if (!frustum.isVisible(new AABB(ghost.x() - radius, ghost.y() - .2, ghost.z() - radius,
-                            ghost.x() + radius, ghost.y() + height + .2, ghost.z() + radius))) continue;
-                }
-                ShadowGeometry.render(row, ghost, entry.white, entry.entity, pose, buffers, partial,
-                        localCamera, space == null ? null : space.frame);
+         }
+      }
+   }
+
+   public static void render(PoseStack var0, BufferSource var1, float var2, Frustum var3, double var4, double var6, double var8) {
+      if (WorldSystem.enabled && WorldSystem.shadows) {
+         hookVisited = true;
+         ClientLevel var10 = Minecraft.getInstance().level;
+         if (var10 != null && var10 == world && published.size != 0) {
+            if (CrowdData.EMITTERS.isEmpty()) {
+               clear();
+            } else {
+               CURRENT.clear();
+               SPACES.clear();
+
+               for (CrowdData.Emitter var11 : CrowdData.EMITTERS) {
+                  if (var11 != null && var11.enabled) {
+                     CURRENT.put(var11, true);
+                  }
+               }
+
+               Vec3 var25 = new Vec3(var4, var6, var8);
+
+               try {
+                  for (int var26 = 0; var26 < published.size; var26++) {
+                     CachedShadowCaster.Entry var13 = published.entries.get(var26);
+                     CrowdData.Emitter var14 = var13.emitter;
+                     if (CURRENT.containsKey(var14) && AppearanceModes.isWhite(var14) == var13.white) {
+                        CachedShadowCaster.ShadowSpace var15 = var14.subLevel == null ? null : SPACES.computeIfAbsent(var14.subLevel, var3x -> {
+                           SablePlots.Frame var4x = SablePlots.frame(var10, var14, true);
+                           return var4x == null ? null : new CachedShadowCaster.ShadowSpace(var4x, var4x.toPlot(var25));
+                        });
+                        if (var15 != null || var14.subLevel == null) {
+                           CrowdSampler.Ghost var16 = var13.ghost;
+                           Vec3 var17 = var15 == null ? var25 : var15.camera;
+                           if (!(var17.distanceToSqr(var16.x(), var16.y(), var16.z()) > 4096.0)) {
+                              if (var3 != null && var15 == null) {
+                                 double var18 = Math.max(0.18, 0.3 * var16.size() / 1.875);
+                                 double var20 = Math.max(0.4, (double)var16.size());
+                                 if (!var3.isVisible(
+                                    new AABB(
+                                       var16.x() - var18, var16.y() - 0.2, var16.z() - var18, var16.x() + var18, var16.y() + var20 + 0.2, var16.z() + var18
+                                    )
+                                 )) {
+                                    continue;
+                                 }
+                              }
+
+                              ShadowGeometry.render(var14, var16, var13.white, var13.entity, var0, var1, var2, var17, var15 == null ? null : var15.frame);
+                           }
+                        }
+                     }
+                  }
+               } finally {
+                  CURRENT.clear();
+                  SPACES.clear();
+               }
             }
-        } finally {
-            CURRENT.clear();
-            SPACES.clear();
-        }
-    }
+         }
+      }
+   }
 
-    public static boolean hookVisited() { return hookVisited; }
-    static int entryCount() { return published.size; }
+   public static boolean hookVisited() {
+      return hookVisited;
+   }
+
+   static int entryCount() {
+      return published.size;
+   }
+
+   private static final class Entry {
+      CrowdData.Emitter emitter;
+      CrowdSampler.Ghost ghost;
+      Entity entity;
+      boolean white;
+
+      void clear() {
+         this.emitter = null;
+         this.ghost = null;
+         this.entity = null;
+      }
+   }
+
+   private static final class Frame {
+      final ArrayList<CachedShadowCaster.Entry> entries = new ArrayList<>();
+      int size;
+      int previousSize;
+
+      void begin() {
+         this.previousSize = this.size;
+         this.size = 0;
+      }
+
+      void finish() {
+         for (int var1 = this.size; var1 < this.previousSize; var1++) {
+            this.entries.get(var1).clear();
+         }
+      }
+
+      void clear() {
+         this.entries.clear();
+         this.size = this.previousSize = 0;
+      }
+
+      CachedShadowCaster.Entry next() {
+         if (this.size == this.entries.size()) {
+            this.entries.add(new CachedShadowCaster.Entry());
+         }
+
+         return this.entries.get(this.size++);
+      }
+   }
+
+   private record ShadowSpace(SablePlots.Frame frame, Vec3 camera) {
+   }
 }

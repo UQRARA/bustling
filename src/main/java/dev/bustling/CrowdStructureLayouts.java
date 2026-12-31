@@ -1,7 +1,11 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,6 +38,7 @@ import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
@@ -41,166 +46,204 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
-import net.minecraftforge.event.TickEvent.ServerTickEvent;
 
-/** Optional layout presets for vanilla template placement and generated structure starts. */
 public final class CrowdStructureLayouts {
-    private static final System.Logger LOG = System.getLogger("Bustling");
-    private static final String SUFFIX = ".bustling.json";
-    private static final Map<StructureTemplate, ResourceLocation> IDS = Collections.synchronizedMap(new WeakHashMap<>());
-    private static final ConcurrentLinkedQueue<Insertion> INSERTIONS = new ConcurrentLinkedQueue<>();
-    private static volatile PackProfiles profiles = new PackProfiles(Map.of(), Map.of());
+   private static final Logger LOG = System.getLogger("Bustling");
+   private static final String SUFFIX = ".bustling.json";
+   private static final Map<StructureTemplate, ResourceLocation> IDS = Collections.synchronizedMap(new WeakHashMap<>());
+   private static final ConcurrentLinkedQueue<CrowdStructureLayouts.Insertion> INSERTIONS = new ConcurrentLinkedQueue<>();
+   private static volatile CrowdStructureLayouts.PackProfiles profiles = new CrowdStructureLayouts.PackProfiles(Map.of(), Map.of());
 
-    private record PackProfiles(Map<ResourceLocation, StructureLayoutProfile> templates,
-                                Map<ResourceLocation, StructureLayoutProfile> starts) {}
-    private record Insertion(ServerLevel level, List<CrowdData.Emitter> layouts) {}
+   private CrowdStructureLayouts() {
+   }
 
-    private CrowdStructureLayouts() {}
-
-    static void reload(AddReloadListenerEvent event) {
-        event.addListener(new SimplePreparableReloadListener<PackProfiles>() {
-            @Override protected PackProfiles prepare(ResourceManager manager, ProfilerFiller profiler) {
-                return new PackProfiles(readPack(manager, "bustling/structures"),
-                        readPack(manager, "bustling/structure_starts"));
+   static void reload(AddReloadListenerEvent var0) {
+      var0.addListener(
+         new SimplePreparableReloadListener<CrowdStructureLayouts.PackProfiles>() {
+            protected CrowdStructureLayouts.PackProfiles prepare(ResourceManager var1, ProfilerFiller var2) {
+               return new CrowdStructureLayouts.PackProfiles(
+                  CrowdStructureLayouts.readPack(var1, "bustling/structures"), CrowdStructureLayouts.readPack(var1, "bustling/structure_starts")
+               );
             }
 
-            @Override protected void apply(PackProfiles loaded, ResourceManager manager, ProfilerFiller profiler) {
-                profiles = loaded;
+            protected void apply(CrowdStructureLayouts.PackProfiles var1, ResourceManager var2, ProfilerFiller var3) {
+               CrowdStructureLayouts.profiles = var1;
             }
-        });
-    }
+         }
+      );
+   }
 
-    private static Map<ResourceLocation, StructureLayoutProfile> readPack(ResourceManager manager, String directory) {
-        var converter = FileToIdConverter.json(directory);
-        var loaded = new HashMap<ResourceLocation, StructureLayoutProfile>();
-        converter.listMatchingResources(manager).forEach((name, resource) -> {
-            try (var input = resource.open()) {
-                loaded.put(converter.fileToId(name), StructureLayoutProfile.read(input));
-            } catch (IOException | RuntimeException malformed) {
-                LOG.log(System.Logger.Level.WARNING, "Skipped invalid structure layout profile " + name, malformed);
+   private static Map<ResourceLocation, StructureLayoutProfile> readPack(ResourceManager var0, String var1) {
+      FileToIdConverter var2 = FileToIdConverter.json(var1);
+      HashMap var3 = new HashMap();
+      var2.listMatchingResources(var0).forEach((var2x, var3x) -> {
+         try (InputStream var6 = var3x.open()) {
+            var3.put(var2.fileToId(var2x), StructureLayoutProfile.read(var6));
+         } catch (RuntimeException | IOException var15) {
+            LOG.log(Level.WARNING, "Skipped invalid structure layout profile " + var2x, var15);
+         }
+      });
+      return Map.copyOf(var3);
+   }
+
+   public static void identify(StructureTemplate var0, ResourceLocation var1) {
+      IDS.put(var0, var1);
+   }
+
+   public static void export(ServerLevel var0, String var1, BlockPos var2, Vec3i var3) {
+      ResourceLocation var4 = ResourceLocation.tryParse(var1);
+      if (var4 != null && ServerCrowdStore.writable()) {
+         try {
+            Path var5 = file(var0, var4, ".bustling.json");
+            StructureLayoutProfile var6 = ServerCrowdStore.captureStructure(var0, var2, var3);
+            if (var6.layouts().isEmpty() && Files.notExists(var5)) {
+               return;
             }
-        });
-        return Map.copyOf(loaded);
-    }
 
-    public static void identify(StructureTemplate template, ResourceLocation id) { IDS.put(template, id); }
+            String var7 = fingerprint(file(var0, var4, ".nbt"));
+            byte[] var8 = new StructureLayoutProfile(var6.version(), var6.layouts(), var7).encode();
+            Files.createDirectories(var5.getParent());
+            Path var9 = Files.createTempFile(var5.getParent(), "bustling-structure-", ".tmp");
 
-    public static void export(ServerLevel level, String name, BlockPos origin, Vec3i size) {
-        var id = ResourceLocation.tryParse(name);
-        if (id == null || !ServerCrowdStore.writable()) return;
-        Path file;
-        try {
-            file = file(level, id, SUFFIX);
-            var profile = ServerCrowdStore.captureStructure(level, origin, size);
-            if (profile.layouts().isEmpty() && Files.notExists(file)) return;
-            String hash = fingerprint(file(level, id, ".nbt"));
-            byte[] contents = new StructureLayoutProfile(profile.version(), profile.layouts(), hash).encode();
-            Files.createDirectories(file.getParent());
-            Path temporary = Files.createTempFile(file.getParent(), "bustling-structure-", ".tmp");
             try {
-                Files.write(temporary, contents);
-                try {
-                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (AtomicMoveNotSupportedException unavailable) {
-                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-                }
+               Files.write(var9, var8);
+
+               try {
+                  Files.move(var9, var5, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+               } catch (AtomicMoveNotSupportedException var14) {
+                  Files.move(var9, var5, StandardCopyOption.REPLACE_EXISTING);
+               }
             } finally {
-                Files.deleteIfExists(temporary);
+               Files.deleteIfExists(var9);
             }
-        } catch (IOException | RuntimeException error) {
-            LOG.log(System.Logger.Level.WARNING, "Could not export crowd layouts for " + id, error);
-        }
-    }
+         } catch (RuntimeException | IOException var16) {
+            LOG.log(Level.WARNING, "Could not export crowd layouts for " + var4, var16);
+         }
+      }
+   }
 
-    private static Path file(ServerLevel level, ResourceLocation id, String suffix) throws IOException {
-        Path root = level.getServer().getWorldPath(LevelResource.GENERATED_DIR).toAbsolutePath().normalize();
-        Path directory = root.resolve(id.getNamespace()).resolve("structures").normalize();
-        Path path = FileUtil.createPathToResource(directory, id.getPath(), suffix).normalize();
-        if (!directory.startsWith(root) || !path.startsWith(directory) || !FileUtil.isPathPortable(path)) {
-            throw new IOException("Invalid structure layout path");
-        }
-        return path;
-    }
+   private static Path file(ServerLevel var0, ResourceLocation var1, String var2) throws IOException {
+      Path var3 = var0.getServer().getWorldPath(LevelResource.GENERATED_DIR).toAbsolutePath().normalize();
+      Path var4 = var3.resolve(var1.getNamespace()).resolve("structures").normalize();
+      Path var5 = FileUtil.createPathToResource(var4, var1.getPath(), var2).normalize();
+      if (var4.startsWith(var3) && var5.startsWith(var4) && FileUtil.isPathPortable(var5)) {
+         return var5;
+      } else {
+         throw new IOException("Invalid structure layout path");
+      }
+   }
 
-    private static String fingerprint(Path file) throws IOException {
-        try (var input = new DigestInputStream(Files.newInputStream(file), MessageDigest.getInstance("SHA-256"))) {
-            input.transferTo(OutputStream.nullOutputStream());
-            return HexFormat.of().formatHex(input.getMessageDigest().digest());
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
-    }
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   private static String fingerprint(Path var0) throws IOException {
+      try (DigestInputStream var3 = new DigestInputStream(Files.newInputStream(var0), MessageDigest.getInstance("SHA-256"))) {
+         var3.transferTo(OutputStream.nullOutputStream());
+         return HexFormat.of().formatHex(var3.getMessageDigest().digest());
+      } catch (NoSuchAlgorithmException var12) {
+         throw new IllegalStateException(var12);
+      }
+   }
 
-    public static void templatePlaced(StructureTemplate template, ServerLevelAccessor world, BlockPos origin,
-                                      StructurePlaceSettings settings) {
-        if (!(world instanceof ServerLevel) && !(world instanceof WorldGenRegion)) return;
-        ResourceLocation id = IDS.get(template);
-        if (id == null) return;
-        var profile = profiles.templates.get(id);
-        if (world instanceof ServerLevel level) {
-            try {
-                Path file = file(level, id, SUFFIX);
-                if (Files.isRegularFile(file)) {
-                    try (var input = Files.newInputStream(file)) { profile = StructureLayoutProfile.read(input); }
-                    if (profile.templateSha256() != null && !profile.templateSha256().equals(fingerprint(file(level, id, ".nbt")))) {
-                        LOG.log(System.Logger.Level.WARNING, "Skipped crowd layouts that do not match structure " + id);
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   public static void templatePlaced(StructureTemplate var0, ServerLevelAccessor var1, BlockPos var2, StructurePlaceSettings var3) {
+      if (var1 instanceof ServerLevel || var1 instanceof WorldGenRegion) {
+         ResourceLocation var4 = IDS.get(var0);
+         if (var4 != null) {
+            StructureLayoutProfile var5 = profiles.templates.get(var4);
+            if (var1 instanceof ServerLevel var6) {
+               try {
+                  Path var7 = file(var6, var4, ".bustling.json");
+                  if (Files.isRegularFile(var7)) {
+                     try (InputStream var10 = Files.newInputStream(var7)) {
+                        var5 = StructureLayoutProfile.read(var10);
+                     }
+
+                     if (var5.templateSha256() != null && !var5.templateSha256().equals(fingerprint(file(var6, var4, ".nbt")))) {
+                        LOG.log(Level.WARNING, "Skipped crowd layouts that do not match structure " + var4);
                         return;
-                    }
-                }
-            } catch (IOException | RuntimeException error) {
-                LOG.log(System.Logger.Level.WARNING, "Could not load crowd layouts for " + id, error);
-                return;
+                     }
+                  }
+               } catch (RuntimeException | IOException var19) {
+                  LOG.log(Level.WARNING, "Could not load crowd layouts for " + var4, var19);
+                  return;
+               }
             }
-        }
-        schedule(profile, world, origin, settings, settings.getBoundingBox(), "template:" + id);
-    }
 
-    public static void startPlaced(StructureStart start, WorldGenLevel world, BoundingBox clip) {
-        var starts = profiles.starts;
-        if (starts.isEmpty() || !start.isValid()) return;
-        var id = world.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
-        var profile = id == null ? null : starts.get(id);
-        if (profile == null) return;
-        var box = start.getPieces().get(0).getBoundingBox();
-        var origin = new BlockPos(box.minX(), box.minY(), box.minZ());
-        schedule(profile, world, origin, new StructurePlaceSettings(), clip, "start:" + id + ":" + start.getChunkPos().toLong());
-    }
+            schedule(var5, var1, var2, var3, var3.getBoundingBox(), "template:" + var4);
+         }
+      }
+   }
 
-    private static void schedule(StructureLayoutProfile profile, ServerLevelAccessor world, BlockPos origin,
-                                 StructurePlaceSettings settings, BoundingBox clip, String key) {
-        if (profile == null || profile.layouts().isEmpty()) return;
-        var level = world.getLevel();
-        String dimension = level.dimension().location().toString();
-        ChunkPos current = world instanceof WorldGenRegion region ? region.getCenter() : null;
-        var layouts = new ArrayList<CrowdData.Emitter>();
-        for (int i = 0; i < profile.layouts().size(); i++) {
-            BlockPos anchor = profile.placementAnchor(i, origin, settings);
-            if (clip != null && !clip.isInside(anchor) || world.isOutsideBuildHeight(anchor)) continue;
-            if (current != null && !current.equals(new ChunkPos(anchor))) continue;
-            var row = profile.instantiate(i, dimension, key, origin, settings);
-            if (!CrowdEdits.valid(row)) continue;
-            if (DiffuserData.isDiffuser(row) && !world.getBlockState(anchor).is(Blocks.SPAWNER)) continue;
-            layouts.add(row);
-        }
-        if (!layouts.isEmpty()) INSERTIONS.add(new Insertion(level, List.copyOf(layouts)));
-    }
+   public static void startPlaced(StructureStart var0, WorldGenLevel var1, BoundingBox var2) {
+      Map var3 = profiles.starts;
+      if (!var3.isEmpty() && var0.isValid()) {
+         ResourceLocation var4 = var1.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(var0.getStructure());
+         StructureLayoutProfile var5 = var4 == null ? null : (StructureLayoutProfile)var3.get(var4);
+         if (var5 != null) {
+            BoundingBox var6 = ((StructurePiece)Compat1201.first(var0.getPieces())).getBoundingBox();
+            BlockPos var7 = new BlockPos(var6.minX(), var6.minY(), var6.minZ());
+            schedule(var5, var1, var7, new StructurePlaceSettings(), var2, "start:" + var4 + ":" + var0.getChunkPos().toLong());
+         }
+      }
+   }
 
-    static void tick(ServerTickEvent event) {
-        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-        drain(event.getServer(), 16); }
+   private static void schedule(
+      StructureLayoutProfile var0, ServerLevelAccessor var1, BlockPos var2, StructurePlaceSettings var3, BoundingBox var4, String var5
+   ) {
+      if (var0 != null && !var0.layouts().isEmpty()) {
+         ServerLevel var6 = var1.getLevel();
+         String var7 = var6.dimension().location().toString();
+         ChunkPos var8 = var1 instanceof WorldGenRegion var9 ? var9.getCenter() : null;
+         ArrayList var10 = new ArrayList();
 
-    static void stopping(ServerStoppingEvent event) { drain(event.getServer(), Integer.MAX_VALUE); }
+         for (int var11 = 0; var11 < var0.layouts().size(); var11++) {
+            BlockPos var12 = var0.placementAnchor(var11, var2, var3);
+            if ((var4 == null || var4.isInside(var12)) && !var1.isOutsideBuildHeight(var12) && (var8 == null || var8.equals(new ChunkPos(var12)))) {
+               CrowdData.Emitter var13 = var0.instantiate(var11, var7, var5, var2, var3);
+               if (CrowdEdits.valid(var13) && (!DiffuserData.isDiffuser(var13) || var1.getBlockState(var12).is(Blocks.SPAWNER))) {
+                  var10.add(var13);
+               }
+            }
+         }
 
-    static void stopped(ServerStoppedEvent event) {
-        INSERTIONS.removeIf(insertion -> insertion.level.getServer() == event.getServer());
-    }
+         if (!var10.isEmpty()) {
+            INSERTIONS.add(new CrowdStructureLayouts.Insertion(var6, List.copyOf(var10)));
+         }
+      }
+   }
 
-    private static void drain(MinecraftServer server, int batches) {
-        if (INSERTIONS.isEmpty()) return;
-        while (batches-- > 0) {
-            var insertion = INSERTIONS.poll();
-            if (insertion == null) break;
-            if (insertion.level.getServer() == server) ServerCrowdStore.insertStructureLayouts(insertion.level, insertion.layouts);
-        }
-    }
+   static void tick(TickEvent.ServerTickEvent var0) {
+        if (var0.phase != TickEvent.Phase.END) return;
+      drain(var0.getServer(), 16);
+   }
+
+   static void stopping(ServerStoppingEvent var0) {
+      drain(var0.getServer(), Integer.MAX_VALUE);
+   }
+
+   static void stopped(ServerStoppedEvent var0) {
+      INSERTIONS.removeIf(var1 -> var1.level.getServer() == var0.getServer());
+   }
+
+   private static void drain(MinecraftServer var0, int var1) {
+      if (!INSERTIONS.isEmpty()) {
+         while (var1-- > 0) {
+            CrowdStructureLayouts.Insertion var2 = INSERTIONS.poll();
+            if (var2 == null) {
+               break;
+            }
+
+            if (var2.level.getServer() == var0) {
+               ServerCrowdStore.insertStructureLayouts(var2.level, var2.layouts);
+            }
+         }
+      }
+   }
+
+   private record Insertion(ServerLevel level, List<CrowdData.Emitter> layouts) {
+   }
+
+   private record PackProfiles(Map<ResourceLocation, StructureLayoutProfile> templates, Map<ResourceLocation, StructureLayoutProfile> starts) {
+   }
 }

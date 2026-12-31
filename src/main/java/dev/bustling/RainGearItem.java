@@ -3,14 +3,20 @@ package dev.bustling;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
-/** Each rain item supplies the identity used by the mesh loader and the behavior menu. */
 enum RainGearItem {
-    STANDARD_UMBRELLA("standard_umbrella");
+   STANDARD_UMBRELLA("standard_umbrella");
 
-    final ResourceLocation id;
-    RainGearItem(String path) { id = new ResourceLocation("bustling", path); }
-    String nameText() { return Component.translatable(id.toLanguageKey("item")).getString(); }
-    ResourceLocation objPart(String part) {
-        return new ResourceLocation(id.getNamespace(), "models/item/" + id.getPath() + "_" + part + ".obj");
-    }
+   final ResourceLocation id;
+
+   private RainGearItem(String var3) {
+      this.id = Compat1201.rl("bustling", var3);
+   }
+
+   String nameText() {
+      return Component.translatable(this.id.toLanguageKey("item")).getString();
+   }
+
+   ResourceLocation modelPart(String var1) {
+      return this.id.withPath("item/" + this.id.getPath() + "_" + var1);
+   }
 }

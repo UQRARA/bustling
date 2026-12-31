@@ -2,354 +2,464 @@ package dev.bustling;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.RandomAccess;
 import java.util.WeakHashMap;
+import java.util.Map.Entry;
 
-/** Effective contours shared by rendering, sampling and movement. The saved control points stay intact. */
 final class NodeGeometry {
-    static final double MIN_RADIUS = .25;
-    static final double MAX_RADIUS = 64;
-    private static final ThreadLocal<Map<CrowdData.Emitter, Cached>> CACHE = ThreadLocal.withInitial(WeakHashMap::new);
+   static final double MIN_RADIUS = 0.25;
+   static final double MAX_RADIUS = 64.0;
+   private static final ThreadLocal<Map<CrowdData.Emitter, NodeGeometry.Cached>> CACHE = ThreadLocal.withInitial(WeakHashMap::new);
 
-    private record Cached(List<double[]> source, Map<Integer, Double> radii, List<double[]> contour) {}
-    private record Corner(double[] point, double ux, double uz, double vx, double vz, double dyIn, double dyOut,
-                          double turn, double trimPerRadius, double limit) {
-        double radius(double requested) {
-            return Math.min(requested, limit / trimPerRadius);
-        }
+   static boolean sample(List<double[]> var0, double[] var1) {
+      return var0 instanceof NodeGeometry.Contour var2 && var2.samples.containsKey(var1);
+   }
 
-        void append(List<double[]> points, double radius) {
-            double trim = radius * trimPerRadius;
-            double startX = point[0] - ux * trim, startZ = point[2] - uz * trim;
-            double startY = point[1] - dyIn * trim, endY = point[1] + dyOut * trim;
-            double direction = Math.signum(turn);
-            double centerX = startX - uz * radius * direction, centerZ = startZ + ux * radius * direction;
-            double offsetX = startX - centerX, offsetZ = startZ - centerZ;
-            int segments = ForgeJdk.clamp((int)Math.ceil(Math.abs(turn) * Math.max(16 / Math.PI, radius / 1.6)), 2, 64);
-            points.add(new double[]{startX, startY, startZ});
-            for (int i = 1; i < segments; i++) {
-                double progress = i / (double) segments;
-                double angle = turn * progress;
-                double sin = Math.sin(angle), cos = Math.cos(angle);
-                points.add(new double[]{centerX + offsetX * cos - offsetZ * sin,
-                        startY + (endY - startY) * progress, centerZ + offsetX * sin + offsetZ * cos});
+   static int controlEdge(List<double[]> var0, int var1) {
+      return var0 instanceof NodeGeometry.Contour var2 ? var2.edges[var1] : var1;
+   }
+
+   private NodeGeometry() {
+   }
+
+   static List<double[]> path(CrowdData.Emitter var0) {
+      return rounded(var0) && var0.isLine() ? effective(var0, var0.path) : var0.path;
+   }
+
+   static List<double[]> polygon(CrowdData.Emitter var0) {
+      return rounded(var0) && !var0.isLine() ? effective(var0, var0.polygon) : var0.polygon;
+   }
+
+   private static boolean rounded(CrowdData.Emitter var0) {
+      return var0.nodeRadii != null && !var0.nodeRadii.isEmpty();
+   }
+
+   private static List<double[]> effective(CrowdData.Emitter var0, List<double[]> var1) {
+      Map var2 = CACHE.get();
+      NodeGeometry.Cached var3 = (NodeGeometry.Cached)var2.get(var0);
+      if (var3 != null && var3.source == var1 && var3.radii == var0.nodeRadii) {
+         return var3.contour;
+      } else {
+         List var4 = build(var0, var0.nodeRadii);
+         var2.put(var0, new NodeGeometry.Cached(var1, var0.nodeRadii, var4));
+         return var4;
+      }
+   }
+
+   static List<double[]> controls(CrowdData.Emitter var0) {
+      if (DiffuserData.isDiffuser(var0)) {
+         return List.of();
+      } else if (var0.isLine()) {
+         if (var0.path == null) {
+            return List.of();
+         } else {
+            return ring(var0.path) ? var0.path.subList(0, var0.path.size() - 1) : var0.path;
+         }
+      } else if (var0.polygon != null && var0.polygon.size() >= (openBoundary(var0) ? 2 : 3)) {
+         return var0.polygon;
+      } else {
+         double var1 = Math.min(var0.a[0], var0.b[0]);
+         double var3 = Math.max(var0.a[0], var0.b[0]);
+         double var5 = Math.min(var0.a[2], var0.b[2]);
+         double var7 = Math.max(var0.a[2], var0.b[2]);
+         double var9 = Math.min(var0.a[1], var0.b[1]);
+         return List.of(new double[]{var1, var9, var5}, new double[]{var3, var9, var5}, new double[]{var3, var9, var7}, new double[]{var1, var9, var7});
+      }
+   }
+
+   static double requested(CrowdData.Emitter var0, int var1) {
+      return rounded(var0) ? storedRadius(var0.nodeRadii, var1) : 0.0;
+   }
+
+   private static double storedRadius(Map<Integer, Double> var0, int var1) {
+      Double var2 = (Double)var0.get(var1);
+      return var2 != null && Double.isFinite(var2) && var2 >= 0.25 && var2 <= 64.0 ? var2 : 0.0;
+   }
+
+   static double maxRadius(CrowdData.Emitter var0, List<double[]> var1, int var2) {
+      if (var0.pathJunctions != null && var0.pathJunctions.containsKey(var2)) {
+         return 0.0;
+      } else {
+         NodeGeometry.Corner var3 = corner(var1, var2, closed(var0));
+         return var3 == null ? 0.0 : var3.radius(64.0);
+      }
+   }
+
+   static boolean set(CrowdData.Emitter var0, int var1, double var2) {
+      if (var2 == requested(var0, var1)) {
+         return false;
+      } else {
+         var0.nodeRadii = changed(var0, var1, var2);
+         return true;
+      }
+   }
+
+   private static Map<Integer, Double> changed(CrowdData.Emitter var0, int var1, double var2) {
+      HashMap var4 = new HashMap();
+      if (rounded(var0)) {
+         var4.putAll(var0.nodeRadii);
+      }
+
+      if (var2 > 0.0) {
+         var4.put(var1, var2);
+      } else {
+         var4.remove(var1);
+      }
+
+      return var4.isEmpty() ? null : Map.copyOf(var4);
+   }
+
+   static boolean valid(CrowdData.Emitter var0) {
+      if (!rounded(var0)) {
+         return true;
+      } else {
+         List var1 = controls(var0);
+         if (var0.nodeRadii.size() > var1.size()) {
+            return false;
+         } else {
+            for (Entry var3 : var0.nodeRadii.entrySet()) {
+               Integer var4 = (Integer)var3.getKey();
+               Double var5 = (Double)var3.getValue();
+               if (var4 == null || var5 == null || !Double.isFinite(var5) || var5 < 0.25 || var5 > 64.0 || maxRadius(var0, var1, var4) <= 0.0) {
+                  return false;
+               }
             }
-            points.add(new double[]{point[0] + vx * trim, endY, point[2] + vz * trim});
-        }
-    }
 
-    private record Bend(int first, int last, double radius, double turnSign) {}
-    private record BendSpan(double start, double end, double radius, double turnSign) {}
+            return true;
+         }
+      }
+   }
 
-    private static final class Contour extends AbstractList<double[]> implements RandomAccess {
-        private final List<double[]> points;
-        private final IdentityHashMap<double[], Boolean> samples;
-        private final List<BendSpan> bends;
-        private final int[] edges;
-        private final boolean ring;
-        private final double total;
+   static List<double[]> preview(CrowdData.Emitter var0, int var1, double var2) {
+      return build(var0, changed(var0, var1, var2));
+   }
 
-        Contour(List<double[]> points, IdentityHashMap<double[], Boolean> samples, List<Bend> corners,
-                List<Integer> edges, boolean ring) {
-            this.points = List.copyOf(points);
-            this.samples = samples;
-            this.edges = edges.stream().mapToInt(Integer::intValue).toArray();
-            this.ring = ring;
-            if (corners.isEmpty()) {
-                bends = List.of();
-                total = 0;
-                return;
+   static double bodyRadius(CrowdData.Emitter var0) {
+      return Compat1201.clamp(0.3 * var0.size / 1.875, 0.18, 1.2);
+   }
+
+   static double laneRoom(CrowdData.Emitter var0, double var1) {
+      return Math.max(0.0, var0.width * 0.5 - var1 - 0.055);
+   }
+
+   static double initialLane(CrowdData.Emitter var0, int var1) {
+      double var2 = Integer.toUnsignedLong(var0.id.hashCode()) * 2.3283064E-10F + var1 * 0.6180339887498949;
+      return (2.0 * (var2 - Math.floor(var2)) - 1.0) * 0.92 * laneRoom(var0, bodyRadius(var0));
+   }
+
+   static double pathLength(CrowdData.Emitter var0) {
+      List var1 = path(var0);
+      if (var1 != null && var1.size() >= 2) {
+         double var2 = 0.0;
+         double[] var4 = (double[])Compat1201.first(var1);
+
+         for (int var5 = 1; var5 < var1.size(); var5++) {
+            double[] var6 = (double[])var1.get(var5);
+            var2 += Math.hypot(var6[0] - var4[0], var6[2] - var4[2]);
+            var4 = var6;
+         }
+
+         return var2;
+      } else {
+         return 0.0;
+      }
+   }
+
+   static double lane(double var0, CrowdData.Emitter var2, double var3) {
+      if (var0 != 0.0 && rounded(var2) && path(var2) instanceof NodeGeometry.Contour var5 && !var5.bends.isEmpty()) {
+         double var18 = var5.normalize(var3);
+         double var8 = Math.abs(var0);
+         double var10 = var8;
+
+         for (NodeGeometry.BendSpan var13 : var5.bends) {
+            if (!(var0 * var13.turnSign <= 0.0) && !(var8 <= var13.radius * 0.55)) {
+               double var14 = Compat1201.clamp(var8 * 2.5, 1.5, 8.0);
+               double var16 = var13.radius * 0.55 + (var8 - var13.radius * 0.55) * ease(var5.distance(var13, var18) / var14);
+               var10 = Math.min(var10, var16);
             }
-            double[] progress = new double[points.size()];
-            for (int i = 1; i < progress.length; i++) {
-                double[] prev = points.get(i - 1), next = points.get(i);
-                progress[i] = progress[i - 1] + Math.hypot(next[0] - prev[0], next[2] - prev[2]);
+         }
+
+         return Math.copySign(var10, var0);
+      } else {
+         return var0;
+      }
+   }
+
+   static double bendSpeed(CrowdData.Emitter var0, double var1, double var3) {
+      if (rounded(var0) && path(var0) instanceof NodeGeometry.Contour var5 && !var5.bends.isEmpty()) {
+         double var18 = var5.normalize(var1);
+         double var8 = Compat1201.clamp(var3 * 0.65, 1.0, 3.5);
+         double var10 = var3;
+
+         for (NodeGeometry.BendSpan var13 : var5.bends) {
+            double var14 = Math.max(0.55, var13.radius * 2.4);
+            if (!(var14 >= var3)) {
+               double var16 = var14 + (var3 - var14) * ease(var5.distance(var13, var18) / var8);
+               var10 = Math.min(var10, var16);
             }
-            total = progress[progress.length - 1];
-            bends = corners.stream().map(bend ->
-                    new BendSpan(progress[bend.first], progress[bend.last], bend.radius, bend.turnSign)).toList();
-        }
+         }
 
-        double normalize(double progress) {
-            return ring ? (progress % total + total) % total : ForgeJdk.clamp(progress, 0, total);
-        }
+         return var10;
+      } else {
+         return var3;
+      }
+   }
 
-        double distance(BendSpan bend, double progress) {
-            if (progress < bend.start) {
-                double direct = bend.start - progress;
-                return ring ? Math.min(direct, total - bend.end + progress) : direct;
+   private static double ease(double var0) {
+      double var2 = Compat1201.clamp(var0, 0.0, 1.0);
+      return var2 * var2 * (3.0 - 2.0 * var2);
+   }
+
+   private static List<double[]> build(CrowdData.Emitter var0, Map<Integer, Double> var1) {
+      List var2 = controls(var0);
+      boolean var3 = var0.isLine();
+      boolean var4 = closed(var0);
+      ArrayList var5 = new ArrayList();
+      ArrayList var6 = new ArrayList(var2.size() + (var1 == null ? 0 : var1.size() * 8));
+      IdentityHashMap var7 = new IdentityHashMap();
+      ArrayList var8 = new ArrayList();
+      int var9 = var2.size();
+      NodeGeometry.Corner[] var10 = new NodeGeometry.Corner[var9];
+      double[] var11 = new double[var9];
+      double[] var12 = new double[var9];
+      Arrays.fill(var12, 1.0);
+
+      for (int var13 = 0; var13 < var9; var13++) {
+         double var14 = var1 == null ? 0.0 : storedRadius(var1, var13);
+         if (var14 != 0.0 && (var0.pathJunctions == null || !var0.pathJunctions.containsKey(var13))) {
+            NodeGeometry.Corner var16 = corner(var2, var13, var4);
+            if (var16 != null) {
+               var10[var13] = var16;
+               var11[var13] = var16.radius(var14);
             }
-            if (progress > bend.end) {
-                double direct = progress - bend.end;
-                return ring ? Math.min(direct, total - progress + bend.start) : direct;
+         }
+      }
+
+      for (int var23 = 0; var23 < var9 - (var4 ? 0 : 1); var23++) {
+         int var25 = (var23 + 1) % var9;
+         if (var10[var23] != null && var10[var25] != null) {
+            double[] var15 = (double[])var2.get(var23);
+            double[] var28 = (double[])var2.get(var25);
+            double var17 = Math.hypot(var15[0] - var28[0], var15[2] - var28[2]) * 0.94;
+            double var19 = var11[var23] * var10[var23].trimPerRadius + var11[var25] * var10[var25].trimPerRadius;
+            double var21 = Math.min(1.0, var17 / var19);
+            var12[var23] = Math.min(var12[var23], var21);
+            var12[var25] = Math.min(var12[var25], var21);
+         }
+      }
+
+      for (int var24 = 0; var24 < var9; var24++) {
+         NodeGeometry.Corner var26 = var10[var24];
+         if (var26 == null) {
+            var6.add((double[])var2.get(var24));
+            var8.add(var24);
+         } else {
+            int var27 = var6.size();
+            double var29 = var11[var24] * var12[var24];
+            var26.append(var6, var29);
+            if (var3) {
+               var5.add(new NodeGeometry.Bend(var27, var6.size() - 1, var29, Math.signum(var26.turn)));
             }
-            return 0;
-        }
 
-        @Override public double[] get(int index) { return points.get(index); }
-        @Override public int size() { return points.size(); }
-    }
+            int var18 = var6.size() - 1;
 
-    static boolean sample(List<double[]> points, double[] node) {
-        return points instanceof Contour contour && contour.samples.containsKey(node);
-    }
+            for (int var30 = var27; var30 <= var18; var30++) {
+               var7.put((double[])var6.get(var30), Boolean.TRUE);
+               var8.add((var30 - var27) * 2 + 1 < var18 - var27 ? Math.floorMod(var24 - 1, var9) : var24);
+            }
+         }
+      }
 
-    static int controlEdge(List<double[]> points, int segment) {
-        return points instanceof Contour contour ? contour.edges[segment] : segment;
-    }
+      if (var4 && var3 && !var6.isEmpty()) {
+         var6.add((double[])Compat1201.first(var6));
+      }
 
-    private NodeGeometry() {}
+      return new NodeGeometry.Contour(var6, var7, var5, var8, var4 && var3);
+   }
 
-    static List<double[]> path(CrowdData.Emitter emitter) {
-        return rounded(emitter) && emitter.isLine() ? effective(emitter, emitter.path) : emitter.path;
-    }
+   private static boolean ring(List<double[]> var0) {
+      if (var0 != null && var0.size() >= 4) {
+         double[] var1 = (double[])Compat1201.first(var0);
+         double[] var2 = (double[])Compat1201.last(var0);
+         return Math.hypot(var1[0] - var2[0], var1[2] - var2[2]) < 0.05;
+      } else {
+         return false;
+      }
+   }
 
-    static List<double[]> polygon(CrowdData.Emitter emitter) {
-        return rounded(emitter) && !emitter.isLine() ? effective(emitter, emitter.polygon) : emitter.polygon;
-    }
+   static boolean activeLayout(CrowdData.Emitter var0) {
+      return var0.enabled && !openBoundary(var0) && !inverted(var0) && !JurisdictionZones.isJurisdiction(var0);
+   }
 
-    private static boolean rounded(CrowdData.Emitter emitter) {
-        return emitter.nodeRadii != null && !emitter.nodeRadii.isEmpty();
-    }
+   static boolean openBoundary(CrowdData.Emitter var0) {
+      return var0 != null && Boolean.TRUE.equals(var0.openBoundary);
+   }
 
-    private static List<double[]> effective(CrowdData.Emitter emitter, List<double[]> source) {
-        var cache = CACHE.get();
-        Cached cached = cache.get(emitter);
-        if (cached != null && cached.source == source && cached.radii == emitter.nodeRadii) return cached.contour;
-        List<double[]> contour = build(emitter, emitter.nodeRadii);
-        cache.put(emitter, new Cached(source, emitter.nodeRadii, contour));
-        return contour;
-    }
+   static boolean inverted(CrowdData.Emitter var0) {
+      return var0 != null && Boolean.TRUE.equals(var0.inverted);
+   }
 
-    static List<double[]> controls(CrowdData.Emitter emitter) {
-        if (DiffuserData.isDiffuser(emitter)) return List.of();
-        if (emitter.isLine()) {
-            if (emitter.path == null) return List.of();
-            return ring(emitter.path) ? emitter.path.subList(0, emitter.path.size() - 1) : emitter.path;
-        }
-        if (emitter.polygon != null && emitter.polygon.size() >= (openBoundary(emitter) ? 2 : 3)) return emitter.polygon;
-        double minX = Math.min(emitter.a[0], emitter.b[0]), maxX = Math.max(emitter.a[0], emitter.b[0]);
-        double minZ = Math.min(emitter.a[2], emitter.b[2]), maxZ = Math.max(emitter.a[2], emitter.b[2]);
-        double y = Math.min(emitter.a[1], emitter.b[1]);
-        return List.of(new double[]{minX, y, minZ}, new double[]{maxX, y, minZ},
-                new double[]{maxX, y, maxZ}, new double[]{minX, y, maxZ});
-    }
+   static boolean closed(CrowdData.Emitter var0) {
+      return var0.isLine() ? ring(var0.path) : !openBoundary(var0);
+   }
 
-    static double requested(CrowdData.Emitter emitter, int index) {
-        return rounded(emitter) ? storedRadius(emitter.nodeRadii, index) : 0;
-    }
+   private static NodeGeometry.Corner corner(List<double[]> var0, int var1, boolean var2) {
+      int var3 = var0.size();
+      if (var3 >= 3 && var1 >= 0 && var1 < var3 && (var2 || var1 != 0 && var1 != var3 - 1)) {
+         int var4 = (var1 + var3 - 1) % var3;
+         int var5 = (var1 + 1) % var3;
+         double[] var6 = (double[])var0.get(var4);
+         double[] var7 = (double[])var0.get(var1);
+         double[] var8 = (double[])var0.get(var5);
+         double var9 = var7[0] - var6[0];
+         double var11 = var7[2] - var6[2];
+         double var13 = var8[0] - var7[0];
+         double var15 = var8[2] - var7[2];
+         double var17 = Math.hypot(var9, var11);
+         double var19 = Math.hypot(var13, var15);
+         if (!(var17 < 0.05) && !(var19 < 0.05)) {
+            var9 /= var17;
+            var11 /= var17;
+            var13 /= var19;
+            var15 /= var19;
+            double var21 = Math.atan2(var9 * var15 - var11 * var13, var9 * var13 + var11 * var15);
+            double var23 = Math.abs(var21);
+            if (!(var23 < 0.01) && !(var23 > 3.1315926535897933)) {
+               double var25 = Math.min(var17, var19);
+               double var27 = var25 * 0.94;
+               if (var2) {
+                  for (int var29 = 0; var29 < var3; var29++) {
+                     if (var29 != var4 && var29 != var1) {
+                        double var30 = distance(var7, (double[])var0.get(var29), (double[])var0.get((var29 + 1) % var3));
+                        if (var30 < var25 * 0.98) {
+                           var27 = Math.min(var27, var30 * 0.45);
+                        }
+                     }
+                  }
+               }
 
-    private static double storedRadius(Map<Integer, Double> radii, int index) {
-        Double radius = radii.get(index);
-        return radius != null && Double.isFinite(radius) && radius >= MIN_RADIUS && radius <= MAX_RADIUS ? radius : 0;
-    }
-
-    static double maxRadius(CrowdData.Emitter emitter, List<double[]> controls, int index) {
-        if (emitter.pathJunctions != null && emitter.pathJunctions.containsKey(index)) return 0;
-        Corner corner = corner(controls, index, closed(emitter));
-        return corner == null ? 0 : corner.radius(MAX_RADIUS);
-    }
-
-    static boolean set(CrowdData.Emitter emitter, int index, double radius) {
-        if (radius == requested(emitter, index)) return false;
-        emitter.nodeRadii = changed(emitter, index, radius);
-        return true;
-    }
-
-    private static Map<Integer, Double> changed(CrowdData.Emitter emitter, int index, double radius) {
-        var radii = new HashMap<Integer, Double>();
-        if (rounded(emitter)) radii.putAll(emitter.nodeRadii);
-        if (radius > 0) radii.put(index, radius);
-        else radii.remove(index);
-        return radii.isEmpty() ? null : Map.copyOf(radii);
-    }
-
-    static boolean valid(CrowdData.Emitter emitter) {
-        if (!rounded(emitter)) return true;
-        List<double[]> points = controls(emitter);
-        if (emitter.nodeRadii.size() > points.size()) return false;
-        for (var entry : emitter.nodeRadii.entrySet()) {
-            Integer index = entry.getKey();
-            Double radius = entry.getValue();
-            if (index == null || radius == null || !Double.isFinite(radius) || radius < MIN_RADIUS
-                    || radius > MAX_RADIUS || maxRadius(emitter, points, index) <= 0) return false;
-        }
-        return true;
-    }
-
-    static List<double[]> preview(CrowdData.Emitter emitter, int index, double radius) {
-        return build(emitter, changed(emitter, index, radius));
-    }
-
-    static double bodyRadius(CrowdData.Emitter emitter) {
-        return ForgeJdk.clamp(.30 * emitter.size / 1.875, .18, 1.2);
-    }
-
-    static double laneRoom(CrowdData.Emitter emitter, double radius) {
-        return Math.max(0, emitter.width * .5 - radius - .055);
-    }
-
-    static double initialLane(CrowdData.Emitter emitter, int index) {
-        // Each actor keeps the same side of the contour when its direction reverses.
-        double sample = Integer.toUnsignedLong(emitter.id.hashCode()) * 0x1.0p-32 + index * .6180339887498949;
-        return (2 * (sample - Math.floor(sample)) - 1) * .92 * laneRoom(emitter, bodyRadius(emitter));
-    }
-
-    static double pathLength(CrowdData.Emitter emitter) {
-        var points = path(emitter);
-        if (points == null || points.size() < 2) return 0;
-        double length = 0;
-        double[] previous = ForgeJdk.first(points);
-        for (int i = 1; i < points.size(); i++) {
-            var next = points.get(i);
-            length += Math.hypot(next[0] - previous[0], next[2] - previous[2]);
-            previous = next;
-        }
-        return length;
-    }
-
-    static double lane(double offset, CrowdData.Emitter emitter, double progress) {
-        if (offset == 0 || !rounded(emitter) || !(path(emitter) instanceof Contour contour) || contour.bends.isEmpty()) return offset;
-        double route = contour.normalize(progress);
-        double distanceFromCenter = Math.abs(offset);
-        double lane = distanceFromCenter;
-        for (BendSpan bend : contour.bends) {
-            if (offset * bend.turnSign <= 0 || distanceFromCenter <= bend.radius * .55) continue;
-            // An inside offset greater than the radius reverses direction along the arc.
-            double taper = ForgeJdk.clamp(distanceFromCenter * 2.5, 1.5, 8);
-            double relaxed = bend.radius * .55 + (distanceFromCenter - bend.radius * .55)
-                    * ease(contour.distance(bend, route) / taper);
-            lane = Math.min(lane, relaxed);
-        }
-        return Math.copySign(lane, offset);
-    }
-
-    static double bendSpeed(CrowdData.Emitter emitter, double progress, double speed) {
-        if (!rounded(emitter) || !(path(emitter) instanceof Contour contour) || contour.bends.isEmpty()) return speed;
-        double route = contour.normalize(progress);
-        double lead = ForgeJdk.clamp(speed * .65, 1, 3.5);
-        double result = speed;
-        for (BendSpan bend : contour.bends) {
-            double cap = Math.max(.55, bend.radius * 2.4);
-            if (cap >= speed) continue;
-            double limit = cap + (speed - cap) * ease(contour.distance(bend, route) / lead);
-            result = Math.min(result, limit);
-        }
-        return result;
-    }
-
-    private static double ease(double distance) {
-        double t = ForgeJdk.clamp(distance, 0, 1);
-        return t * t * (3 - 2 * t);
-    }
-
-    private static List<double[]> build(CrowdData.Emitter emitter, Map<Integer, Double> radii) {
-        List<double[]> controls = controls(emitter);
-        boolean strip = emitter.isLine();
-        boolean closed = closed(emitter);
-        var bends = new ArrayList<Bend>();
-        var contour = new ArrayList<double[]>(controls.size() + (radii == null ? 0 : radii.size() * 8));
-        var samples = new IdentityHashMap<double[], Boolean>();
-        var edges = new ArrayList<Integer>();
-        int count = controls.size();
-        var corners = new Corner[count];
-        var chosen = new double[count];
-        var scale = new double[count];
-        java.util.Arrays.fill(scale, 1);
-        for (int index = 0; index < count; index++) {
-            double radius = radii == null ? 0 : storedRadius(radii, index);
-            if (radius == 0 || emitter.pathJunctions != null && emitter.pathJunctions.containsKey(index)) continue;
-            Corner corner = corner(controls, index, closed);
-            if (corner == null) continue;
-            corners[index] = corner;
-            chosen[index] = corner.radius(radius);
-        }
-        for (int i = 0; i < count - (closed ? 0 : 1); i++) {
-            int next = (i + 1) % count;
-            if (corners[i] == null || corners[next] == null) continue;
-            double[] a = controls.get(i), b = controls.get(next);
-            double span = Math.hypot(a[0] - b[0], a[2] - b[2]) * .94;
-            double trim = chosen[i] * corners[i].trimPerRadius + chosen[next] * corners[next].trimPerRadius;
-            double factor = Math.min(1, span / trim);
-            scale[i] = Math.min(scale[i], factor);
-            scale[next] = Math.min(scale[next], factor);
-        }
-        for (int index = 0; index < count; index++) {
-            Corner corner = corners[index];
-            if (corner == null) {
-                contour.add(controls.get(index));
-                edges.add(index);
+               return var27 < 0.02
+                  ? null
+                  : new NodeGeometry.Corner(
+                     var7, var9, var11, var13, var15, (var7[1] - var6[1]) / var17, (var8[1] - var7[1]) / var19, var21, Math.tan(var23 * 0.5), var27
+                  );
             } else {
-                int firstSample = contour.size();
-                double actual = chosen[index] * scale[index];
-                corner.append(contour, actual);
-                if (strip) bends.add(new Bend(firstSample, contour.size() - 1, actual, Math.signum(corner.turn)));
-                int lastSample = contour.size() - 1;
-                for (int i = firstSample; i <= lastSample; i++) {
-                    samples.put(contour.get(i), Boolean.TRUE);
-                    edges.add((i - firstSample) * 2 + 1 < lastSample - firstSample
-                            ? Math.floorMod(index - 1, count) : index);
-                }
+               return null;
             }
-        }
-        if (closed && strip && !contour.isEmpty()) contour.add(ForgeJdk.first(contour));
-        return new Contour(contour, samples, bends, edges, closed && strip);
-    }
+         } else {
+            return null;
+         }
+      } else {
+         return null;
+      }
+   }
 
-    private static boolean ring(List<double[]> points) {
-        if (points == null || points.size() < 4) return false;
-        double[] first = ForgeJdk.first(points), last = ForgeJdk.last(points);
-        return Math.hypot(first[0] - last[0], first[2] - last[2]) < .05;
-    }
+   private static double distance(double[] var0, double[] var1, double[] var2) {
+      double var3 = var2[0] - var1[0];
+      double var5 = var2[2] - var1[2];
+      double var7 = var3 * var3 + var5 * var5;
+      double var9 = var7 == 0.0 ? 0.0 : Compat1201.clamp(((var0[0] - var1[0]) * var3 + (var0[2] - var1[2]) * var5) / var7, 0.0, 1.0);
+      return Math.hypot(var0[0] - var1[0] - var3 * var9, var0[2] - var1[2] - var5 * var9);
+   }
 
-    static boolean activeLayout(CrowdData.Emitter emitter) { return emitter.enabled && !openBoundary(emitter) && !inverted(emitter); }
+   private record Bend(int first, int last, double radius, double turnSign) {
+   }
 
-    static boolean openBoundary(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.openBoundary); }
+   private record BendSpan(double start, double end, double radius, double turnSign) {
+   }
 
-    static boolean inverted(CrowdData.Emitter emitter) { return emitter != null && Boolean.TRUE.equals(emitter.inverted); }
+   private record Cached(List<double[]> source, Map<Integer, Double> radii, List<double[]> contour) {
+   }
 
-    static boolean closed(CrowdData.Emitter emitter) {
-        return emitter.isLine() ? ring(emitter.path) : !openBoundary(emitter);
-    }
+   private static final class Contour extends AbstractList<double[]> implements RandomAccess {
+      private final List<double[]> points;
+      private final IdentityHashMap<double[], Boolean> samples;
+      private final List<NodeGeometry.BendSpan> bends;
+      private final int[] edges;
+      private final boolean ring;
+      private final double total;
 
-    private static Corner corner(List<double[]> points, int index, boolean closed) {
-        int count = points.size();
-        if (count < 3 || index < 0 || index >= count || !closed && (index == 0 || index == count - 1)) return null;
-        int before = (index + count - 1) % count, after = (index + 1) % count;
-        double[] a = points.get(before), p = points.get(index), b = points.get(after);
-        double ux = p[0] - a[0], uz = p[2] - a[2], vx = b[0] - p[0], vz = b[2] - p[2];
-        double in = Math.hypot(ux, uz), out = Math.hypot(vx, vz);
-        if (in < .05 || out < .05) return null;
-        ux /= in;
-        uz /= in;
-        vx /= out;
-        vz /= out;
-        double turn = Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz);
-        double angle = Math.abs(turn);
-        if (angle < .01 || angle > Math.PI - .01) return null;
+      Contour(List<double[]> var1, IdentityHashMap<double[], Boolean> var2, List<NodeGeometry.Bend> var3, List<Integer> var4, boolean var5) {
+         this.points = List.copyOf(var1);
+         this.samples = var2;
+         this.edges = var4.stream().mapToInt(Integer::intValue).toArray();
+         this.ring = var5;
+         if (var3.isEmpty()) {
+            this.bends = List.of();
+            this.total = 0.0;
+         } else {
+            double[] var6 = new double[var1.size()];
 
-        double length = Math.min(in, out);
-        double limit = length * .94;
-        if (closed) {
-            for (int i = 0; i < count; i++) {
-                if (i == before || i == index) continue;
-                double gap = distance(p, points.get(i), points.get((i + 1) % count));
-                if (gap < length * .98) limit = Math.min(limit, gap * .45);
+            for (int var7 = 1; var7 < var6.length; var7++) {
+               double[] var8 = (double[])var1.get(var7 - 1);
+               double[] var9 = (double[])var1.get(var7);
+               var6[var7] = var6[var7 - 1] + Math.hypot(var9[0] - var8[0], var9[2] - var8[2]);
             }
-        }
-        if (limit < .02) return null;
-        return new Corner(p, ux, uz, vx, vz, (p[1] - a[1]) / in, (b[1] - p[1]) / out,
-                turn, Math.tan(angle * .5), limit);
-    }
 
-    private static double distance(double[] p, double[] a, double[] b) {
-        double dx = b[0] - a[0], dz = b[2] - a[2];
-        double square = dx * dx + dz * dz;
-        double progress = square == 0 ? 0 : ForgeJdk.clamp(((p[0] - a[0]) * dx + (p[2] - a[2]) * dz) / square, 0, 1);
-        return Math.hypot(p[0] - a[0] - dx * progress, p[2] - a[2] - dz * progress);
-    }
+            this.total = var6[var6.length - 1];
+            this.bends = var3.stream().map(var1x -> new NodeGeometry.BendSpan(var6[var1x.first], var6[var1x.last], var1x.radius, var1x.turnSign)).toList();
+         }
+      }
+
+      double normalize(double var1) {
+         return this.ring ? (var1 % this.total + this.total) % this.total : Compat1201.clamp(var1, 0.0, this.total);
+      }
+
+      double distance(NodeGeometry.BendSpan var1, double var2) {
+         if (var2 < var1.start) {
+            double var6 = var1.start - var2;
+            return this.ring ? Math.min(var6, this.total - var1.end + var2) : var6;
+         } else if (var2 > var1.end) {
+            double var4 = var2 - var1.end;
+            return this.ring ? Math.min(var4, this.total - var2 + var1.start) : var4;
+         } else {
+            return 0.0;
+         }
+      }
+
+      public double[] get(int var1) {
+         return this.points.get(var1);
+      }
+
+      @Override
+      public int size() {
+         return this.points.size();
+      }
+   }
+
+   private record Corner(double[] point, double ux, double uz, double vx, double vz, double dyIn, double dyOut, double turn, double trimPerRadius, double limit) {
+      double radius(double var1) {
+         return Math.min(var1, this.limit / this.trimPerRadius);
+      }
+
+      void append(List<double[]> var1, double var2) {
+         double var4 = var2 * this.trimPerRadius;
+         double var6 = this.point[0] - this.ux * var4;
+         double var8 = this.point[2] - this.uz * var4;
+         double var10 = this.point[1] - this.dyIn * var4;
+         double var12 = this.point[1] + this.dyOut * var4;
+         double var14 = Math.signum(this.turn);
+         double var16 = var6 - this.uz * var2 * var14;
+         double var18 = var8 + this.ux * var2 * var14;
+         double var20 = var6 - var16;
+         double var22 = var8 - var18;
+         int var24 = Compat1201.clamp((long)((int)Math.ceil(Math.abs(this.turn) * Math.max(5.092958178940651, var2 / 1.6))), 2, 64);
+         var1.add(new double[]{var6, var10, var8});
+
+         for (int var25 = 1; var25 < var24; var25++) {
+            double var26 = (double)var25 / var24;
+            double var28 = this.turn * var26;
+            double var30 = Math.sin(var28);
+            double var32 = Math.cos(var28);
+            var1.add(new double[]{var16 + var20 * var32 - var22 * var30, var10 + (var12 - var10) * var26, var18 + var20 * var30 + var22 * var32});
+         }
+
+         var1.add(new double[]{this.point[0] + this.vx * var4, var12, this.point[2] + this.vz * var4});
+      }
+   }
 }

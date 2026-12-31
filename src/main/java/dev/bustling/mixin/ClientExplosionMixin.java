@@ -8,11 +8,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Forwards vanilla and modded client explosion packets into Bustling ragdoll/dismemberment combat. */
-@Mixin(ClientPacketListener.class)
+@Mixin({ClientPacketListener.class})
 public abstract class ClientExplosionMixin {
-    @Inject(method = "handleExplosion", at = @At("TAIL"))
-    private void bustling$handleExplosion(ClientboundExplodePacket packet, CallbackInfo ci) {
-        CrowdRagdolls.onClientExplosion(packet.getX(), packet.getY(), packet.getZ(), packet.getPower());
-    }
+   @Inject(
+      method = {"handleExplosion"},
+      at = {@At("TAIL")}
+   )
+   private void bustling$handleExplosion(ClientboundExplodePacket var1, CallbackInfo var2) {
+      CrowdRagdolls.onClientExplosion(var1.getX(), var1.getY(), var1.getZ(), var1.getPower());
+   }
 }

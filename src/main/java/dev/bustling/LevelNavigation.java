@@ -1,6 +1,7 @@
 package dev.bustling;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -9,702 +10,1100 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.BlockPos.MutableBlockPos;
+import net.minecraft.core.Direction.Axis;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraftforge.event.level.ChunkEvent.Unload;
 
-/**
- * Shared client/server Level terrain settlement, gravity, water, collision-sweep, and path-tracing engine.
- * Matches CrowdNavigation geometry and physics with zero client-only class dependencies.
- */
 public final class LevelNavigation {
-    private record TileKey(int x, int z, long y, long r, long h) {}
-    private record SweepBounds(int x0, int y0, int z0, int x1, int y1, int z1) {}
-    private record ColumnKey(int x, int z, int feet, int top) {}
+   private static final ThreadLocal<LevelNavigation.Cache> CACHE = ThreadLocal.withInitial(LevelNavigation.Cache::new);
 
-    private static final class Cache {
-        final Map<TileKey, Boolean> flat = new HashMap<>();
-        final Map<SweepBounds, List<AABB>> sweeps = new HashMap<>();
-        final Map<ColumnKey, Boolean> openColumns = new HashMap<>();
-        // Hash collisions just expire unrelated certificates. Memory is bounded per simulation thread.
-        final long[] chunkRevision = new long[1024];
-        long revision;
-        Level level;
-        long tick = Long.MIN_VALUE;
+   private LevelNavigation() {
+   }
 
-        void sync(Level current) {
-            long gt = current.getGameTime();
-            if (level != current || tick != gt) {
-                clear();
-                level = current;
-                tick = gt;
+   static void releaseCache() {
+      CACHE.remove();
+   }
+
+   static void invalidateCaches() {
+      LevelNavigation.Cache var0 = CACHE.get();
+      var0.clear();
+      var0.revision++;
+      Arrays.fill(var0.chunkRevision, var0.revision);
+   }
+
+   private static int chunkSlot(int var0, int var1) {
+      return var0 * 31 + var1 * 137 & 1023;
+   }
+
+   public static void blockChanged(ServerLevel var0, BlockPos var1) {
+      if (ServerCrowdCompute.isEnabled() && var0.getServer().isSameThread()) {
+         LevelNavigation.Cache var2 = CACHE.get();
+         if (var2.level == var0) {
+            var2.clear();
+         }
+
+         long var3 = ++var2.revision;
+
+         for (int var5 = var1.getX() - 3 >> 4; var5 <= var1.getX() + 3 >> 4; var5++) {
+            for (int var6 = var1.getZ() - 3 >> 4; var6 <= var1.getZ() + 3 >> 4; var6++) {
+               var2.chunkRevision[chunkSlot(var5, var6)] = var3;
             }
-        }
+         }
+      }
+   }
 
-        void clear() {
-            sweeps.clear();
-            flat.clear();
-            openColumns.clear();
-        }
-    }
+   static void chunkUnloaded(Unload var0) {
+      if (var0.getLevel() instanceof ServerLevel var1 && ServerCrowdCompute.isEnabled()) {
+         ChunkPos var8 = var0.getChunk().getPos();
+         LevelNavigation.Cache var3 = CACHE.get();
+         if (var3.level == var1) {
+            var3.clear();
+         }
 
-    private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
+         long var4 = ++var3.revision;
 
-    private LevelNavigation() {}
-
-    static void releaseCache() { CACHE.remove(); }
-
-    static void invalidateCaches() {
-        Cache cache = CACHE.get();
-        cache.clear();
-        cache.revision++;
-        java.util.Arrays.fill(cache.chunkRevision, cache.revision);
-    }
-
-    private static int chunkSlot(int cx, int cz) { return (cx * 31 + cz * 137) & 1023; }
-
-    public static void blockChanged(ServerLevel level, BlockPos pos) {
-        if (!ServerCrowdCompute.isEnabled() || !level.getServer().isSameThread()) return;
-        Cache cache = CACHE.get();
-        if (cache.level == level) cache.clear();
-        long revision = ++cache.revision;
-        // Include body clearance in neighbouring chunks when a wall or door touches the border.
-        for (int cx = (pos.getX()-3)>>4; cx <= (pos.getX()+3)>>4; cx++)
-            for (int cz = (pos.getZ()-3)>>4; cz <= (pos.getZ()+3)>>4; cz++)
-                cache.chunkRevision[chunkSlot(cx, cz)] = revision;
-    }
-
-    static void chunkUnloaded(net.minecraftforge.event.level.ChunkEvent.Unload event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || !ServerCrowdCompute.isEnabled()) return;
-        var pos = event.getChunk().getPos();
-        Cache cache = CACHE.get();
-        if (cache.level == level) cache.clear();
-        long stamp = ++cache.revision;
-        for (int cx = pos.x - 1; cx <= pos.x + 1; cx++)
-            for (int cz = pos.z - 1; cz <= pos.z + 1; cz++)
-                cache.chunkRevision[chunkSlot(cx, cz)] = stamp;
-    }
-
-    static final class StandingCell {
-        int bx, by, bz, slot;
-        double x, y, z;
-        boolean water, flatCell;
-        long version, expires = Long.MIN_VALUE;
-
-        boolean sameColumn(double px, double pz) { return bx == Mth.floor(px) && bz == Mth.floor(pz); }
-
-        boolean matches(double px, double py, double pz, long tick) {
-            return tick < expires && py == y && sameColumn(px, pz) && (flatCell || px == x && pz == z)
-                    && version == CACHE.get().chunkRevision[slot];
-        }
-
-        void remember(ServerLevel level, double px, double py, double pz, boolean wet, double r, double h,
-                      long tick, int index) {
-            x = px; y = py; z = pz;
-            bx = Mth.floor(x); by = Mth.floor(y); bz = Mth.floor(z);
-            slot = chunkSlot(bx >> 4, bz >> 4);
-            water = wet;
-            flatCell = !wet && by == py && dryFloor(level, bx+.5, py, bz+.5, bx+.5, bz+.5, r+.5, h);
-            version = CACHE.get().chunkRevision[slot];
-            expires = tick + 12 + (index & 7);
-        }
-    }
-
-    static double actorRadius(CrowdData.Emitter row) {
-        double size = row == null ? 1.875 : Math.max(0.2, row.size);
-        return Math.max(0.18, Math.min(1.2, 0.30 * size / 1.875));
-    }
-
-    static double actorHeight(CrowdData.Emitter row) {
-        double size = row == null ? 1.875 : Math.max(0.2, row.size);
-        return Math.max(0.4, Math.min(6.0, size));
-    }
-
-    static Set<String> groundIds(CrowdData.Emitter row) {
-        if (row == null || row.groundBlocks == null || row.groundBlocks.isEmpty()) return Set.of();
-        return Set.copyOf(row.groundBlocks);
-    }
-
-    static boolean hasGroundFilter(CrowdData.Emitter row) {
-        return row != null && row.groundBlocks != null && !row.groundBlocks.isEmpty();
-    }
-
-    static boolean groundAllowed(Level level, CrowdData.Emitter row, Set<String> groundIds,
-                                 double x, double y, double z, double radius, boolean swimming) {
-        if (row == null || groundIds == null || groundIds.isEmpty()) return true;
-        return CrowdGround.allowed(level, groundIds, row.groundMode == 1, x, y, z, radius, swimming);
-    }
-
-    static boolean terrainLoaded(Level level, double x, double z) {
-        return level != null && level.getChunkSource().hasChunk(Mth.floor(x) >> 4, Mth.floor(z) >> 4);
-    }
-
-    static boolean loaded(Level level, double x, double z, double r) {
-        return loaded(level, x - r, z - r, x + r, z + r);
-    }
-
-    static boolean loaded(Level level, double minX, double minZ, double maxX, double maxZ) {
-        if (level == null) return false;
-        var chunks = level.getChunkSource();
-        int west = Mth.floor(minX) >> 4, east = Mth.floor(maxX) >> 4;
-        int north = Mth.floor(minZ) >> 4, south = Mth.floor(maxZ) >> 4;
-        for (int cx = west; cx <= east; cx++) {
-            for (int cz = north; cz <= south; cz++) {
-                if (!chunks.hasChunk(cx, cz)) return false;
+         for (int var6 = var8.x - 1; var6 <= var8.x + 1; var6++) {
+            for (int var7 = var8.z - 1; var7 <= var8.z + 1; var7++) {
+               var3.chunkRevision[chunkSlot(var6, var7)] = var4;
             }
-        }
-        return true;
-    }
+         }
+      }
+   }
 
-    static Iterable<VoxelShape> query(Level level, AABB box) {
-        if (level == null) return null;
-        var blocks = level.getBlockCollisions(null, box);
-        var barriers = CrowdBarrier.envelopes(level, box);
-        if (barriers.isEmpty()) return blocks;
-        var merged = new ArrayList<VoxelShape>(barriers);
-        blocks.forEach(merged::add);
-        return merged;
-    }
+   static double actorRadius(CrowdData.Emitter var0) {
+      double var1 = var0 == null ? 1.875 : Math.max(0.2, var0.size);
+      return Math.max(0.18, Math.min(1.2, 0.3 * var1 / 1.875));
+   }
 
-    static boolean clear(Level level, double x, double y, double z, double r, double h) {
-        return corridor(level, x, y, z, x, z, r, h);
-    }
+   static double actorHeight(CrowdData.Emitter var0) {
+      double var1 = var0 == null ? 1.875 : Math.max(0.2, var0.size);
+      return Math.max(0.4, Math.min(6.0, var1));
+   }
 
-    static boolean vertical(Level level, double x, double y, double z, double ny, double r, double h) {
-        if (!loaded(level, x, z, r)) return false;
-        var shapes = query(level, new AABB(x - r, Math.min(y, ny) + .025, z - r, x + r, Math.max(y, ny) + h, z + r));
-        return shapes != null && !shapes.iterator().hasNext();
-    }
+   static Set<String> groundIds(CrowdData.Emitter var0) {
+      return var0 != null && var0.groundBlocks != null && !var0.groundBlocks.isEmpty() ? Set.copyOf(var0.groundBlocks) : Set.of();
+   }
 
-    static boolean corridor(Level level, double x, double y, double z, double tx, double tz, double r, double h) {
-        if (flat(level, x, y, z, tx, tz, r, h, false)) return true;
-        if (!loaded(level, x, z, r) || !loaded(level, tx, tz, r)) return false;
-        var shapes = query(level, new AABB(Math.min(x, tx) - r, y + .025, Math.min(z, tz) - r,
-                Math.max(x, tx) + r, y + h, Math.max(z, tz) + r));
-        return shapes != null && !shapes.iterator().hasNext();
-    }
+   static boolean hasGroundFilter(CrowdData.Emitter var0) {
+      return var0 != null && var0.groundBlocks != null && !var0.groundBlocks.isEmpty();
+   }
 
-    private static boolean covered(List<AABB> surfaces, double loX, double loZ, double hiX, double hiZ) {
-        List<Double> xs = new ArrayList<>();
-        xs.add(loX);
-        xs.add(hiX);
-        for (AABB b : surfaces) {
-            if (b.minX > loX && b.minX < hiX) xs.add(b.minX);
-            if (b.maxX > loX && b.maxX < hiX) xs.add(b.maxX);
-        }
-        Collections.sort(xs);
-        for (int i = 1; i < xs.size(); i++) {
-            double left = xs.get(i - 1), right = xs.get(i);
-            if (right - left < 1e-9) continue;
-            double x = (left + right) * .5;
-            List<AABB> bands = new ArrayList<>();
-            for (AABB b : surfaces) if (b.minX <= x && b.maxX >= x) bands.add(b);
-            bands.sort(Comparator.comparingDouble(b -> b.minZ));
-            double end = loZ;
-            for (AABB b : bands) {
-                if (b.maxZ <= end) continue;
-                if (b.minZ > end + 1e-8) break;
-                end = Math.max(end, b.maxZ);
+   static boolean groundAllowed(Level var0, CrowdData.Emitter var1, Set<String> var2, double var3, double var5, double var7, double var9, boolean var11) {
+      return var1 != null && var2 != null && !var2.isEmpty() ? CrowdGround.allowed(var0, var2, var1.groundMode == 1, var3, var5, var7, var9, var11) : true;
+   }
+
+   static boolean terrainLoaded(Level var0, double var1, double var3) {
+      return var0 != null && var0.getChunkSource().hasChunk(Mth.floor(var1) >> 4, Mth.floor(var3) >> 4);
+   }
+
+   static boolean loaded(Level var0, double var1, double var3, double var5) {
+      return loaded(var0, var1 - var5, var3 - var5, var1 + var5, var3 + var5);
+   }
+
+   static boolean loaded(Level var0, double var1, double var3, double var5, double var7) {
+      if (var0 == null) {
+         return false;
+      } else {
+         ChunkSource var9 = var0.getChunkSource();
+         int var10 = Mth.floor(var1) >> 4;
+         int var11 = Mth.floor(var5) >> 4;
+         int var12 = Mth.floor(var3) >> 4;
+         int var13 = Mth.floor(var7) >> 4;
+
+         for (int var14 = var10; var14 <= var11; var14++) {
+            for (int var15 = var12; var15 <= var13; var15++) {
+               if (!var9.hasChunk(var14, var15)) {
+                  return false;
+               }
             }
-            if (end < hiZ - 1e-8) return false;
-        }
-        return true;
-    }
+         }
 
-    private static boolean openColumn(Level level, Cache c, int x, int z, int feet, int top) {
-        ColumnKey key = new ColumnKey(x, z, feet, top);
-        Boolean cached = c.openColumns.get(key);
-        if (cached != null) return cached;
-        var pos = new BlockPos.MutableBlockPos(x, feet - 1, z);
-        if (!terrainLoaded(level, pos.getX(), pos.getZ())) {
-            if (c.openColumns.size() < 8192) c.openColumns.put(key, false);
+         return true;
+      }
+   }
+
+   static Iterable<VoxelShape> query(Level var0, AABB var1) {
+      if (var0 == null) {
+         return null;
+      } else {
+         Iterable var2 = var0.getBlockCollisions(null, var1);
+         List var3 = CrowdBarrier.envelopes(var0, var1);
+         if (var3.isEmpty()) {
+            return var2;
+         } else {
+            ArrayList var4 = new ArrayList(var3);
+            var2.forEach(var4::add);
+            return var4;
+         }
+      }
+   }
+
+   static boolean clear(Level var0, double var1, double var3, double var5, double var7, double var9) {
+      return corridor(var0, var1, var3, var5, var1, var5, var7, var9);
+   }
+
+   static boolean vertical(Level var0, double var1, double var3, double var5, double var7, double var9, double var11) {
+      if (!loaded(var0, var1, var5, var9)) {
+         return false;
+      } else {
+         Iterable var13 = query(var0, new AABB(var1 - var9, Math.min(var3, var7) + 0.025, var5 - var9, var1 + var9, Math.max(var3, var7) + var11, var5 + var9));
+         return var13 != null && !var13.iterator().hasNext();
+      }
+   }
+
+   static boolean corridor(Level var0, double var1, double var3, double var5, double var7, double var9, double var11, double var13) {
+      if (flat(var0, var1, var3, var5, var7, var9, var11, var13, false)) {
+         return true;
+      } else if (loaded(var0, var1, var5, var11) && loaded(var0, var7, var9, var11)) {
+         Iterable var15 = query(
+            var0,
+            new AABB(
+               Math.min(var1, var7) - var11,
+               var3 + 0.025,
+               Math.min(var5, var9) - var11,
+               Math.max(var1, var7) + var11,
+               var3 + var13,
+               Math.max(var5, var9) + var11
+            )
+         );
+         return var15 != null && !var15.iterator().hasNext();
+      } else {
+         return false;
+      }
+   }
+
+   private static boolean covered(List<AABB> var0, double var1, double var3, double var5, double var7) {
+      ArrayList var9 = new ArrayList();
+      var9.add(var1);
+      var9.add(var5);
+
+      for (AABB var11 : var0) {
+         if (var11.minX > var1 && var11.minX < var5) {
+            var9.add(var11.minX);
+         }
+
+         if (var11.maxX > var1 && var11.maxX < var5) {
+            var9.add(var11.maxX);
+         }
+      }
+
+      Collections.sort(var9);
+
+      for (int var22 = 1; var22 < var9.size(); var22++) {
+         double var23 = (Double)var9.get(var22 - 1);
+         double var13 = (Double)var9.get(var22);
+         if (!(var13 - var23 < 1.0E-9)) {
+            double var15 = (var23 + var13) * 0.5;
+            ArrayList var17 = new ArrayList();
+
+            for (AABB var19 : var0) {
+               if (var19.minX <= var15 && var19.maxX >= var15) {
+                  var17.add(var19);
+               }
+            }
+
+            ((List<AABB>)var17).sort(Comparator.comparingDouble(var0x -> var0x.minZ));
+            double var24 = var3;
+
+            for (AABB var21 : (List<AABB>)var17) {
+               if (!(var21.maxZ <= var24)) {
+                  if (var21.minZ > var24 + 1.0E-8) {
+                     break;
+                  }
+
+                  var24 = Math.max(var24, var21.maxZ);
+               }
+            }
+
+            if (var24 < var7 - 1.0E-8) {
+               return false;
+            }
+         }
+      }
+
+      return true;
+   }
+
+   private static boolean openColumn(Level var0, LevelNavigation.Cache var1, int var2, int var3, int var4, int var5) {
+      LevelNavigation.ColumnKey var6 = new LevelNavigation.ColumnKey(var2, var3, var4, var5);
+      Boolean var7 = var1.openColumns.get(var6);
+      if (var7 != null) {
+         return var7;
+      } else {
+         MutableBlockPos var8 = new MutableBlockPos(var2, var4 - 1, var3);
+         if (!terrainLoaded(var0, var8.getX(), var8.getZ())) {
+            if (var1.openColumns.size() < 8192) {
+               var1.openColumns.put(var6, false);
+            }
+
             return false;
-        }
-        var support = level.getBlockState(pos);
-        boolean safe = support.getFluidState().isEmpty() && !support.getBlock().hasDynamicShape() && support.isCollisionShapeFullBlock(level, pos);
-        for (int y = feet; safe && y <= top; y++) {
-            var state = level.getBlockState(pos.setY(y));
-            safe = state.is(Blocks.AIR) || state.is(Blocks.CAVE_AIR) || state.is(Blocks.VOID_AIR);
-        }
-        if (c.openColumns.size() < 8192) c.openColumns.put(key, safe);
-        return safe;
-    }
+         } else {
+            BlockState var9 = var0.getBlockState(var8);
+            boolean var10 = var9.getFluidState().isEmpty() && !var9.getBlock().hasDynamicShape() && var9.isCollisionShapeFullBlock(var0, var8);
 
-    /** Cheap certificate for the swept footprint on ordinary level ground.
-     * Stairs, fluid, overhangs and dynamic shapes still take the detailed collision path.
-     */
-    private static boolean dryFloor(Level level, double x, double y, double z, double tx, double tz,
-                                    double radius, double height) {
-        int feet = Mth.floor(y);
-        if (feet != y) return false;
-        Cache cache = CACHE.get();
-        cache.sync(level);
-        int west = Mth.floor(Math.min(x, tx) - radius), east = Mth.floor(Math.max(x, tx) + radius);
-        int north = Mth.floor(Math.min(z, tz) - radius), south = Mth.floor(Math.max(z, tz) + radius);
-        int top = Mth.floor(y + height);
-        for (int cx = west - 1; cx <= east + 1; cx++) {
-            for (int cz = north - 1; cz <= south + 1; cz++) {
-                if (!openColumn(level, cache, cx, cz, feet, top)) return false;
+            for (int var11 = var4; var10 && var11 <= var5; var11++) {
+               BlockState var12 = var0.getBlockState(var8.setY(var11));
+               var10 = var12.is(Blocks.AIR) || var12.is(Blocks.CAVE_AIR) || var12.is(Blocks.VOID_AIR);
             }
-        }
-        return true;
-    }
 
-    private static boolean openTile(Level level, Cache c, int x, int z, double y, double radius, double height) {
-        int feet = (int) Math.floor(y);
-        if (y != feet) return false;
-        int margin = (int) Math.ceil(radius) + 1;
-        int top = (int) Math.floor(y + height) + 1;
-        for (int ix = x - margin; ix <= x + margin; ix++) {
-            for (int iz = z - margin; iz <= z + margin; iz++) {
-                if (!openColumn(level, c, ix, iz, feet, top)) return false;
+            if (var1.openColumns.size() < 8192) {
+               var1.openColumns.put(var6, var10);
             }
-        }
-        return true;
-    }
 
-    private static boolean tile(Level level, Cache c, int x, int z, double y, double r, double h, boolean create) {
-        TileKey key = new TileKey(x, z, Double.doubleToLongBits(y), Double.doubleToLongBits(r), Double.doubleToLongBits(h));
-        Boolean known = c.flat.get(key);
-        if (known != null) return known;
-        if (!create) return false;
-        if (openTile(level, c, x, z, y, r, h)) {
-            if (c.flat.size() < 8192) c.flat.put(key, true);
-            return true;
-        }
-        if (!loaded(level, x + .5, z + .5, r + .5)) return false;
-        double lx = x - r, lz = z - r, hx = x + 1 + r, hz = z + 1 + r;
-        Iterable<VoxelShape> body = query(level, new AABB(lx, y + .025, lz, hx, y + h, hz));
-        if (body == null) return false;
-        if (body.iterator().hasNext()) {
-            if (c.flat.size() < 8192) c.flat.put(key, false);
+            return var10;
+         }
+      }
+   }
+
+   private static boolean dryFloor(Level var0, double var1, double var3, double var5, double var7, double var9, double var11, double var13) {
+      int var15 = Mth.floor(var3);
+      if (var15 != var3) {
+         return false;
+      } else {
+         LevelNavigation.Cache var16 = CACHE.get();
+         var16.sync(var0);
+         int var17 = Mth.floor(Math.min(var1, var7) - var11);
+         int var18 = Mth.floor(Math.max(var1, var7) + var11);
+         int var19 = Mth.floor(Math.min(var5, var9) - var11);
+         int var20 = Mth.floor(Math.max(var5, var9) + var11);
+         int var21 = Mth.floor(var3 + var13);
+
+         for (int var22 = var17 - 1; var22 <= var18 + 1; var22++) {
+            for (int var23 = var19 - 1; var23 <= var20 + 1; var23++) {
+               if (!openColumn(var0, var16, var22, var23, var15, var21)) {
+                  return false;
+               }
+            }
+         }
+
+         return true;
+      }
+   }
+
+   private static boolean openTile(Level var0, LevelNavigation.Cache var1, int var2, int var3, double var4, double var6, double var8) {
+      int var10 = (int)Math.floor(var4);
+      if (var4 != var10) {
+         return false;
+      } else {
+         int var11 = (int)Math.ceil(var6) + 1;
+         int var12 = (int)Math.floor(var4 + var8) + 1;
+
+         for (int var13 = var2 - var11; var13 <= var2 + var11; var13++) {
+            for (int var14 = var3 - var11; var14 <= var3 + var11; var14++) {
+               if (!openColumn(var0, var1, var13, var14, var10, var12)) {
+                  return false;
+               }
+            }
+         }
+
+         return true;
+      }
+   }
+
+   private static boolean tile(Level var0, LevelNavigation.Cache var1, int var2, int var3, double var4, double var6, double var8, boolean var10) {
+      LevelNavigation.TileKey var11 = new LevelNavigation.TileKey(
+         var2, var3, Double.doubleToLongBits(var4), Double.doubleToLongBits(var6), Double.doubleToLongBits(var8)
+      );
+      Boolean var12 = var1.flat.get(var11);
+      if (var12 != null) {
+         return var12;
+      } else if (!var10) {
+         return false;
+      } else if (openTile(var0, var1, var2, var3, var4, var6, var8)) {
+         if (var1.flat.size() < 8192) {
+            var1.flat.put(var11, true);
+         }
+
+         return true;
+      } else if (!loaded(var0, var2 + 0.5, var3 + 0.5, var6 + 0.5)) {
+         return false;
+      } else {
+         double var13 = var2 - var6;
+         double var15 = var3 - var6;
+         double var17 = var2 + 1 + var6;
+         double var19 = var3 + 1 + var6;
+         Iterable var21 = query(var0, new AABB(var13, var4 + 0.025, var15, var17, var4 + var8, var19));
+         if (var21 == null) {
             return false;
-        }
-        Iterable<VoxelShape> support = query(level, new AABB(lx, y - .03, lz, hx, y + .001, hz));
-        if (support == null) return false;
-        List<AABB> faces = new ArrayList<>();
-        for (VoxelShape shape : support) {
-            for (AABB b : shape.toAabbs()) {
-                if (Math.abs(b.maxY - y) < 1e-7) faces.add(b);
+         } else if (var21.iterator().hasNext()) {
+            if (var1.flat.size() < 8192) {
+               var1.flat.put(var11, false);
             }
-        }
-        boolean safe = covered(faces, lx, lz, hx, hz);
-        if (c.flat.size() < 8192) c.flat.put(key, safe);
-        return safe;
-    }
 
-    static boolean flat(Level level, double x, double y, double z, double tx, double tz, double r, double h, boolean create) {
-        if (level == null) return false;
-        Cache c = CACHE.get();
-        c.sync(level);
-        int lx = (int) Math.floor(Math.min(x, tx)), hx = (int) Math.floor(Math.max(x, tx));
-        int lz = (int) Math.floor(Math.min(z, tz)), hz = (int) Math.floor(Math.max(z, tz));
-        if (hx - lx > 3 || hz - lz > 3) return false;
-        for (int ix = lx; ix <= hx; ix++) {
-            for (int iz = lz; iz <= hz; iz++) {
-                if (!tile(level, c, ix, iz, y, r, h, create)) return false;
-            }
-        }
-        return true;
-    }
-
-    static boolean isLeavesSupport(Level level, double x, double y, double z, double r) {
-        if (level == null) return false;
-        int by = Mth.floor(y - 0.05);
-        int minX = Mth.floor(x - r), maxX = Mth.floor(x + r);
-        int minZ = Mth.floor(z - r), maxZ = Mth.floor(z + r);
-        var pos = new BlockPos.MutableBlockPos();
-        boolean sawSupport = false;
-        boolean allLeaves = true;
-        for (int bx = minX; bx <= maxX; bx++) {
-            for (int bz = minZ; bz <= maxZ; bz++) {
-                pos.set(bx, by, bz);
-                if (!level.hasChunkAt(pos)) continue;
-                var state = level.getBlockState(pos);
-                if (state.getCollisionShape(level, pos).isEmpty()) continue;
-                sawSupport = true;
-                if (!state.is(BlockTags.LEAVES)) {
-                    allLeaves = false;
-                    break;
-                }
-            }
-            if (!allLeaves) break;
-        }
-        return sawSupport && allLeaves;
-    }
-
-    static double landFloor(Level level, double x, double y, double z, double r, double h, boolean ground, double climb) {
-        if (!ground) return clear(level, x, y, z, r, h) ? y : Double.NaN;
-        if (!loaded(level, x, z, r)) return Double.NaN;
-        if (flat(level, x, y, z, x, z, r, h, false) && !isLeavesSupport(level, x, y, z, r)) return y;
-        double best = Double.NEGATIVE_INFINITY;
-        double drop = Math.max(1.0, climb);
-        AABB probe = new AABB(x - r, y - drop - .05, z - r, x + r, y + climb + .01, z + r);
-        Iterable<VoxelShape> shapes = query(level, probe);
-        if (shapes == null) return Double.NaN;
-        for (VoxelShape shape : shapes) {
-            for (AABB b : shape.toAabbs()) {
-                if (b.maxY <= y + climb + .001 && b.maxY >= y - drop - .001
-                        && b.maxX > x - r && b.minX < x + r && b.maxZ > z - r && b.minZ < z + r) {
-                    best = Math.max(best, b.maxY);
-                }
-            }
-        }
-        return Double.isFinite(best) && !isLeavesSupport(level, x, best, z, r)
-                && clear(level, x, best, z, r, h) ? best : Double.NaN;
-    }
-
-    // Fences extend into the block above their origin. Check both layers across the footprint.
-    // Only initial placement excludes barrier tops. Normal walking retains the actual collision height.
-    private static boolean barrierSupport(Level level, double x, double y, double z, double r) {
-        var pos = new BlockPos.MutableBlockPos();
-        int top = Mth.floor(y - 1e-5);
-        for (int bx = Mth.floor(x-r); bx <= Mth.floor(x+r-1e-6); bx++)
-            for (int bz = Mth.floor(z-r); bz <= Mth.floor(z+r-1e-6); bz++)
-                for (int by = top; by >= top-1; by--) {
-                    var state = level.getBlockState(pos.set(bx, by, bz));
-                    if (!state.is(BlockTags.FENCES) && !state.is(BlockTags.WALLS)
-                            && !(state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock)) continue;
-                    var shape = state.getCollisionShape(level, pos);
-                    if (!shape.isEmpty() && by + shape.max(net.minecraft.core.Direction.Axis.Y) >= y - 1e-5) return true;
-                }
-        return false;
-    }
-
-    static double spawnFloor(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones, Set<String> groundIds,
-                             double x, double y, double z, double r, double h) {
-        return spawnFloor(level, row, zones, groundIds, x, y, z, r, h, y-1, y+1);
-    }
-
-    static double spawnFloor(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones, Set<String> groundIds,
-                             double x, double y, double z, double r, double h, double minY, double maxY) {
-        if (level == null || !loaded(level, x, z, r)) return Double.NaN;
-        double refY = PathBranches.spawnReference(row, x, y, z);
-        if (!Double.isFinite(refY)) return Double.NaN;
-        // Explicit off-layout terrain queries keep their own range.
-        double bottom = Math.max(level.getMinBuildHeight(), row == null ? minY : refY - 1.0);
-        double top = Math.min(level.getMaxBuildHeight() - h, row == null ? maxY : refY + 1.0);
-        if (top < bottom) return Double.NaN;
-        boolean ground = row == null || row.ground || hasGroundFilter(row);
-
-        double surface = CrowdWater.surface(level, x, refY, z);
-        if (surface >= bottom && surface <= top) {
-            double feet = CrowdWater.floatingFeet(level, x, z, surface, h);
-            if (groundAllowed(level, row, groundIds, x, feet, z, r, true)
-                    && clear(level, x, feet, z, r, h)
-                    && (zones == null || !InvertedZones.blocksMovement(zones, row, x, feet, z, r))) {
-                return feet;
-            }
-        }
-
-        if (!ground) {
-            double floor = clear(level, x, refY, z, r, h) && !barrierSupport(level,x,refY,z,r) ? refY : Double.NaN;
-            return Double.isFinite(floor) && (zones == null || !InvertedZones.blocksMovement(zones, row, x, floor, z, r))
-                    ? floor : Double.NaN;
-        }
-
-        Iterable<VoxelShape> blocks = query(level, new AABB(x - r, bottom - .01, z - r, x + r, top + .01, z + r));
-        if (blocks == null) return Double.NaN;
-
-        var heights = new TreeSet<Double>(Comparator.<Double>comparingDouble(v -> Math.abs(v - refY))
-                .thenComparingDouble(v -> v));
-        for (var block : blocks) {
-            for (var box : block.toAabbs()) {
-                if (box.maxY >= bottom && box.maxY <= top
-                        && box.maxX > x - r && box.minX < x + r && box.maxZ > z - r && box.minZ < z + r) {
-                    heights.add(box.maxY);
-                }
-            }
-        }
-        for (double cand : heights) {
-            if (isLeavesSupport(level, x, cand, z, r) || barrierSupport(level, x, cand, z, r)) continue;
-            if (groundAllowed(level, row, groundIds, x, cand, z, r, false)
-                    && clear(level, x, cand, z, r, h)
-                    && (zones == null || !InvertedZones.blocksMovement(zones, row, x, cand, z, r))) {
-                return cand;
-            }
-        }
-
-        // Fallback to refY ± 1 water only if no dry ground matched inside the band
-        for (int wy = Mth.floor(bottom); wy <= Mth.floor(top); wy++) {
-            double w = CrowdWater.surface(level, x, wy + 0.5, z);
-            if (Double.isFinite(w)) {
-                double feet = CrowdWater.floatingFeet(level, x, z, w, h);
-                if (w >= bottom && w <= top
-                        && groundAllowed(level, row, groundIds, x, feet, z, r, true)
-                        && clear(level, x, feet, z, r, h)
-                        && (zones == null || !InvertedZones.blocksMovement(zones, row, x, feet, z, r))) {
-                    return feet;
-                }
-            }
-        }
-        return Double.NaN;
-    }
-
-    private static boolean releaseDoor(Level level, CrowdData.Emitter row, double[] pos, boolean[] flags,
-                                       double radius, double height, boolean ground) {
-        var safe = CrowdDoors.release(level,row,pos[0],pos[1],pos[2],radius,height,ground,flags[1]);
-        if (safe == null) return false;
-        pos[0] = safe.x;
-        pos[2] = safe.z;
-        pos[3] = 0;
-        flags[0] = flags[2] = false;
-        return true;
-    }
-
-    /**
-     * Exact CrowdNavigation.settle gravity / water / block-escape validation.
-     * posAndFallSpeed = [x, y, z, fallSpeed] (mutated), stateFlags = [falling, floating, hidden] (mutated).
-     * Returns true when grounded/buoyant and ready for horizontal stepping this tick.
-     */
-    static boolean settle(Level level, CrowdData.Emitter row, double[] posAndFallSpeed, boolean[] stateFlags,
-                          double radius, double height, double climb, boolean ground, double dt) {
-        if (level == null) return false;
-        ground |= hasGroundFilter(row);
-        double x = posAndFallSpeed[0];
-        double y = posAndFallSpeed[1];
-        double z = posAndFallSpeed[2];
-        double fallSpeed = posAndFallSpeed[3];
-
-        if (ground && dryFloor(level, x, y, z, x, z, radius, height)) {
-            stateFlags[0] = stateFlags[1] = stateFlags[2] = false;
-            posAndFallSpeed[3] = 0;
-            return true;
-        }
-
-        double water = CrowdWater.surface(level, x, y, z);
-        boolean floating = Double.isFinite(water);
-        stateFlags[1] = floating;
-        if (floating) {
-            stateFlags[0] = false;
-            posAndFallSpeed[3] = 0.0;
-            double feet = CrowdWater.floatingFeet(level, x, z, water, height);
-            if (!clear(level, x, y, z, radius, height)) {
-                if (releaseDoor(level,row,posAndFallSpeed,stateFlags,radius,height,ground)) return false;
-                stateFlags[2] = true;
-                return false;
-            }
-            stateFlags[2] = false;
-            if (Math.abs(feet - y) < .001) return true;
-            double nextY = y + ForgeJdk.clamp(feet - y, -CrowdWater.RISE_SPEED * dt, CrowdWater.RISE_SPEED * dt);
-            if (!vertical(level, x, y, z, nextY, radius, height)) return false;
-            posAndFallSpeed[1] = nextY;
             return false;
-        }
-
-        if (!ground) {
-            stateFlags[2] = !clear(level, x, y, z, radius, height);
-            if (stateFlags[2] && releaseDoor(level,row,posAndFallSpeed,stateFlags,radius,height,false)) return false;
-            stateFlags[0] = false;
-            posAndFallSpeed[3] = 0.0;
-            return !stateFlags[2];
-        }
-
-        if (flat(level, x, y, z, x, z, radius, height, true)) {
-            stateFlags[2] = false;
-            stateFlags[0] = false;
-            posAndFallSpeed[3] = 0.0;
-            return true;
-        }
-
-        if (!loaded(level, x, z, radius)) return false;
-
-        double velocity = Math.min(12.0, fallSpeed + 9.8 * dt);
-        double drop = Math.min(1.8, Math.max(.04, velocity * dt));
-        Iterable<VoxelShape> shapes = query(level, new AABB(x - radius, y - drop - .03, z - radius, x + radius, y + height, z + radius));
-        if (shapes == null) return false;
-
-        double support = Double.NEGATIVE_INFINITY;
-        double escape = y;
-        boolean blocked = false;
-        for (VoxelShape shape : shapes) {
-            for (AABB box : shape.toAabbs()) {
-                // Match LandSweep.clear: roundoff at wall contact is not a buried actor.
-                if (box.maxX <= x - radius + 1e-7 || box.minX >= x + radius - 1e-7
-                        || box.maxZ <= z - radius + 1e-7 || box.minZ >= z + radius - 1e-7) {
-                    continue;
-                }
-                if (box.maxY > y + .025 && box.minY < y + height - .001) {
-                    blocked = true;
-                    escape = Math.max(escape, box.maxY);
-                }
-                if (box.maxY <= y + .025 && box.maxY >= y - drop - .001) {
-                    support = Math.max(support, box.maxY);
-                }
-            }
-        }
-
-        if (blocked) {
-            if (releaseDoor(level,row,posAndFallSpeed,stateFlags,radius,height,ground)) return false;
-            if (escape > y && escape <= y + climb + .001 && clear(level, x, escape, z, radius, height)) {
-                posAndFallSpeed[1] = escape;
-                stateFlags[2] = false;
-                stateFlags[0] = false;
-                posAndFallSpeed[3] = 0.0;
-                return true;
-            }
-            stateFlags[2] = true;
-            stateFlags[0] = false;
-            posAndFallSpeed[3] = 0.0;
-            return false;
-        }
-
-        stateFlags[2] = false;
-        if (Double.isFinite(support) && Math.abs(support - y) < .026) {
-            posAndFallSpeed[1] = support;
-            stateFlags[0] = false;
-            posAndFallSpeed[3] = 0.0;
-            return true;
-        }
-
-        double destination = Double.isFinite(support) ? support : y - drop;
-        if (!Double.isFinite(destination) || destination >= y - .001) return false;
-        // Guard against falling below bedrock/void in unloaded/empty columns
-        if (destination < level.getMinBuildHeight()) {
-            stateFlags[0] = false;
-            posAndFallSpeed[3] = 0.0;
-            return false;
-        }
-        posAndFallSpeed[1] = destination;
-        posAndFallSpeed[3] = Double.isFinite(support) ? 0.0 : velocity;
-        stateFlags[0] = !Double.isFinite(support);
-        return false;
-    }
-
-    private record LandSweep(List<AABB> boxes, double radius, double height) {
-        static LandSweep load(Level level, double x, double y, double z, double tx, double tz,
-                              double radius, double height, double climb, int steps) {
-            double minX = Math.min(x, tx) - radius, minZ = Math.min(z, tz) - radius;
-            double maxX = Math.max(x, tx) + radius, maxZ = Math.max(z, tz) + radius;
-            if (!loaded(level, minX, minZ, maxX, maxZ)) return null;
-            double minY = y - steps * Math.max(1.0, climb) - .05, maxY = y + steps * climb + height;
-            // Multiple slide angles and A* edges often test the same few blocks in a tick.
-            // Cache geometry, not the clearance verdict: every substep still tests its exact swept footprint.
-            var bounds = new SweepBounds(Mth.floor(minX), Mth.floor(minY), Mth.floor(minZ),
-                    Mth.ceil(maxX), Mth.ceil(maxY), Mth.ceil(maxZ));
-            Cache cache = CACHE.get();
-            cache.sync(level);
-            List<AABB> boxes = cache.sweeps.get(bounds);
-            if (boxes != null) return new LandSweep(boxes, radius, height);
-            Iterable<VoxelShape> shapes = query(level, new AABB(bounds.x0, bounds.y0, bounds.z0, bounds.x1, bounds.y1, bounds.z1));
-            if (shapes == null) return null;
-            boxes = new ArrayList<>();
-            for (VoxelShape shape : shapes) boxes.addAll(shape.toAabbs());
-            if (cache.sweeps.size() < 512) cache.sweeps.put(bounds, boxes);
-            return new LandSweep(boxes, radius, height);
-        }
-
-        double floor(double x, double y, double z, double climb) {
-            double low = y - Math.max(1.0, climb) - .001, high = y + climb + .001;
-            double top = Double.NEGATIVE_INFINITY;
-            for (AABB box : boxes) {
-                if (box.maxY >= low && box.maxY <= high && box.maxY > top
-                        && box.maxX > x - radius && box.minX < x + radius
-                        && box.maxZ > z - radius && box.minZ < z + radius) {
-                    top = box.maxY;
-                }
-            }
-            return top;
-        }
-
-        boolean clear(double x, double z, double tx, double tz, double bottom, double top) {
-            for (AABB box : boxes) {
-                if (box.maxY <= bottom + .025 || box.minY >= top + height) continue;
-                double minX = box.minX - radius + 1e-7, maxX = box.maxX + radius - 1e-7;
-                double minZ = box.minZ - radius + 1e-7, maxZ = box.maxZ + radius - 1e-7;
-                if (PlannerDashes.clip(x, z, tx, tz, minX, minZ, maxX, maxZ) != null) return false;
-            }
-            return true;
-        }
-    }
-
-    static double traceOpeningDoors(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones,
-                                    Set<String> groundIds,
-                                    double x, double y, double z, double tx, double tz,
-                                    double r, double h, boolean ground, boolean freeRoute, boolean avoiding) {
-        double result = trace(level, row, zones, groundIds, x, y, z, tx, tz, r, h, ground, freeRoute, avoiding);
-        if (!Double.isFinite(result) && level instanceof ServerLevel sl
-                && !Double.isFinite(CrowdWater.surface(level, x, y, z))) {
-            BlockPos door = CrowdDoors.openableClosedInPath(level, x, y, z, r, h, tx, tz);
-            if (door != null && CrowdDoors.tryOpenServer(sl, sl.getGameTime(), door)) {
-                invalidateCaches();
-                result = trace(level, row, zones, groundIds, x, y, z, tx, tz, r, h, ground, freeRoute, avoiding);
-            }
-        }
-        return result;
-    }
-
-    static double trace(Level level, CrowdData.Emitter row, List<InvertedZones.Zone> zones, Set<String> groundIds,
-                        double x, double y, double z, double tx, double tz,
-                        double r, double h, boolean ground, boolean freeRoute, boolean avoiding) {
-        if (level == null) return Double.NaN;
-        ground |= hasGroundFilter(row);
-        if (zones != null && InvertedZones.blocksStep(zones, row, x, y, z, tx, tz, r)) return Double.NaN;
-        int steps = Math.max(1, (int) Math.ceil(Math.hypot(tx - x, tz - z) / .10));
-        if (steps > 24) return Double.NaN;
-        double ox = x, oz = z;
-        boolean certified = ground && dryFloor(level, x, y, z, tx, tz, r, h);
-        double water = certified ? Double.NaN : CrowdWater.surface(level, x, y, z);
-        if (ground && (certified || !Double.isFinite(water) && !Double.isFinite(CrowdWater.surface(level, tx, y, tz)))
-                && (row == null || freeRoute || PathBranches.travelSegment(row, x, z, tx, tz, r, avoiding))
-                && (certified || flat(level, x, y, z, tx, tz, r, h, true))) {
-            if (hasGroundFilter(row)) {
-                for (int i = 1; i <= steps; i++) {
-                    double fraction = (double) i / steps;
-                    if (!groundAllowed(level, row, groundIds, x + (tx - x) * fraction, y, z + (tz - z) * fraction, r, false)) {
-                        return Double.NaN;
-                    }
-                }
-            }
-            return y;
-        }
-        double climb = DiffuserData.climb(row);
-        LandSweep land = null;
-        for (int i = 1; i <= steps; i++) {
-            double nx = ox + (tx - ox) * i / steps, nz = oz + (tz - oz) * i / steps;
-            if (row != null && !freeRoute && !PathBranches.travelSegment(row, x, z, nx, nz, r, avoiding)) {
-                return Double.NaN;
-            }
-            double nextWater = CrowdWater.surface(level, nx, y, nz);
-            boolean dry = ground && !Double.isFinite(water) && !Double.isFinite(nextWater);
-            double ny;
-            if (dry) {
-                if (land == null) land = LandSweep.load(level, x, y, z, tx, tz, r, h, climb, steps - i + 1);
-                if (land == null) return Double.NaN;
-                ny = land.floor(nx, y, nz, climb);
-                if (!Double.isFinite(ny)) return Double.NaN;
-                double horizontalY = Math.max(y, ny);
-                if (!land.clear(x, z, nx, nz, horizontalY, horizontalY)) return Double.NaN;
-                if (ny > y && !land.clear(x, z, x, z, y, ny)
-                        || ny < y && !land.clear(nx, nz, nx, nz, ny, y)) {
-                    return Double.NaN;
-                }
-            } else if (Double.isFinite(nextWater)) {
-                ny = CrowdWater.floatingFeet(level, nx, nz, nextWater, h);
-                if (!clear(level, nx, ny, nz, r, h)) return Double.NaN;
+         } else {
+            Iterable var22 = query(var0, new AABB(var13, var4 - 0.03, var15, var17, var4 + 0.001, var19));
+            if (var22 == null) {
+               return false;
             } else {
-                double reference = Double.isFinite(water) ? Math.max(y, water) : y;
-                ny = landFloor(level, nx, reference, nz, r, h, ground, climb);
-                if (!Double.isFinite(ny)) return Double.NaN;
+               ArrayList var23 = new ArrayList();
+
+               for (VoxelShape var25 : (Iterable<VoxelShape>)var22) {
+                  for (AABB var27 : var25.toAabbs()) {
+                     if (Math.abs(var27.maxY - var4) < 1.0E-7) {
+                        var23.add(var27);
+                     }
+                  }
+               }
+
+               boolean var28 = covered(var23, var13, var15, var17, var19);
+               if (var1.flat.size() < 8192) {
+                  var1.flat.put(var11, var28);
+               }
+
+               return var28;
             }
-            if (!dry) land = null;
-            if (!groundAllowed(level, row, groundIds, nx, ny, nz, r, Double.isFinite(nextWater))) return Double.NaN;
-            if (Math.abs(ny - y) > 1e-6) {
-                if (!dry && (!vertical(level, ny > y ? x : nx, y, ny > y ? z : nz, ny, r, h)
-                        || !corridor(level, x, Math.max(y, ny), z, nx, nz, r, h))) {
-                    return Double.NaN;
-                }
+         }
+      }
+   }
+
+   static boolean flat(Level var0, double var1, double var3, double var5, double var7, double var9, double var11, double var13, boolean var15) {
+      if (var0 == null) {
+         return false;
+      } else {
+         LevelNavigation.Cache var16 = CACHE.get();
+         var16.sync(var0);
+         int var17 = (int)Math.floor(Math.min(var1, var7));
+         int var18 = (int)Math.floor(Math.max(var1, var7));
+         int var19 = (int)Math.floor(Math.min(var5, var9));
+         int var20 = (int)Math.floor(Math.max(var5, var9));
+         if (var18 - var17 <= 3 && var20 - var19 <= 3) {
+            for (int var21 = var17; var21 <= var18; var21++) {
+               for (int var22 = var19; var22 <= var20; var22++) {
+                  if (!tile(var0, var16, var21, var22, var3, var11, var13, var15)) {
+                     return false;
+                  }
+               }
             }
-            x = nx;
-            y = ny;
-            z = nz;
-            water = nextWater;
-        }
-        return y;
-    }
+
+            return true;
+         } else {
+            return false;
+         }
+      }
+   }
+
+   static boolean isLeavesSupport(Level var0, double var1, double var3, double var5, double var7) {
+      if (var0 == null) {
+         return false;
+      } else {
+         int var9 = Mth.floor(var3 - 0.05);
+         int var10 = Mth.floor(var1 - var7);
+         int var11 = Mth.floor(var1 + var7);
+         int var12 = Mth.floor(var5 - var7);
+         int var13 = Mth.floor(var5 + var7);
+         MutableBlockPos var14 = new MutableBlockPos();
+         boolean var15 = false;
+         boolean var16 = true;
+
+         for (int var17 = var10; var17 <= var11; var17++) {
+            for (int var18 = var12; var18 <= var13; var18++) {
+               var14.set(var17, var9, var18);
+               if (var0.hasChunkAt(var14)) {
+                  BlockState var19 = var0.getBlockState(var14);
+                  if (!var19.getCollisionShape(var0, var14).isEmpty()) {
+                     var15 = true;
+                     if (!var19.is(BlockTags.LEAVES)) {
+                        var16 = false;
+                        break;
+                     }
+                  }
+               }
+            }
+
+            if (!var16) {
+               break;
+            }
+         }
+
+         return var15 && var16;
+      }
+   }
+
+   static double landFloor(Level var0, double var1, double var3, double var5, double var7, double var9, boolean var11, double var12) {
+      if (!var11) {
+         return clear(var0, var1, var3, var5, var7, var9) ? var3 : Double.NaN;
+      } else if (!loaded(var0, var1, var5, var7)) {
+         return Double.NaN;
+      } else if (flat(var0, var1, var3, var5, var1, var5, var7, var9, false) && !isLeavesSupport(var0, var1, var3, var5, var7)) {
+         return var3;
+      } else {
+         double var14 = Double.NEGATIVE_INFINITY;
+         double var16 = Math.max(1.0, var12);
+         AABB var18 = new AABB(var1 - var7, var3 - var16 - 0.05, var5 - var7, var1 + var7, var3 + var12 + 0.01, var5 + var7);
+         Iterable var19 = query(var0, var18);
+         if (var19 == null) {
+            return Double.NaN;
+         } else {
+            for (VoxelShape var21 : (Iterable<VoxelShape>)var19) {
+               for (AABB var23 : var21.toAabbs()) {
+                  if (var23.maxY <= var3 + var12 + 0.001
+                     && var23.maxY >= var3 - var16 - 0.001
+                     && var23.maxX > var1 - var7
+                     && var23.minX < var1 + var7
+                     && var23.maxZ > var5 - var7
+                     && var23.minZ < var5 + var7) {
+                     var14 = Math.max(var14, var23.maxY);
+                  }
+               }
+            }
+
+            return Double.isFinite(var14) && !isLeavesSupport(var0, var1, var14, var5, var7) && clear(var0, var1, var14, var5, var7, var9) ? var14 : Double.NaN;
+         }
+      }
+   }
+
+   private static boolean barrierSupport(Level var0, double var1, double var3, double var5, double var7) {
+      MutableBlockPos var9 = new MutableBlockPos();
+      int var10 = Mth.floor(var3 - 1.0E-5);
+
+      for (int var11 = Mth.floor(var1 - var7); var11 <= Mth.floor(var1 + var7 - 1.0E-6); var11++) {
+         for (int var12 = Mth.floor(var5 - var7); var12 <= Mth.floor(var5 + var7 - 1.0E-6); var12++) {
+            for (int var13 = var10; var13 >= var10 - 1; var13--) {
+               BlockState var14 = var0.getBlockState(var9.set(var11, var13, var12));
+               if (var14.is(BlockTags.FENCES) || var14.is(BlockTags.WALLS) || var14.getBlock() instanceof FenceGateBlock) {
+                  VoxelShape var15 = var14.getCollisionShape(var0, var9);
+                  if (!var15.isEmpty() && var13 + var15.max(Axis.Y) >= var3 - 1.0E-5) {
+                     return true;
+                  }
+               }
+            }
+         }
+      }
+
+      return false;
+   }
+
+   static double spawnFloor(
+      Level var0, CrowdData.Emitter var1, List<InvertedZones.Zone> var2, Set<String> var3, double var4, double var6, double var8, double var10, double var12
+   ) {
+      return spawnFloor(var0, var1, var2, var3, var4, var6, var8, var10, var12, var6 - 1.0, var6 + 1.0);
+   }
+
+   private static boolean hasCenterSupport(double var0, double var2, double var4, double var6, Iterable<VoxelShape> var8) {
+      double var9 = Math.min(0.1, Math.max(0.05, var6 * 0.35));
+
+      for (VoxelShape var12 : var8) {
+         for (AABB var14 : var12.toAabbs()) {
+            if (Math.abs(var14.maxY - var2) <= 0.03
+               && var14.maxX > var0 - var9
+               && var14.minX < var0 + var9
+               && var14.maxZ > var4 - var9
+               && var14.minZ < var4 + var9) {
+               return true;
+            }
+         }
+      }
+
+      return false;
+   }
+
+   static double findGroundDown(
+      Level var0, CrowdData.Emitter var1, Set<String> var2, double var3, double var5, double var7, double var9, double var11, int var13
+   ) {
+      if (var0 != null && loaded(var0, var3, var7, var9) && Double.isFinite(var5)) {
+         double var14 = Math.min(var0.getMaxBuildHeight() - var11, var5 + 2.0);
+         double var16 = Math.max((double)var0.getMinBuildHeight(), var5 - Math.max(2, var13));
+         if (var14 < var16) {
+            return Double.NaN;
+         } else {
+            Iterable var18 = query(var0, new AABB(var3 - var9, var16 - 0.05, var7 - var9, var3 + var9, var14 + 0.05, var7 + var9));
+            if (var18 == null) {
+               return Double.NaN;
+            } else {
+               TreeSet<Double> var19 = new TreeSet<>(Comparator.<Double>comparingDouble(var2x -> Math.abs(var2x - var5)).thenComparing(Comparator.reverseOrder()));
+
+               for (VoxelShape var21 : (Iterable<VoxelShape>)var18) {
+                  for (AABB var23 : var21.toAabbs()) {
+                     if (var23.maxY >= var16
+                        && var23.maxY <= var14
+                        && var23.maxX > var3 - var9
+                        && var23.minX < var3 + var9
+                        && var23.maxZ > var7 - var9
+                        && var23.minZ < var7 + var9) {
+                        var19.add(var23.maxY);
+                     }
+                  }
+               }
+
+               for (double var26 : var19) {
+                  if (hasCenterSupport(var3, var26, var7, var9, var18)
+                     && !isLeavesSupport(var0, var3, var26, var7, var9)
+                     && !barrierSupport(var0, var3, var26, var7, var9)
+                     && groundAllowed(var0, var1, var2, var3, var26, var7, var9, false)
+                     && clear(var0, var3, var26, var7, var9, var11)) {
+                     return var26;
+                  }
+               }
+
+               double var25 = CrowdWater.surface(var0, var3, var5, var7);
+               if (Double.isFinite(var25) && var25 >= var16 && var25 <= var14) {
+                  double var27 = CrowdWater.floatingFeet(var0, var3, var7, var25, var11);
+                  if (groundAllowed(var0, var1, var2, var3, var27, var7, var9, true) && clear(var0, var3, var27, var7, var9, var11)) {
+                     return var27;
+                  }
+               }
+
+               return Double.NaN;
+            }
+         }
+      } else {
+         return Double.NaN;
+      }
+   }
+
+   static double spawnFloor(
+      Level var0,
+      CrowdData.Emitter var1,
+      List<InvertedZones.Zone> var2,
+      Set<String> var3,
+      double var4,
+      double var6,
+      double var8,
+      double var10,
+      double var12,
+      double var14,
+      double var16
+   ) {
+      if (var0 != null && loaded(var0, var4, var8, var10)) {
+         double var18 = PathBranches.spawnReference(var1, var4, var6, var8);
+         if (!Double.isFinite(var18)) {
+            return Double.NaN;
+         } else {
+            boolean var20 = var1 != null && InfoPoints.isSpawn(var1);
+            double var21 = Math.max((double)var0.getMinBuildHeight(), var1 == null ? var14 : var18 - (var20 ? 6.0 : 1.0));
+            double var23 = Math.min(var0.getMaxBuildHeight() - var12, var1 == null ? var16 : var18 + (var20 ? 4.0 : 1.0));
+            if (var23 < var21) {
+               return Double.NaN;
+            } else {
+               boolean var25 = var1 == null || var1.ground || hasGroundFilter(var1) || var20;
+               double var26 = CrowdWater.surface(var0, var4, var18, var8);
+               if (var26 >= var21 && var26 <= var23) {
+                  double var28 = CrowdWater.floatingFeet(var0, var4, var8, var26, var12);
+                  if (groundAllowed(var0, var1, var3, var4, var28, var8, var10, true)
+                     && clear(var0, var4, var28, var8, var10, var12)
+                     && (var2 == null || !InvertedZones.blocksMovement(var2, var1, var4, var28, var8, var10))) {
+                     return var28;
+                  }
+               }
+
+               if (!var25) {
+                  double var36 = clear(var0, var4, var18, var8, var10, var12) && !barrierSupport(var0, var4, var18, var8, var10) ? var18 : Double.NaN;
+                  return !Double.isFinite(var36) || var2 != null && InvertedZones.blocksMovement(var2, var1, var4, var36, var8, var10) ? Double.NaN : var36;
+               } else {
+                  Iterable var35 = query(var0, new AABB(var4 - var10, var21 - 0.01, var8 - var10, var4 + var10, var23 + 0.01, var8 + var10));
+                  if (var35 == null) {
+                     return Double.NaN;
+                  } else {
+                     TreeSet<Double> var29 = new TreeSet<>(Comparator.<Double>comparingDouble(var2x -> Math.abs(var2x - var18)).thenComparingDouble(var0x -> var0x));
+
+                     for (VoxelShape var31 : (Iterable<VoxelShape>)var35) {
+                        for (AABB var33 : var31.toAabbs()) {
+                           if (var33.maxY >= var21
+                              && var33.maxY <= var23
+                              && var33.maxX > var4 - var10
+                              && var33.minX < var4 + var10
+                              && var33.maxZ > var8 - var10
+                              && var33.minZ < var8 + var10) {
+                              var29.add(var33.maxY);
+                           }
+                        }
+                     }
+
+                     for (double var39 : var29) {
+                        if (hasCenterSupport(var4, var39, var8, var10, var35)
+                           && !isLeavesSupport(var0, var4, var39, var8, var10)
+                           && !barrierSupport(var0, var4, var39, var8, var10)
+                           && groundAllowed(var0, var1, var3, var4, var39, var8, var10, false)
+                           && clear(var0, var4, var39, var8, var10, var12)
+                           && (var2 == null || !InvertedZones.blocksMovement(var2, var1, var4, var39, var8, var10))) {
+                           return var39;
+                        }
+                     }
+
+                     for (int var38 = Mth.floor(var21); var38 <= Mth.floor(var23); var38++) {
+                        double var40 = CrowdWater.surface(var0, var4, var38 + 0.5, var8);
+                        if (Double.isFinite(var40)) {
+                           double var41 = CrowdWater.floatingFeet(var0, var4, var8, var40, var12);
+                           if (var40 >= var21
+                              && var40 <= var23
+                              && groundAllowed(var0, var1, var3, var4, var41, var8, var10, true)
+                              && clear(var0, var4, var41, var8, var10, var12)
+                              && (var2 == null || !InvertedZones.blocksMovement(var2, var1, var4, var41, var8, var10))) {
+                              return var41;
+                           }
+                        }
+                     }
+
+                     return Double.NaN;
+                  }
+               }
+            }
+         }
+      } else {
+         return Double.NaN;
+      }
+   }
+
+   private static boolean releaseDoor(Level var0, CrowdData.Emitter var1, double[] var2, boolean[] var3, double var4, double var6, boolean var8) {
+      Vec3 var9 = CrowdDoors.release(var0, var1, var2[0], var2[1], var2[2], var4, var6, var8, var3[1]);
+      if (var9 == null) {
+         return false;
+      } else {
+         var2[0] = var9.x;
+         var2[2] = var9.z;
+         var2[3] = 0.0;
+         var3[0] = var3[2] = false;
+         return true;
+      }
+   }
+
+   static boolean settle(Level var0, CrowdData.Emitter var1, double[] var2, boolean[] var3, double var4, double var6, double var8, boolean var10, double var11) {
+      if (var0 == null) {
+         return false;
+      } else {
+         var10 |= hasGroundFilter(var1);
+         double var13 = var2[0];
+         double var15 = var2[1];
+         double var17 = var2[2];
+         double var19 = var2[3];
+         if (var10 && dryFloor(var0, var13, var15, var17, var13, var17, var4, var6)) {
+            var3[0] = var3[1] = var3[2] = false;
+            var2[3] = 0.0;
+            return true;
+         } else {
+            double var21 = CrowdWater.surface(var0, var13, var15, var17);
+            boolean var23 = Double.isFinite(var21);
+            var3[1] = var23;
+            if (var23) {
+               var3[0] = false;
+               var2[3] = 0.0;
+               double var39 = CrowdWater.floatingFeet(var0, var13, var17, var21, var6);
+               if (!clear(var0, var13, var15, var17, var4, var6)) {
+                  if (releaseDoor(var0, var1, var2, var3, var4, var6, var10)) {
+                     return false;
+                  } else {
+                     var3[2] = true;
+                     return false;
+                  }
+               } else {
+                  var3[2] = false;
+                  if (Math.abs(var39 - var15) < 0.001) {
+                     return true;
+                  } else {
+                     double var40 = var15 + Compat1201.clamp(var39 - var15, -2.4 * var11, 2.4 * var11);
+                     if (!vertical(var0, var13, var15, var17, var40, var4, var6)) {
+                        return false;
+                     } else {
+                        var2[1] = var40;
+                        return false;
+                     }
+                  }
+               }
+            } else if (!var10) {
+               var3[2] = !clear(var0, var13, var15, var17, var4, var6);
+               if (var3[2] && releaseDoor(var0, var1, var2, var3, var4, var6, false)) {
+                  return false;
+               } else {
+                  var3[0] = false;
+                  var2[3] = 0.0;
+                  return !var3[2];
+               }
+            } else if (flat(var0, var13, var15, var17, var13, var17, var4, var6, true)) {
+               var3[2] = false;
+               var3[0] = false;
+               var2[3] = 0.0;
+               return true;
+            } else if (!loaded(var0, var13, var17, var4)) {
+               return false;
+            } else {
+               double var24 = Math.min(12.0, var19 + 9.8 * var11);
+               double var26 = Math.min(1.8, Math.max(0.04, var24 * var11));
+               Iterable var28 = query(var0, new AABB(var13 - var4, var15 - var26 - 0.03, var17 - var4, var13 + var4, var15 + var6, var17 + var4));
+               if (var28 == null) {
+                  return false;
+               } else {
+                  double var29 = Double.NEGATIVE_INFINITY;
+                  double var31 = var15;
+                  boolean var33 = false;
+
+                  for (VoxelShape var35 : (Iterable<VoxelShape>)var28) {
+                     for (AABB var37 : var35.toAabbs()) {
+                        if (!(var37.maxX <= var13 - var4 + 1.0E-7)
+                           && !(var37.minX >= var13 + var4 - 1.0E-7)
+                           && !(var37.maxZ <= var17 - var4 + 1.0E-7)
+                           && !(var37.minZ >= var17 + var4 - 1.0E-7)) {
+                           if (var37.maxY > var15 + 0.025 && var37.minY < var15 + var6 - 0.001) {
+                              var33 = true;
+                              var31 = Math.max(var31, var37.maxY);
+                           }
+
+                           if (var37.maxY <= var15 + 0.025 && var37.maxY >= var15 - var26 - 0.001) {
+                              var29 = Math.max(var29, var37.maxY);
+                           }
+                        }
+                     }
+                  }
+
+                  if (!var33) {
+                     var3[2] = false;
+                     if (Double.isFinite(var29) && Math.abs(var29 - var15) < 0.026) {
+                        var2[1] = var29;
+                        var3[0] = false;
+                        var2[3] = 0.0;
+                        return true;
+                     } else {
+                        double var41 = Double.isFinite(var29) ? var29 : var15 - var26;
+                        if (!Double.isFinite(var41) || var41 >= var15 - 0.001) {
+                           return false;
+                        } else if (var41 < var0.getMinBuildHeight()) {
+                           var3[0] = false;
+                           var2[3] = 0.0;
+                           return false;
+                        } else {
+                           var2[1] = var41;
+                           var2[3] = Double.isFinite(var29) ? 0.0 : var24;
+                           var3[0] = !Double.isFinite(var29);
+                           return false;
+                        }
+                     }
+                  } else if (releaseDoor(var0, var1, var2, var3, var4, var6, var10)) {
+                     return false;
+                  } else if (var31 > var15 && var31 <= var15 + var8 + 0.001 && clear(var0, var13, var31, var17, var4, var6)) {
+                     var2[1] = var31;
+                     var3[2] = false;
+                     var3[0] = false;
+                     var2[3] = 0.0;
+                     return true;
+                  } else {
+                     var3[2] = true;
+                     var3[0] = false;
+                     var2[3] = 0.0;
+                     return false;
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   static double traceOpeningDoors(
+      Level var0,
+      CrowdData.Emitter var1,
+      List<InvertedZones.Zone> var2,
+      Set<String> var3,
+      double var4,
+      double var6,
+      double var8,
+      double var10,
+      double var12,
+      double var14,
+      double var16,
+      boolean var18,
+      boolean var19,
+      boolean var20
+   ) {
+      double var21 = trace(var0, var1, var2, var3, var4, var6, var8, var10, var12, var14, var16, var18, var19, var20);
+      if (!Double.isFinite(var21) && var0 instanceof ServerLevel var23 && !Double.isFinite(CrowdWater.surface(var0, var4, var6, var8))) {
+         BlockPos var24 = CrowdDoors.openableClosedInPath(var0, var4, var6, var8, var14, var16, var10, var12);
+         if (var24 != null && CrowdDoors.tryOpenServer(var23, var23.getGameTime(), var24)) {
+            invalidateCaches();
+            var21 = trace(var0, var1, var2, var3, var4, var6, var8, var10, var12, var14, var16, var18, var19, var20);
+         }
+      }
+
+      return var21;
+   }
+
+   static double trace(
+      Level var0,
+      CrowdData.Emitter var1,
+      List<InvertedZones.Zone> var2,
+      Set<String> var3,
+      double var4,
+      double var6,
+      double var8,
+      double var10,
+      double var12,
+      double var14,
+      double var16,
+      boolean var18,
+      boolean var19,
+      boolean var20
+   ) {
+      if (var0 == null) {
+         return Double.NaN;
+      } else {
+         var18 |= hasGroundFilter(var1);
+         if (var2 != null && InvertedZones.blocksStep(var2, var1, var4, var6, var8, var10, var12, var14)) {
+            return Double.NaN;
+         } else {
+            int var21 = Math.max(1, (int)Math.ceil(Math.hypot(var10 - var4, var12 - var8) / 0.1));
+            if (var21 > 24) {
+               return Double.NaN;
+            } else {
+               double var22 = var4;
+               double var24 = var8;
+               boolean var26 = var18 && dryFloor(var0, var4, var6, var8, var10, var12, var14, var16);
+               double var27 = var26 ? Double.NaN : CrowdWater.surface(var0, var4, var6, var8);
+               if (!var18
+                  || !var26 && (Double.isFinite(var27) || Double.isFinite(CrowdWater.surface(var0, var10, var6, var12)))
+                  || var1 != null && !var19 && !PathBranches.travelSegment(var1, var4, var8, var10, var12, var14, var20)
+                  || !var26 && !flat(var0, var4, var6, var8, var10, var12, var14, var16, true)) {
+                  double var45 = DiffuserData.climb(var1);
+                  LevelNavigation.LandSweep var31 = null;
+
+                  for (int var32 = 1; var32 <= var21; var32++) {
+                     double var33 = var22 + (var10 - var22) * var32 / var21;
+                     double var35 = var24 + (var12 - var24) * var32 / var21;
+                     if (var1 != null && !var19 && !PathBranches.travelSegment(var1, var4, var8, var33, var35, var14, var20)) {
+                        return Double.NaN;
+                     }
+
+                     double var37 = CrowdWater.surface(var0, var33, var6, var35);
+                     boolean var39 = var18 && !Double.isFinite(var27) && !Double.isFinite(var37);
+                     double var40;
+                     if (var39) {
+                        if (var31 == null) {
+                           var31 = LevelNavigation.LandSweep.load(var0, var4, var6, var8, var10, var12, var14, var16, var45, var21 - var32 + 1);
+                        }
+
+                        if (var31 == null) {
+                           return Double.NaN;
+                        }
+
+                        var40 = var31.floor(var33, var6, var35, var45);
+                        if (!Double.isFinite(var40)) {
+                           return Double.NaN;
+                        }
+
+                        double var42 = Math.max(var6, var40);
+                        if (!var31.clear(var4, var8, var33, var35, var42, var42)) {
+                           return Double.NaN;
+                        }
+
+                        if (var40 > var6 && !var31.clear(var4, var8, var4, var8, var6, var40)
+                           || var40 < var6 && !var31.clear(var33, var35, var33, var35, var40, var6)) {
+                           return Double.NaN;
+                        }
+                     } else if (Double.isFinite(var37)) {
+                        var40 = CrowdWater.floatingFeet(var0, var33, var35, var37, var16);
+                        if (!clear(var0, var33, var40, var35, var14, var16)) {
+                           return Double.NaN;
+                        }
+                     } else {
+                        double var46 = Double.isFinite(var27) ? Math.max(var6, var27) : var6;
+                        var40 = landFloor(var0, var33, var46, var35, var14, var16, var18, var45);
+                        if (!Double.isFinite(var40)) {
+                           return Double.NaN;
+                        }
+                     }
+
+                     if (!var39) {
+                        var31 = null;
+                     }
+
+                     if (!groundAllowed(var0, var1, var3, var33, var40, var35, var14, Double.isFinite(var37))) {
+                        return Double.NaN;
+                     }
+
+                     if (Math.abs(var40 - var6) > 1.0E-6
+                        && !var39
+                        && (
+                           !vertical(var0, var40 > var6 ? var4 : var33, var6, var40 > var6 ? var8 : var35, var40, var14, var16)
+                              || !corridor(var0, var4, Math.max(var6, var40), var8, var33, var35, var14, var16)
+                        )) {
+                        return Double.NaN;
+                     }
+
+                     var4 = var33;
+                     var6 = var40;
+                     var8 = var35;
+                     var27 = var37;
+                  }
+
+                  return var6;
+               } else {
+                  if (hasGroundFilter(var1)) {
+                     for (int var29 = 1; var29 <= var21; var29++) {
+                        double var30 = (double)var29 / var21;
+                        if (!groundAllowed(var0, var1, var3, var4 + (var10 - var4) * var30, var6, var8 + (var12 - var8) * var30, var14, false)) {
+                           return Double.NaN;
+                        }
+                     }
+                  }
+
+                  return var6;
+               }
+            }
+         }
+      }
+   }
+
+   private static final class Cache {
+      final Map<LevelNavigation.TileKey, Boolean> flat = new HashMap<>();
+      final Map<LevelNavigation.SweepBounds, List<AABB>> sweeps = new HashMap<>();
+      final Map<LevelNavigation.ColumnKey, Boolean> openColumns = new HashMap<>();
+      final long[] chunkRevision = new long[1024];
+      long revision;
+      Level level;
+      long tick = Long.MIN_VALUE;
+
+      void sync(Level var1) {
+         long var2 = var1.getGameTime();
+         if (this.level != var1 || this.tick != var2) {
+            this.clear();
+            this.level = var1;
+            this.tick = var2;
+         }
+      }
+
+      void clear() {
+         this.sweeps.clear();
+         this.flat.clear();
+         this.openColumns.clear();
+      }
+   }
+
+   private record ColumnKey(int x, int z, int feet, int top) {
+   }
+
+   private record LandSweep(List<AABB> boxes, double radius, double height) {
+      static LevelNavigation.LandSweep load(
+         Level var0, double var1, double var3, double var5, double var7, double var9, double var11, double var13, double var15, int var17
+      ) {
+         double var18 = Math.min(var1, var7) - var11;
+         double var20 = Math.min(var5, var9) - var11;
+         double var22 = Math.max(var1, var7) + var11;
+         double var24 = Math.max(var5, var9) + var11;
+         if (!LevelNavigation.loaded(var0, var18, var20, var22, var24)) {
+            return null;
+         } else {
+            double var26 = var3 - var17 * Math.max(1.0, var15) - 0.05;
+            double var28 = var3 + var17 * var15 + var13;
+            LevelNavigation.SweepBounds var30 = new LevelNavigation.SweepBounds(
+               Mth.floor(var18), Mth.floor(var26), Mth.floor(var20), Mth.ceil(var22), Mth.ceil(var28), Mth.ceil(var24)
+            );
+            LevelNavigation.Cache var31 = LevelNavigation.CACHE.get();
+            var31.sync(var0);
+            List var32 = var31.sweeps.get(var30);
+            if (var32 != null) {
+               return new LevelNavigation.LandSweep(var32, var11, var13);
+            } else {
+               Iterable var33 = LevelNavigation.query(var0, new AABB(var30.x0, var30.y0, var30.z0, var30.x1, var30.y1, var30.z1));
+               if (var33 == null) {
+                  return null;
+               } else {
+                  ArrayList var36 = new ArrayList();
+
+                  for (VoxelShape var35 : (Iterable<VoxelShape>)var33) {
+                     var36.addAll(var35.toAabbs());
+                  }
+
+                  if (var31.sweeps.size() < 512) {
+                     var31.sweeps.put(var30, var36);
+                  }
+
+                  return new LevelNavigation.LandSweep(var36, var11, var13);
+               }
+            }
+         }
+      }
+
+      double floor(double var1, double var3, double var5, double var7) {
+         double var9 = var3 - Math.max(1.0, var7) - 0.001;
+         double var11 = var3 + var7 + 0.001;
+         double var13 = Double.NEGATIVE_INFINITY;
+
+         for (AABB var16 : this.boxes) {
+            if (var16.maxY >= var9
+               && var16.maxY <= var11
+               && var16.maxY > var13
+               && var16.maxX > var1 - this.radius
+               && var16.minX < var1 + this.radius
+               && var16.maxZ > var5 - this.radius
+               && var16.minZ < var5 + this.radius) {
+               var13 = var16.maxY;
+            }
+         }
+
+         return var13;
+      }
+
+      boolean clear(double var1, double var3, double var5, double var7, double var9, double var11) {
+         for (AABB var14 : this.boxes) {
+            if (!(var14.maxY <= var9 + 0.025) && !(var14.minY >= var11 + this.height)) {
+               double var15 = var14.minX - this.radius + 1.0E-7;
+               double var17 = var14.maxX + this.radius - 1.0E-7;
+               double var19 = var14.minZ - this.radius + 1.0E-7;
+               double var21 = var14.maxZ + this.radius - 1.0E-7;
+               if (PlannerDashes.clip(var1, var3, var5, var7, var15, var19, var17, var21) != null) {
+                  return false;
+               }
+            }
+         }
+
+         return true;
+      }
+   }
+
+   static final class StandingCell {
+      int bx;
+      int by;
+      int bz;
+      int slot;
+      double x;
+      double y;
+      double z;
+      boolean water;
+      boolean flatCell;
+      long version;
+      long expires = Long.MIN_VALUE;
+
+      boolean sameColumn(double var1, double var3) {
+         return this.bx == Mth.floor(var1) && this.bz == Mth.floor(var3);
+      }
+
+      boolean matches(double var1, double var3, double var5, long var7) {
+         return var7 < this.expires
+            && var3 == this.y
+            && this.sameColumn(var1, var5)
+            && (this.flatCell || var1 == this.x && var5 == this.z)
+            && this.version == LevelNavigation.CACHE.get().chunkRevision[this.slot];
+      }
+
+      void remember(ServerLevel var1, double var2, double var4, double var6, boolean var8, double var9, double var11, long var13, int var15) {
+         this.x = var2;
+         this.y = var4;
+         this.z = var6;
+         this.bx = Mth.floor(this.x);
+         this.by = Mth.floor(this.y);
+         this.bz = Mth.floor(this.z);
+         this.slot = LevelNavigation.chunkSlot(this.bx >> 4, this.bz >> 4);
+         this.water = var8;
+         this.flatCell = !var8
+            && this.by == var4
+            && LevelNavigation.dryFloor(var1, this.bx + 0.5, var4, this.bz + 0.5, this.bx + 0.5, this.bz + 0.5, var9 + 0.5, var11);
+         this.version = LevelNavigation.CACHE.get().chunkRevision[this.slot];
+         this.expires = var13 + 12L + (var15 & 7);
+      }
+   }
+
+   private record SweepBounds(int x0, int y0, int z0, int x1, int y1, int z1) {
+   }
+
+   private record TileKey(int x, int z, long y, long r, long h) {
+   }
 }

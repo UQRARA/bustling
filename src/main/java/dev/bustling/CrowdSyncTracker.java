@@ -4,52 +4,86 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import static dev.bustling.LayoutPayloads.*;
 
-/** Last sent state for one viewer and one group. The transport is ordered and reliable. */
 final class CrowdSyncTracker {
-    private final Map<Integer, SyncActor> sent = new HashMap<>();
-    private int total = -1;
-    private long day, lastFull;
-    private List<SyncDeath> deaths = List.of();
+   private final Map<Integer, LayoutPayloads.SyncActor> sent = new HashMap<>();
+   private int total = -1;
+   private long day;
+   private long lastFull;
+   private List<LayoutPayloads.SyncDeath> deaths = List.of();
 
-    boolean hasActor(int index) { return sent.containsKey(index); }
+   boolean hasActor(int var1) {
+      return this.sent.containsKey(var1);
+   }
 
-    CrowdComputeSync update(String dim, String id, int count, long worldDay, long tick,
-                            double px, double py, double pz, List<SyncActor> actors, List<SyncDeath> dead) {
-        boolean full = count != total || worldDay != day || tick - lastFull >= 20
-                || sent.size() != actors.size() || !deaths.equals(dead);
-        if (!full) {
-            for (var a : actors) {
-                if (!sent.containsKey(a.index())) { full = true; break; }
+   LayoutPayloads.CrowdComputeSync update(
+      String var1,
+      String var2,
+      int var3,
+      long var4,
+      long var6,
+      double var8,
+      double var10,
+      double var12,
+      List<LayoutPayloads.SyncActor> var14,
+      List<LayoutPayloads.SyncDeath> var15
+   ) {
+      boolean var16 = var3 != this.total || var4 != this.day || var6 - this.lastFull >= 20L || this.sent.size() != var14.size() || !this.deaths.equals(var15);
+      if (!var16) {
+         for (LayoutPayloads.SyncActor var17 : var14) {
+            if (!this.sent.containsKey(var17.index())) {
+               var16 = true;
+               break;
             }
-        }
-        if (full) {
-            total = count;
-            day = worldDay;
-            lastFull = tick;
-            deaths = List.copyOf(dead);
-            sent.clear();
-            for (var a : actors) sent.put(a.index(), a);
-            return new CrowdComputeSync(dim, id, count, worldDay, true, actors, dead);
-        }
-        List<SyncActor> changed = null;
-        for (var a : actors) {
-            var old = sent.get(a.index());
-            boolean urgent = a.panic() != old.panic() || a.hurt() != old.hurt() || a.aggro() != old.aggro()
-                    || a.aggroTarget() != old.aggroTarget() || (a.speed() == 0) != (old.speed() == 0)
-                    || (a.speed() < 0 || old.speed() < 0) && a.speed() != old.speed();
-            if (!urgent) {
-                double dx = a.x() - px, dy = a.y() - py, dz = a.z() - pz;
-                if (dx*dx + dy*dy + dz*dz > 36*36 && ((tick + a.index()) & 1) != 0) continue;
-                if (Math.abs(a.x() - old.x()) < 1.0/256 && Math.abs(a.y() - old.y()) < 1.0/256
-                        && Math.abs(a.z() - old.z()) < 1.0/256 && Math.abs(a.yaw() - old.yaw()) < .012
-                        && Math.abs(a.speed() - old.speed()) < 1.0/64) continue;
+         }
+      }
+
+      if (var16) {
+         this.total = var3;
+         this.day = var4;
+         this.lastFull = var6;
+         this.deaths = List.copyOf(var15);
+         this.sent.clear();
+
+         for (LayoutPayloads.SyncActor var29 : var14) {
+            this.sent.put(var29.index(), var29);
+         }
+
+         return new LayoutPayloads.CrowdComputeSync(var1, var2, var3, var4, true, var14, var15);
+      } else {
+         ArrayList var28 = null;
+
+         for (LayoutPayloads.SyncActor var30 : var14) {
+            LayoutPayloads.SyncActor var20 = this.sent.get(var30.index());
+            boolean var21 = var30.panic() != var20.panic()
+               || var30.hurt() != var20.hurt()
+               || var30.aggro() != var20.aggro()
+               || var30.aggroTarget() != var20.aggroTarget()
+               || var30.speed() == 0.0F != (var20.speed() == 0.0F)
+               || (var30.speed() < 0.0F || var20.speed() < 0.0F) && var30.speed() != var20.speed();
+            if (!var21) {
+               double var22 = var30.x() - var8;
+               double var24 = var30.y() - var10;
+               double var26 = var30.z() - var12;
+               if (var22 * var22 + var24 * var24 + var26 * var26 > 1296.0 && (var6 + var30.index() & 1L) != 0L
+                  || Math.abs(var30.x() - var20.x()) < 0.00390625
+                     && Math.abs(var30.y() - var20.y()) < 0.00390625
+                     && Math.abs(var30.z() - var20.z()) < 0.00390625
+                     && Math.abs(var30.yaw() - var20.yaw()) < 0.012
+                     && Math.abs(var30.speed() - var20.speed()) < 0.015625) {
+                  continue;
+               }
             }
-            if (changed == null) changed = new ArrayList<>();
-            changed.add(a);
-            sent.put(a.index(), a);
-        }
-        return changed == null ? null : new CrowdComputeSync(dim, id, count, worldDay, false, changed, List.of());
-    }
+
+            if (var28 == null) {
+               var28 = new ArrayList();
+            }
+
+            var28.add(var30);
+            this.sent.put(var30.index(), var30);
+         }
+
+         return var28 == null ? null : new LayoutPayloads.CrowdComputeSync(var1, var2, var3, var4, false, var28, List.of());
+      }
+   }
 }

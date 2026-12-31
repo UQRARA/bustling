@@ -10,14 +10,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 
 @Pseudo
-@Mixin(targets = "me.cortex.voxy.client.core.AbstractRenderPipeline", remap = false)
+@Mixin(
+   targets = {"me.cortex.voxy.client.core.AbstractRenderPipeline"},
+   remap = false
+)
 abstract class VoxyOpaqueDepthMixin {
-    @Inject(method = "runPipeline(Lme/cortex/voxy/client/core/rendering/Viewport;III)V", at = {
-            @At(value = "INVOKE", target = "Lme/cortex/voxy/client/core/AbstractRenderPipeline;postOpaquePreTranslucent(Lme/cortex/voxy/client/core/rendering/Viewport;)V"),
-            @At(value = "INVOKE", target = "Lme/cortex/voxy/client/core/AbstractRenderPipeline;postOpaquePreTranslucent(Lme/cortex/voxy/client/core/rendering/Viewport;I)V")
-    }, locals = LocalCapture.CAPTURE_FAILSOFT, require = 0)
-    private void bustling$captureOpaque(@Coerce Object viewport, int source, int width, int height,
-                                         CallbackInfo callback, int depthTexture) {
-        VoxyCrowdDepth.capture(viewport, depthTexture);
-    }
+   @Inject(
+      method = {"runPipeline(Lme/cortex/voxy/client/core/rendering/Viewport;III)V"},
+      at = {@At(
+         value = "INVOKE",
+         target = "Lme/cortex/voxy/client/core/AbstractRenderPipeline;postOpaquePreTranslucent(Lme/cortex/voxy/client/core/rendering/Viewport;)V"
+      ), @At(
+         value = "INVOKE",
+         target = "Lme/cortex/voxy/client/core/AbstractRenderPipeline;postOpaquePreTranslucent(Lme/cortex/voxy/client/core/rendering/Viewport;I)V"
+      )},
+      locals = LocalCapture.CAPTURE_FAILSOFT,
+      require = 0
+   )
+   private void bustling$captureOpaque(@Coerce Object var1, int var2, int var3, int var4, CallbackInfo var5, int var6) {
+      VoxyCrowdDepth.capture(var1, var6);
+   }
 }

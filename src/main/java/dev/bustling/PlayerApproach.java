@@ -1,43 +1,46 @@
 package dev.bustling;
 
-/** Horizontal movement constraints for a crowd that faces and approaches a player. */
 final class PlayerApproach {
-    static final double HOLD_DISTANCE = 2.0;
-    static final double RETREAT_DISTANCE = 2.20;
-    static final int ATTRACTION_TICKS = 200;
-    static final int FEAR_TICKS = ATTRACTION_TICKS / 2;
+   static final double HOLD_DISTANCE = 2.0;
+   static final double RETREAT_DISTANCE = 2.2;
+   static final int ATTRACTION_TICKS = 200;
+   static final int FEAR_TICKS = 100;
 
-    private PlayerApproach() {}
+   private PlayerApproach() {
+   }
 
-    static double displacement(double distance, double maxStep) {
-        return ForgeJdk.clamp(HOLD_DISTANCE - distance, -maxStep, maxStep);
-    }
+   static double displacement(double var0, double var2) {
+      return Compat1201.clamp(2.0 - var0, -var2, var2);
+   }
 
-    static boolean seesDirection(double yaw, double x, double z, boolean tracking) {
-        double distance = Math.hypot(x, z);
-        double forward = Math.sin(yaw) * x + Math.cos(yaw) * z;
-        return distance < .001 || forward >= distance * (tracking ? .27 : .5);
-    }
+   static boolean seesDirection(double var0, double var2, double var4, boolean var6) {
+      double var7 = Math.hypot(var2, var4);
+      double var9 = Math.sin(var0) * var2 + Math.cos(var0) * var4;
+      return var7 < 0.001 || var9 >= var7 * (var6 ? 0.27 : 0.5);
+   }
 
-    static int dwellTicks(int mode) {
-        return mode < 0 ? ATTRACTION_TICKS : FEAR_TICKS;
-    }
+   static int dwellTicks(int var0) {
+      return var0 < 0 ? 200 : 100;
+   }
 
-    static boolean perceptive(int index) {
-        return Math.floorMod(index * 73 + 13, 5) == 0;
-    }
+   static boolean perceptive(int var0) {
+      return Math.floorMod(var0 * 73 + 13, 5) == 0;
+   }
 
-    static int noticeDelay(int index, int mode) {
-        return dwellTicks(mode) + Math.floorMod(index * 19, 25);
-    }
+   static int noticeDelay(int var0, int var1) {
+      return dwellTicks(var1) + Math.floorMod(var0 * 19, 25);
+   }
 
-    static boolean allowsStep(double x, double z, double dx, double dz) {
-        double lengthSquared = dx * dx + dz * dz;
-        if (lengthSquared == 0) return true;
-        double towardClosest = ForgeJdk.clamp(-(x * dx + z * dz) / lengthSquared, 0, 1);
-        double nearestX = x + towardClosest * dx;
-        double nearestZ = z + towardClosest * dz;
-        double minimumSquared = Math.min(HOLD_DISTANCE * HOLD_DISTANCE, x * x + z * z);
-        return nearestX * nearestX + nearestZ * nearestZ >= minimumSquared - 1e-8;
-    }
+   static boolean allowsStep(double var0, double var2, double var4, double var6) {
+      double var8 = var4 * var4 + var6 * var6;
+      if (var8 == 0.0) {
+         return true;
+      } else {
+         double var10 = Compat1201.clamp(-(var0 * var4 + var2 * var6) / var8, 0.0, 1.0);
+         double var12 = var0 + var10 * var4;
+         double var14 = var2 + var10 * var6;
+         double var16 = Math.min(4.0, var0 * var0 + var2 * var2);
+         return var12 * var12 + var14 * var14 >= var16 - 1.0E-8;
+      }
+   }
 }

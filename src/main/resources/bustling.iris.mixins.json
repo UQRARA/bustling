@@ -8,6 +8,8 @@
   "client": [
     "CrowdCameraRangeMixin",
     "IrisShadowRendererMixin",
+    "DynamicLightLevelRendererMixin",
+    "DynamicLightEntityRendererMixin",
     "CustomNpcOverlayMixin",
     "ToolItemModelMixin",
     "DeviceModelMixin",
@@ -19,20 +21,32 @@
     "VoxyOpaqueDepthMixin",
     "ClientExplosionMixin",
     "CrowdUmbrellaPoseMixin",
-    "DynamicTextureUploadMixin"
+    "DynamicTextureUploadMixin",
+    "RenderTypeAccessor",
+    "PlayerShapeAccessor",
+    "VehicleAccessor",
+    "ShadowFlagAccessor",
+    "WalkStateAccessor",
+    "HorsePoseAccessor",
+    "DeviceParticleMixin",
+    "IrisHeldLightMixin",
+    "PostShaderOverlayMixin"
   ],
-  "injectors": {
-    "defaultRequire": 0
-  },
   "mixins": [
     "ToolStackMixin",
     "DevicePlacementMixin",
     "DeviceLifecycleMixin",
     "DeviceSpawnerMixin",
     "DeviceRedstoneMixin",
+    "DeviceShapeMixin",
+    "DeviceViewBlockMixin",
     "StructureBlockLayoutsMixin",
     "StructureTemplateIdMixin",
     "StructureTemplatePlacementMixin",
-    "StructureStartLayoutsMixin"
-  ]
+    "StructureStartLayoutsMixin",
+    "ExplosionAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
 }

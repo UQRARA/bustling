@@ -5,291 +5,304 @@ import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.RenderGuiEvent.Post;
 
-/**
- * Floating performance HUD toggled via right-click on the WorldScreen lever.
- * Renders only on the gameplay HUD (outside WorldScreen), reports live metrics,
- * real JVM runtime RAM, and retains the last snapshot of the opposite crowd mode
- * whenever switching between Standard and Ragdoll modes.
- */
 final class ModPerfHud {
-    private static final int FPS_WINDOW = 240;
-    private static final long[] FRAME_TIMES_NS = new long[FPS_WINDOW];
-    private static final long[] SORT_SCRATCH = new long[FPS_WINDOW];
+   private static final int FPS_WINDOW = 240;
+   private static final long[] FRAME_TIMES_NS = new long[240];
+   private static final long[] SORT_SCRATCH = new long[240];
+   private static boolean visible;
+   private static long lastFrameNs;
+   private static int frameIdx;
+   private static int frameFilled;
+   private static long windowStartNs;
+   private static long cpuTickAccumNs;
+   private static long renderAccumNs;
+   private static int tickSamples;
+   private static int frameSamples;
+   private static double cpuPercent;
+   private static double cpuMsPerTick;
+   private static double renderMsPerFrame;
+   private static int fpsCurrent;
+   private static int fpsAvg;
+   private static int fpsLow;
+   private static long ramUsedMb;
+   private static long ramMaxMb;
+   private static double modGpuMb;
+   private static ModPerfHud.ModeSnap lastStandardSnap;
+   private static ModPerfHud.ModeSnap lastRagdollSnap;
 
-    private record ModeSnap(int calcActive, int calcTotal, double cpuPct, double cpuMs, int fpsAvg, int fpsLow) {}
+   private ModPerfHud() {
+   }
 
-    private static boolean visible;
-    private static long lastFrameNs;
-    private static int frameIdx;
-    private static int frameFilled;
+   static boolean isVisible() {
+      return visible;
+   }
 
-    private static long windowStartNs;
-    private static long cpuTickAccumNs;
-    private static long renderAccumNs;
-    private static int tickSamples;
-    private static int frameSamples;
+   static void toggle() {
+      visible = !visible;
+      if (visible) {
+         long var0 = System.nanoTime();
+         lastFrameNs = var0;
+         windowStartNs = var0;
+         frameIdx = 0;
+         frameFilled = 0;
+         cpuTickAccumNs = 0L;
+         renderAccumNs = 0L;
+         tickSamples = 0;
+         frameSamples = 0;
+         sampleMetrics(var0);
+      }
+   }
 
-    private static double cpuPercent;
-    private static double cpuMsPerTick;
-    private static double renderMsPerFrame;
-    private static int fpsCurrent;
-    private static int fpsAvg;
-    private static int fpsLow;
-    private static long ramUsedMb;
-    private static long ramMaxMb;
-    private static double modGpuMb;
+   static void resetMetrics() {
+      long var0 = System.nanoTime();
+      lastFrameNs = var0;
+      windowStartNs = var0;
+      frameIdx = 0;
+      frameFilled = 0;
+      cpuTickAccumNs = 0L;
+      renderAccumNs = 0L;
+      tickSamples = 0;
+      frameSamples = 0;
+      cpuPercent = 0.0;
+      cpuMsPerTick = 0.0;
+      renderMsPerFrame = 0.0;
+   }
 
-    private static ModeSnap lastStandardSnap;
-    private static ModeSnap lastRagdollSnap;
+   static void clearAll() {
+      resetMetrics();
+      lastStandardSnap = null;
+      lastRagdollSnap = null;
+   }
 
-    private ModPerfHud() {}
+   static void addCpuTickNs(long var0) {
+      if (visible && var0 > 0L) {
+         cpuTickAccumNs += var0;
+         tickSamples++;
+      }
+   }
 
-    static boolean isVisible() { return visible; }
+   static void addRenderNs(long var0) {
+      if (visible && var0 > 0L) {
+         renderAccumNs += var0;
+      }
+   }
 
-    static void toggle() {
-        visible = !visible;
-        if (visible) {
-            long now = System.nanoTime();
-            lastFrameNs = now;
-            windowStartNs = now;
-            frameIdx = 0;
-            frameFilled = 0;
-            cpuTickAccumNs = 0;
-            renderAccumNs = 0;
-            tickSamples = 0;
-            frameSamples = 0;
-            sampleMetrics(now);
-        }
-    }
+   static void onRenderGui(Post var0) {
+      if (visible) {
+         long var1 = System.nanoTime();
+         frameSamples++;
+         recordFrame(var1);
+         Minecraft var3 = Minecraft.getInstance();
+         if (var3.screen == null && !var3.options.hideGui) {
+            GuiGraphics var4 = var0.getGuiGraphics();
+            int var5 = Math.min(computeWidth(var3.font), Math.max(80, var4.guiWidth() - 12));
+            int var6 = Math.max(6, var4.guiWidth() - var5 - 8);
+            drawPanel(var4, var3.font, var6, 8, var5);
+         }
+      }
+   }
 
-    static void resetMetrics() {
-        long now = System.nanoTime();
-        lastFrameNs = now;
-        windowStartNs = now;
-        frameIdx = 0;
-        frameFilled = 0;
-        cpuTickAccumNs = 0;
-        renderAccumNs = 0;
-        tickSamples = 0;
-        frameSamples = 0;
-        cpuPercent = 0;
-        cpuMsPerTick = 0;
-        renderMsPerFrame = 0;
-    }
-
-    static void clearAll() {
-        resetMetrics();
-        lastStandardSnap = null;
-        lastRagdollSnap = null;
-    }
-
-    static void addCpuTickNs(long ns) {
-        if (!visible || ns <= 0) return;
-        cpuTickAccumNs += ns;
-        tickSamples++;
-    }
-
-    static void addRenderNs(long ns) {
-        if (!visible || ns <= 0) return;
-        renderAccumNs += ns;
-    }
-
-    static void onRenderGui(RenderGuiEvent.Post event) {
-        if (!visible) return;
-        long now = System.nanoTime();
-        // Several render passes can contribute time to the same displayed frame.
-        frameSamples++;
-        recordFrame(now);
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.screen == null && !mc.options.hideGui) {
-            GuiGraphics gg = event.getGuiGraphics();
-            int boxW = Math.min(computeWidth(mc.font), Math.max(80, gg.guiWidth() - 2 * UiMetrics.OUTER_MARGIN));
-            int x = Math.max(UiMetrics.OUTER_MARGIN, gg.guiWidth() - boxW - 8);
-            drawPanel(gg, mc.font, x, 8, boxW);
-        }
-    }
-
-    private static void recordFrame(long now) {
-        if (lastFrameNs != 0) {
-            long dt = now - lastFrameNs;
-            if (dt > 100_000L && dt < 2_000_000_000L) {
-                FRAME_TIMES_NS[frameIdx] = dt;
-                frameIdx = (frameIdx + 1) % FPS_WINDOW;
-                if (frameFilled < FPS_WINDOW) frameFilled++;
+   private static void recordFrame(long var0) {
+      if (lastFrameNs != 0L) {
+         long var2 = var0 - lastFrameNs;
+         if (var2 > 100000L && var2 < 2000000000L) {
+            FRAME_TIMES_NS[frameIdx] = var2;
+            frameIdx = (frameIdx + 1) % 240;
+            if (frameFilled < 240) {
+               frameFilled++;
             }
-        }
-        lastFrameNs = now;
-        if (windowStartNs == 0) windowStartNs = now;
-        if (now - windowStartNs >= 350_000_000L) {
-            sampleMetrics(now);
-        }
-    }
+         }
+      }
 
-    private static void sampleMetrics(long now) {
-        long elapsedNs = Math.max(1_000_000L, now - windowStartNs);
-        long totalBustlingNs = cpuTickAccumNs + renderAccumNs;
-        cpuPercent = ForgeJdk.clamp((totalBustlingNs / (double) elapsedNs) * 100.0, 0.0, 100.0);
-        cpuMsPerTick = tickSamples > 0 ? (cpuTickAccumNs / 1_000_000.0) / tickSamples : 0.0;
-        renderMsPerFrame = frameSamples > 0 ? (renderAccumNs / 1_000_000.0) / frameSamples : 0.0;
+      lastFrameNs = var0;
+      if (windowStartNs == 0L) {
+         windowStartNs = var0;
+      }
 
-        windowStartNs = now;
-        cpuTickAccumNs = 0;
-        renderAccumNs = 0;
-        tickSamples = 0;
-        frameSamples = 0;
+      if (var0 - windowStartNs >= 350000000L) {
+         sampleMetrics(var0);
+      }
+   }
 
-        Minecraft mc = Minecraft.getInstance();
-        fpsCurrent = Math.max(0, mc.getFps());
-        if (frameFilled > 0) {
-            long sumNs = 0;
-            for (int i = 0; i < frameFilled; i++) {
-                long v = FRAME_TIMES_NS[i];
-                SORT_SCRATCH[i] = v;
-                sumNs += v;
-            }
-            if (sumNs > 0) {
-                fpsAvg = (int) Math.round((frameFilled * 1_000_000_000.0) / sumNs);
-            }
-            Arrays.sort(SORT_SCRATCH, 0, frameFilled);
-            int lowCount = Math.max(1, (int) Math.ceil(frameFilled * 0.01));
-            long lowSum = 0;
-            for (int i = frameFilled - lowCount; i < frameFilled; i++) {
-                lowSum += SORT_SCRATCH[i];
-            }
-            if (lowSum > 0) {
-                fpsLow = (int) Math.round((lowCount * 1_000_000_000.0) / lowSum);
-            }
-            if (fpsCurrent == 0 && frameFilled > 0) fpsCurrent = fpsAvg;
-        } else {
-            fpsAvg = fpsCurrent;
-            fpsLow = fpsCurrent;
-        }
+   private static void sampleMetrics(long var0) {
+      long var2 = Math.max(1000000L, var0 - windowStartNs);
+      long var4 = cpuTickAccumNs + renderAccumNs;
+      cpuPercent = Compat1201.clamp((double)var4 / var2 * 100.0, 0.0, 100.0);
+      cpuMsPerTick = tickSamples > 0 ? cpuTickAccumNs / 1000000.0 / tickSamples : 0.0;
+      renderMsPerFrame = frameSamples > 0 ? renderAccumNs / 1000000.0 / frameSamples : 0.0;
+      windowStartNs = var0;
+      cpuTickAccumNs = 0L;
+      renderAccumNs = 0L;
+      tickSamples = 0;
+      frameSamples = 0;
+      Minecraft var6 = Minecraft.getInstance();
+      fpsCurrent = Math.max(0, var6.getFps());
+      if (frameFilled > 0) {
+         long var7 = 0L;
 
-        Runtime rt = Runtime.getRuntime();
-        ramUsedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
-        ramMaxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
+         for (int var9 = 0; var9 < frameFilled; var9++) {
+            long var10 = FRAME_TIMES_NS[var9];
+            SORT_SCRATCH[var9] = var10;
+            var7 += var10;
+         }
 
-        int corpses = CrowdRagdolls.activeCorpseCount();
-        int shards = CrowdRagdolls.activeShardCount();
-        int displayed = CrowdPresence.visibleCount() + corpses;
-        int skins = ClientSkinPacks.loadedSkinCount();
-        int shadows = CachedShadowCaster.entryCount();
-        long vramBytes = 1_250_000L
-                + (long) skins * 22_528L
-                + (long) displayed * 12_288L
-                + (long) (shadows + corpses) * 4_096L
-                + (long) shards * 2_048L;
-        modGpuMb = vramBytes / (1024.0 * 1024.0);
+         if (var7 > 0L) {
+            fpsAvg = (int)Math.round(frameFilled * 1.0E9 / var7);
+         }
 
-        int calcActive = CrowdNavigation.activeCalculatedCount();
-        int calcTotal = CrowdNavigation.totalSpawnedCount();
-        boolean ragdoll = WorldSystem.ragdollCombat;
-        if (WorldSystem.enabled && (calcTotal > 0 || tickSamples > 0 || frameFilled >= 8)) {
-            ModeSnap snap = new ModeSnap(calcActive, calcTotal, cpuPercent, cpuMsPerTick, fpsAvg, fpsLow);
-            if (ragdoll) lastRagdollSnap = snap;
-            else lastStandardSnap = snap;
-        }
-    }
+         Arrays.sort(SORT_SCRATCH, 0, frameFilled);
+         int var20 = Math.max(1, (int)Math.ceil(frameFilled * 0.01));
+         long var22 = 0L;
 
-    private static int computeWidth(Font font) {
-        int maxW = Math.max(168, font.width(Texts.tr("perf.title") + "  " + Texts.tr("perf.mode_ragdoll")));
-        String[] labels = {
-                Texts.tr("perf.displayed"), Texts.tr("perf.calculated"),
-                Texts.tr("perf.cpu"), Texts.tr("perf.ram"),
-                Texts.tr("perf.gpu"), Texts.tr("perf.fps")
-        };
-        int labelW = 0;
-        for (String l : labels) labelW = Math.max(labelW, font.width(l));
-        return Math.max(maxW + 18, labelW + 114);
-    }
+         for (int var12 = frameFilled - var20; var12 < frameFilled; var12++) {
+            var22 += SORT_SCRATCH[var12];
+         }
 
-    private static void drawPanel(GuiGraphics gg, Font font, int x, int y, int w) {
-        boolean ragdoll = WorldSystem.ragdollCombat;
-        ModeSnap otherSnap = ragdoll ? lastStandardSnap : lastRagdollSnap;
-        int rowH = 12;
-        int pad = 6;
-        int rows = 6 + (otherSnap != null ? 3 : 0);
-        int h = pad * 2 + 15 + rows * rowH + (otherSnap != null ? 4 : 0);
+         if (var22 > 0L) {
+            fpsLow = (int)Math.round(var20 * 1.0E9 / var22);
+         }
 
-        int accent = ragdoll ? 0xffe79a90 : 0xff86b6d6;
-        gg.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xff10141b);
-        gg.fill(x, y, x + w, y + h, 0xec182028);
-        gg.fill(x, y, x + w, y + 2, accent);
-        gg.fill(x, y + 15, x + w, y + 16, 0xff2a3342);
-        UiKit.fillA(gg, x + 2, y + h - 2, 3, 1, UiTheme.copper, 100);
-        UiKit.fillA(gg, x + w - 5, y + h - 2, 3, 1, UiTheme.copper, 100);
+         if (fpsCurrent == 0 && frameFilled > 0) {
+            fpsCurrent = fpsAvg;
+         }
+      } else {
+         fpsAvg = fpsCurrent;
+         fpsLow = fpsCurrent;
+      }
 
-        String title = Texts.tr("perf.title");
-        String modeStr = Texts.tr(ragdoll ? "perf.mode_ragdoll" : "perf.mode_standard");
-        gg.drawString(font, title, x + pad, y + 5, 0xfff2eee6, false);
-        int modeW = font.width(modeStr);
-        gg.drawString(font, modeStr, x + w - pad - modeW, y + 5, accent, false);
+      Runtime var19 = Runtime.getRuntime();
+      ramUsedMb = Math.max(0L, (var19.totalMemory() - var19.freeMemory()) / 1048576L);
+      ramMaxMb = Math.max(1L, var19.maxMemory() / 1048576L);
+      int var8 = CrowdRagdolls.activeCorpseCount();
+      int var21 = CrowdRagdolls.activeShardCount();
+      int var23 = CrowdPresence.visibleCount() + var8;
+      int var11 = ClientSkinPacks.loadedSkinCount();
+      int var24 = CachedShadowCaster.entryCount();
+      long var13 = 1250000L + var11 * 22528L + var23 * 12288L + (var24 + var8) * 4096L + var21 * 2048L;
+      modGpuMb = var13 / 1048576.0;
+      int var15 = CrowdNavigation.activeCalculatedCount();
+      int var16 = CrowdNavigation.totalSpawnedCount();
+      boolean var17 = WorldSystem.ragdollCombat;
+      if (WorldSystem.enabled && (var16 > 0 || tickSamples > 0 || frameFilled >= 8)) {
+         ModPerfHud.ModeSnap var18 = new ModPerfHud.ModeSnap(var15, var16, cpuPercent, cpuMsPerTick, fpsAvg, fpsLow);
+         if (var17) {
+            lastRagdollSnap = var18;
+         } else {
+            lastStandardSnap = var18;
+         }
+      }
+   }
 
-        int displayed = CrowdPresence.visibleCount() + CrowdRagdolls.activeCorpseCount();
-        int calcActive = CrowdNavigation.activeCalculatedCount();
-        int calcTotal = CrowdNavigation.totalSpawnedCount();
+   private static int computeWidth(Font var0) {
+      int var1 = Math.max(168, var0.width(Texts.tr("perf.title") + "  " + Texts.tr("perf.mode_ragdoll")));
+      String[] var2 = new String[]{
+         Texts.tr("perf.displayed"), Texts.tr("perf.calculated"), Texts.tr("perf.cpu"), Texts.tr("perf.ram"), Texts.tr("perf.gpu"), Texts.tr("perf.fps")
+      };
+      int var3 = 0;
 
-        int rx = x + w - pad;
-        int ry = y + 19;
+      for (String var4 : var2) {
+         var3 = Math.max(var3, var0.width(var4));
+      }
 
-        drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.displayed"),
-                String.valueOf(displayed), 0xffc8d3e3, 0xff86cfd6);
-        ry += rowH;
+      return Math.max(var1 + 18, var3 + 114);
+   }
 
-        String calcText = calcTotal > calcActive ? calcActive + " / " + calcTotal : String.valueOf(calcActive);
-        drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.calculated"),
-                calcText, 0xffc8d3e3, 0xff75f3a2);
-        ry += rowH;
+   private static void drawPanel(GuiGraphics var0, Font var1, int var2, int var3, int var4) {
+      boolean var5 = WorldSystem.ragdollCombat;
+      ModPerfHud.ModeSnap var6 = var5 ? lastStandardSnap : lastRagdollSnap;
+      byte var7 = 12;
+      byte var8 = 6;
+      int var9 = 6 + (var6 != null ? 3 : 0);
+      int var10 = var8 * 2 + 15 + var9 * var7 + (var6 != null ? 4 : 0);
+      int var11 = var5 ? -1598832 : -7948586;
+      HudSkin.meter(var0, var2, var3, var4, var10, var11);
+      String var12 = Texts.tr("perf.title");
+      String var13 = Texts.tr(var5 ? "perf.mode_ragdoll" : "perf.mode_standard");
+      HudSkin.label(var0, var1, var12, var2 + var8, var3 + 5, -856346, false, 1);
+      int var14 = var1.width(var13);
+      HudSkin.label(var0, var1, var13, var2 + var4 - var8 - var14, var3 + 5, var11, false, 2);
+      int var15 = CrowdPresence.visibleCount() + CrowdRagdolls.activeCorpseCount();
+      int var16 = CrowdNavigation.activeCalculatedCount();
+      int var17 = CrowdNavigation.totalSpawnedCount();
+      int var18 = var2 + var4 - var8;
+      int var19 = var3 + 19;
+      drawRow(var0, var1, var2 + var8, var18, var19, Texts.tr("perf.displayed"), String.valueOf(var15), -3615773, -7942186);
+      var19 += var7;
+      String var20 = var17 > var16 ? var16 + " / " + var17 : String.valueOf(var16);
+      drawRow(var0, var1, var2 + var8, var18, var19, Texts.tr("perf.calculated"), var20, -3615773, -9047134);
+      var19 += var7;
+      drawRow(
+         var0,
+         var1,
+         var2 + var8,
+         var18,
+         var19,
+         Texts.tr("perf.cpu"),
+         String.format(Locale.ROOT, "%.1f%% (%.2fms)", cpuPercent, cpuMsPerTick),
+         -3615773,
+         cpuPercent > 30.0 ? -36501 : (cpuPercent > 12.0 ? -1585273 : -856346)
+      );
+      var19 += var7;
+      long var21 = ramMaxMb > 0L ? ramUsedMb * 100L / ramMaxMb : 0L;
+      drawRow(
+         var0,
+         var1,
+         var2 + var8,
+         var18,
+         var19,
+         Texts.tr("perf.ram"),
+         ramUsedMb + "/" + ramMaxMb + "M (" + var21 + "%)",
+         -3615773,
+         var21 > 85L ? -36501 : -6371841
+      );
+      var19 += var7;
+      drawRow(
+         var0,
+         var1,
+         var2 + var8,
+         var18,
+         var19,
+         Texts.tr("perf.gpu"),
+         String.format(Locale.ROOT, "~%.1f MB (%.2fms)", modGpuMb, renderMsPerFrame),
+         -3615773,
+         -2968577
+      );
+      var19 += var7;
+      int var23 = fpsLow >= 55 ? -9047134 : (fpsLow >= 30 ? -1585273 : -36501);
+      drawRow(var0, var1, var2 + var8, var18, var19, Texts.tr("perf.fps"), fpsCurrent + " / " + fpsAvg + " / " + fpsLow, -3615773, var23);
+      if (var6 != null) {
+         var19 += var7 + 1;
+         HudSkin.divide(var0, var2 + var8, var19, var2 + var4 - var8, var19 + 1, -14011582);
+         var19 += 3;
+         int var24 = var5 ? -7948586 : -1598832;
+         String var25 = Texts.tr(var5 ? "perf.snap_standard" : "perf.snap_ragdoll");
+         HudSkin.label(var0, var1, var25, var2 + var8, var19, var24, false, 4);
+         var19 += var7;
+         String var26 = var6.calcTotal() > var6.calcActive() ? var6.calcActive() + "/" + var6.calcTotal() : String.valueOf(var6.calcActive());
+         drawRow(
+            var0,
+            var1,
+            var2 + var8,
+            var18,
+            var19,
+            Texts.tr("perf.calculated"),
+            var26 + String.format(Locale.ROOT, " · %.1f%%", var6.cpuPct()),
+            -6641992,
+            -2629396
+         );
+         var19 += var7;
+         drawRow(var0, var1, var2 + var8, var18, var19, Texts.tr("perf.fps"), var6.fpsAvg() + " / Low " + var6.fpsLow(), -6641992, -2629396);
+      }
+   }
 
-        drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.cpu"),
-                String.format(Locale.ROOT, "%.1f%% (%.2fms)", cpuPercent, cpuMsPerTick),
-                0xffc8d3e3, cpuPercent > 30.0 ? 0xffff716b : (cpuPercent > 12.0 ? 0xffe7cf87 : 0xfff2eee6));
-        ry += rowH;
+   private static void drawRow(GuiGraphics var0, Font var1, int var2, int var3, int var4, String var5, String var6, int var7, int var8) {
+      HudSkin.label(var0, var1, var5, var2, var4, var7, false, 3);
+      int var9 = var1.width(var6);
+      HudSkin.label(var0, var1, var6, var3 - var9, var4, var8, false, 4);
+   }
 
-        long ramPct = ramMaxMb > 0 ? (ramUsedMb * 100L) / ramMaxMb : 0L;
-        drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.ram"),
-                ramUsedMb + "/" + ramMaxMb + "M (" + ramPct + "%)",
-                0xffc8d3e3, ramPct > 85 ? 0xffff716b : 0xff9ec5ff);
-        ry += rowH;
-
-        drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.gpu"),
-                String.format(Locale.ROOT, "~%.1f MB (%.2fms)", modGpuMb, renderMsPerFrame),
-                0xffc8d3e3, 0xffd2b3ff);
-        ry += rowH;
-
-        int fpsColor = fpsLow >= 55 ? 0xff75f3a2 : (fpsLow >= 30 ? 0xffe7cf87 : 0xffff716b);
-        drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.fps"),
-                fpsCurrent + " / " + fpsAvg + " / " + fpsLow,
-                0xffc8d3e3, fpsColor);
-
-        if (otherSnap != null) {
-            ry += rowH + 1;
-            gg.fill(x + pad, ry, x + w - pad, ry + 1, 0xff2a3342);
-            ry += 3;
-            int otherAccent = ragdoll ? 0xff86b6d6 : 0xffe79a90;
-            String snapLabel = Texts.tr(ragdoll ? "perf.snap_standard" : "perf.snap_ragdoll");
-            gg.drawString(font, snapLabel, x + pad, ry, otherAccent, false);
-            ry += rowH;
-
-            String snapCalc = otherSnap.calcTotal() > otherSnap.calcActive()
-                    ? otherSnap.calcActive() + "/" + otherSnap.calcTotal()
-                    : String.valueOf(otherSnap.calcActive());
-            drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.calculated"),
-                    snapCalc + String.format(Locale.ROOT, " · %.1f%%", otherSnap.cpuPct()),
-                    0xff9aa6b8, 0xffd7e0ec);
-            ry += rowH;
-
-            drawRow(gg, font, x + pad, rx, ry, Texts.tr("perf.fps"),
-                    otherSnap.fpsAvg() + " / Low " + otherSnap.fpsLow(),
-                    0xff9aa6b8, 0xffd7e0ec);
-        }
-    }
-
-    private static void drawRow(GuiGraphics gg, Font font, int lx, int rx, int y, String label, String value, int lColor, int vColor) {
-        gg.drawString(font, label, lx, y, lColor, false);
-        int vw = font.width(value);
-        gg.drawString(font, value, rx - vw, y, vColor, false);
-    }
+   private record ModeSnap(int calcActive, int calcTotal, double cpuPct, double cpuMs, int fpsAvg, int fpsLow) {
+   }
 }

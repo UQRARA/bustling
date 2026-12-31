@@ -1,8 +1,8 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import java.util.ArrayList;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 
 public final class DebugGive {
    private static final boolean ENABLED = System.getProperty("bustling.givewand") != null;
@@ -35,9 +35,8 @@ public final class DebugGive {
       }
    }
 
-   public static void onTick(ClientTickEvent var0) {
-        if (var0.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+   public static void onTick(TickEvent.ClientTickEvent var0) {
+        if (var0.phase != TickEvent.Phase.END) return;
       if (ENABLED && !done) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.player != null && var1.level != null) {

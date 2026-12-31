@@ -27,7 +27,6 @@ public final class ToolNames {
         }
     }
 
-
     private static final int SUMMARY_COLOR = 0xC9974C;
     private static final int HIGHLIGHT_COLOR = 0xF1DD79;
 
@@ -37,7 +36,8 @@ public final class ToolNames {
         if (kind == null) return;
 
         var lines = event.getToolTip();
-        String hintPrefix = kind == ToolItems.Kind.DEVICE ? "block.minecraft.spawner.desc" : null;
+        String hintPrefix = (kind == ToolItems.Kind.DEVICE || kind == ToolItems.Kind.SOUND_DEVICE)
+                ? "block.minecraft.spawner.desc" : null;
         if (hintPrefix != null) {
             for (int i = lines.size() - 1; i > 0; i--) {
                 if (!carrierHint(lines.get(i), hintPrefix)) continue;
@@ -68,9 +68,11 @@ public final class ToolNames {
             case REGION -> new String[]{"switch", "left", "right", "undo", "nodes"};
             case OBJECT -> new String[]{"right", "pick"};
             case COPY -> new String[]{"left", "right", "undo"};
-            case SETTINGS -> new String[]{"right"};
+            case SETTINGS -> new String[]{"left", "right"};
             case DEVICE -> new String[]{"place", "right"};
+            case SOUND_DEVICE -> new String[]{"place", "right"};
             case POINT -> new String[]{"switch", "left", "right", "point_move", "point_yaw"};
+            case DISTRICT -> new String[]{"switch", "left", "right", "undo"};
         };
         for (String action : actions) {
             lines.add(index++, Component.translatable("tooltip.bustling.action." + action).withStyle(ChatFormatting.GRAY));
@@ -87,8 +89,8 @@ public final class ToolNames {
         MutableComponent description = Component.empty();
         for (int i = 0; i < segments.length; i++) {
             if (!segments[i].isEmpty()) {
-                final int color = i % 2 == 0 ? SUMMARY_COLOR : HIGHLIGHT_COLOR;
-                description.append(Component.literal(segments[i]).withStyle(s -> s.withColor(color)));
+                int segCol = i % 2 == 0 ? SUMMARY_COLOR : HIGHLIGHT_COLOR;
+                description.append(Component.literal(segments[i]).withStyle(s -> s.withColor(segCol)));
             }
         }
         return description;
@@ -101,6 +103,7 @@ public final class ToolNames {
     }
 
     private static int titleColor(ToolItems.Kind kind) {
+        if (kind == null) return 0xFFFFFFFF;
         return switch (kind) {
             case REGION -> switch (ToolConfig.mode) {
                 case AREA -> 0x83CDE2;
@@ -112,7 +115,9 @@ public final class ToolNames {
             case COPY -> 0xE3B681;
             case SETTINGS -> 0x98BBE5;
             case DEVICE -> 0xD49CF1;
+            case SOUND_DEVICE -> 0x45D6C8;
             case POINT -> 0x8BD8A5;
+            case DISTRICT -> DistrictTool.accentColor();
         };
     }
 }

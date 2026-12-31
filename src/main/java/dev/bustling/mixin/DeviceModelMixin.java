@@ -16,16 +16,32 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-@Mixin(BlockRenderDispatcher.class)
+@Mixin({BlockRenderDispatcher.class})
 public abstract class DeviceModelMixin {
-    @Redirect(method = "renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/minecraftforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V",
-            require = 1, at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;getBlockModel(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/client/resources/model/BakedModel;"))
-    private BakedModel bustling$useDeviceModel(BlockRenderDispatcher dispatcher, BlockState queried, BlockState state,
-                                                BlockPos pos, BlockAndTintGetter level, PoseStack pose,
-                                                VertexConsumer vertices, boolean sides, RandomSource random,
-                                                ModelData data, RenderType layer) {
-        BakedModel custom = state.is(Blocks.SPAWNER) ? ToolModels.deviceModel(pos) : null;
-        return custom != null ? custom : dispatcher.getBlockModel(queried);
-    }
+   @Redirect(
+      method = {"renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/minecraftforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V"},
+      require = 1,
+      at = @At(
+         value = "INVOKE",
+         target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;getBlockModel(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/client/resources/model/BakedModel;"
+      )
+   )
+   private BakedModel bustling$useDeviceModel(
+      BlockRenderDispatcher var1,
+      BlockState var2,
+      BlockState var3,
+      BlockPos var4,
+      BlockAndTintGetter var5,
+      PoseStack var6,
+      VertexConsumer var7,
+      boolean var8,
+      RandomSource var9,
+      ModelData var10,
+      RenderType var11
+   ) {
+      BakedModel original = var1.getBlockModel(var2);
+      if (!var3.is(Blocks.SPAWNER)) return original;
+      BakedModel chosen = ToolModels.chooseDevice(original, var5, var4, var10);
+      return chosen == null ? original : chosen;
+   }
 }

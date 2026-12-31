@@ -7,7 +7,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Tool identity travels in the vanilla item stack tag. */
+/** Tool identity travels in vanilla item stack NBT tag (1.20.1), so no registry entry is needed. */
 public final class ToolItems {
     private static final String MARK = "bustling:tool";
 
@@ -17,7 +17,9 @@ public final class ToolItems {
         OBJECT("object_editor", "Object Editor"),
         COPY("copy_tool", "Copy Tool"),
         SETTINGS("client_settings", "Client Settings"),
-        DEVICE("diffusion_device", "Diffusion Device");
+        DEVICE("diffusion_device", "Diffusion Device"),
+        DISTRICT("district_tool", "District Tool"),
+        SOUND_DEVICE("sound_device", "Sound Field Device");
 
         public final String id;
         private final String label;
@@ -37,16 +39,19 @@ public final class ToolItems {
                 case COPY -> Items.SHULKER_SHELL;
                 case SETTINGS -> Items.HEART_OF_THE_SEA;
                 case DEVICE -> Items.SPAWNER;
+                case DISTRICT -> Items.HEART_OF_THE_SEA;
+                case SOUND_DEVICE -> Items.SPAWNER;
             };
         }
 
         public ItemStack stack() {
             ItemStack stack = new ItemStack(carrier());
-            CompoundTag marker = new CompoundTag();
+            CompoundTag marker = stack.getOrCreateTag();
             marker.putString(MARK, id);
-            stack.setTag(marker);
-            String prefix = this == DEVICE ? "block" : "item";
-            stack.setHoverName(Component.translatableWithFallback(prefix + ".bustling." + id, label));
+            boolean blockCarrier = this == DEVICE || this == SOUND_DEVICE;
+            String prefix = blockCarrier ? "block" : "item";
+            stack.setHoverName(Component.translatableWithFallback(prefix + ".bustling." + id, label)
+                    .withStyle(s -> s.withItalic(false)));
             return stack;
         }
     }
@@ -54,10 +59,10 @@ public final class ToolItems {
     private ToolItems() {}
 
     public static Kind kind(ItemStack stack) {
-        if (stack.isEmpty()) return null;
-        CompoundTag data = stack.getTag();
-        if (data == null || !data.contains(MARK)) return null;
-        String id = data.getString(MARK);
+        if (stack == null || stack.isEmpty()) return null;
+        CompoundTag tag = stack.getTag();
+        if (tag == null || !tag.contains(MARK)) return null;
+        String id = tag.getString(MARK);
         for (Kind kind : Kind.values()) {
             if (kind.id.equals(id)) return stack.is(kind.carrier()) ? kind : null;
         }
@@ -69,9 +74,11 @@ public final class ToolItems {
     public static boolean isCopy(ItemStack stack) { return kind(stack) == Kind.COPY; }
     public static boolean isSettings(ItemStack stack) { return kind(stack) == Kind.SETTINGS; }
     public static boolean isDevice(ItemStack stack) { return kind(stack) == Kind.DEVICE; }
+    public static boolean isSoundDevice(ItemStack stack) { return kind(stack) == Kind.SOUND_DEVICE; }
+    public static boolean isDistrict(ItemStack stack) { return kind(stack) == Kind.DISTRICT; }
 
     public static boolean isDrawingTool(ItemStack stack) {
-        Kind kind = kind(stack);
-        return kind == Kind.REGION || kind == Kind.OBJECT;
+        Kind k = kind(stack);
+        return k == Kind.REGION || k == Kind.OBJECT;
     }
 }

@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "packNameZh": "Bustling 繁华声景默认音效包",
+  "packNameEn": "Bustling Default Soundscape Pack",
+  "sounds": [
+    {
+      "path": "ambient/market_square.ogg",
+      "category": "ambient",
+      "categoryZh": "氛围",
+      "categoryEn": "Ambient",
+      "nameZh": "热闹市集氛围",
+      "nameEn": "Bustling Market Square",
+      "mode": "loop",
+      "durationSec": 11.0
+    },
+    {
+      "path": "ambient/medieval_tavern.ogg",
+      "category": "ambient",
+      "categoryZh": "氛围",
+      "categoryEn": "Ambient",
+      "nameZh": "酒馆暖炉室内",
+      "nameEn": "Cozy Tavern Hearth",
+      "mode": "loop",
+      "durationSec": 10.0
+    },
+    {
+      "path": "ambient/harbor_breeze.ogg",
+      "category": "ambient",
+      "categoryZh": "氛围",
+      "categoryEn": "Ambient",
+      "nameZh": "港口海风浪涌",
+      "nameEn": "Harbor Sea Breeze",
+      "mode": "loop",
+      "durationSec": 11.0
+    },
+    {
+      "path": "ambient/night_town.ogg",
+      "category": "ambient",
+      "categoryZh": "氛围",
+      "categoryEn": "Ambient",
+      "nameZh": "深夜城镇微风",
+      "nameEn": "Quiet Night Town",
+      "mode": "loop",
+      "durationSec": 10.0
+    },
+    {
+      "path": "crowd/cobble_footsteps.ogg",
+      "category": "crowd",
+      "categoryZh": "人流",
+      "categoryEn": "Crowd",
+      "nameZh": "石板街人流脚步",
+      "nameEn": "Cobblestone Footsteps",
+      "mode": "loop",
+      "durationSec": 10.0
+    },
+    {
+      "path": "crowd/patrol_march.ogg",
+      "category": "crowd",
+      "categoryZh": "人流",
+      "categoryEn": "Crowd",
+      "nameZh": "卫队整齐巡逻步伐",
+      "nameEn": "Guard Patrol March",
+      "mode": "loop",
+      "durationSec": 9.0
+    },
+    {
+      "path": "crowd/cavalry_trot.ogg",
+      "category": "crowd",
+      "categoryZh": "人流",
+      "categoryEn": "Crowd",
+      "nameZh": "骑兵石路马蹄队列",
+      "nameEn": "Cavalry Cobble Trot",
+      "mode": "loop",
+      "durationSec": 9.0
+    },
+    {
+      "path": "crowd/plaza_murmur.ogg",
+      "category": "crowd",
+      "categoryZh": "人流",
+      "categoryEn": "Crowd",
+      "nameZh": "广场人群交谈低语",
+      "nameEn": "Town Plaza Murmur",
+      "mode": "loop",
+      "durationSec": 10.0
+    },
+    {
+      "path": "mechanical/cogwheel_workshop.ogg",
+      "category": "mechanical",
+      "categoryZh": "机械",
+      "categoryEn": "Mechanical",
+      "nameZh": "黄铜齿轮工坊运转",
+      "nameEn": "Brass Cogwheel Workshop",
+      "mode": "loop",
+      "durationSec": 9.0
+    },
+    {
+      "path": "mechanical/steam_boiler.ogg",
+      "category": "mechanical",
+      "categoryZh": "机械",
+      "categoryEn": "Mechanical",
+      "nameZh": "蒸汽锅炉低鸣泄压",
+      "nameEn": "Steam Boiler Hum",
+      "mode": "loop",
+      "durationSec": 9.0
+    },
+    {
+      "path": "mechanical/clockwork_tower.ogg",
+      "category": "mechanical",
+      "categoryZh": "机械",
+      "categoryEn": "Mechanical",
+      "nameZh": "钟楼发条擒纵滴答",
+      "nameEn": "Clockwork Escapement",
+      "mode": "loop",
+      "durationSec": 9.0
+    },
+    {
+      "path": "mechanical/smithy_forge.ogg",
+      "category": "mechanical",
+      "categoryZh": "机械",
+      "categoryEn": "Mechanical",
+      "nameZh": "铁匠铺风箱打铁",
+      "nameEn": "Blacksmith Forge",
+      "mode": "loop",
+      "durationSec": 9.0
+    },
+    {
+      "path": "signal/town_bell.ogg",
+      "category": "signal",
+      "categoryZh": "信号",
+      "categoryEn": "Signal",
+      "nameZh": "青铜城钟报时",
+      "nameEn": "Bronze Town Bell",
+      "mode": "once",
+      "durationSec": 4.6
+    },
+    {
+      "path": "signal/war_horn.ogg",
+      "category": "signal",
+      "categoryZh": "信号",
+      "categoryEn": "Signal",
+      "nameZh": "城防铜号集结",
+      "nameEn": "Rampart War Horn",
+      "mode": "once",
+      "durationSec": 4.0
+    },
+    {
+      "path": "signal/steam_whistle.ogg",
+      "category": "signal",
+      "categoryZh": "信号",
+      "categoryEn": "Signal",
+      "nameZh": "蒸汽汽笛长鸣",
+      "nameEn": "Create Steam Whistle",
+      "mode": "once",
+      "durationSec": 3.4
+    },
+    {
+      "path": "signal/brass_chime.ogg",
+      "category": "signal",
+      "categoryZh": "信号",
+      "categoryEn": "Signal",
+      "nameZh": "黄铜风铃提示音",
+      "nameEn": "Brass Workshop Chime",
+      "mode": "once",
+      "durationSec": 3.0
+    }
+  ]
+}

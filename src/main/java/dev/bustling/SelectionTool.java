@@ -1,4 +1,5 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -13,7 +14,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 
 public final class SelectionTool {
    private static final List<double[]> AREA_POINTS = new ArrayList<>();
@@ -103,9 +103,8 @@ public final class SelectionTool {
       }
    }
 
-   public static void onTick(ClientTickEvent var0) {
-        if (var0.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+   public static void onTick(TickEvent.ClientTickEvent var0) {
+        if (var0.phase != TickEvent.Phase.END) return;
       if (WorldSystem.enabled) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.player != null && var1.level != null) {
@@ -328,7 +327,7 @@ public final class SelectionTool {
                   case AREA -> Texts.tr("common.area");
                   case PATH -> Texts.tr("common.path");
                   case DELETE -> Texts.tr("common.delete");
-                  case NODES -> Texts.tr("mode.nodes");
+                  default -> throw new IllegalStateException();
                });
             } else if (ToolItems.isCopy(var2)) {
                String var6 = Texts.tr("common.copy");
@@ -480,7 +479,8 @@ public final class SelectionTool {
                                              endPath();
                                              quiet(
                                                 () -> Component.literal(
-                                                   Texts.tr("debug.reloaded", CrowdData.EMITTERS.size(), CrowdData.totalCount()
+                                                   Texts.tr("debug.reloaded", 
+                                                      CrowdData.EMITTERS.size(), CrowdData.totalCount()
                                                    )
                                                 ),
                                                 false

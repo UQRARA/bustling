@@ -24,7 +24,6 @@ public final class MobMotion {
    private static final String NPC_DISPLAY_ONLY = "BustlingNpcDisplayOnly";
    private static final String OVERLAY = "GlowTexture";
    private static final String GLOW = "OverlayGlowing";
-   private static final Map<Class<?>, MobMotion.WalkState> WALKS = new WeakHashMap<>();
 
    private MobMotion() {
    }
@@ -198,12 +197,8 @@ public final class MobMotion {
    private static void stopWalk(Entity var0) {
       var0.setDeltaMovement(0.0, 0.0, 0.0);
       if (var0 instanceof LivingEntity var1) {
-         MobMotion.WalkState var2 = WALKS.computeIfAbsent(var1.walkAnimation.getClass(), MobMotion.WalkState::new);
-         if (var2.ready) {
-            var2.restore(var1.walkAnimation, var1.walkAnimation.position(), 0.0F, 0.0F);
-         } else {
-            var1.walkAnimation.setSpeed(0.0F);
-         }
+         var1.walkAnimation.setSpeed(0);
+         if (var1.walkAnimation instanceof dev.bustling.mixin.WalkStateAccessor walk) walk.bustling$setSpeedOld(0);
       }
    }
 
@@ -310,20 +305,19 @@ public final class MobMotion {
                      } catch (ReflectiveOperationException var30) {
                      }
                   } else if (var0 instanceof LivingEntity var32 && !var0.getClass().getName().startsWith("noppes.npcs.")) {
-                     MobMotion.WalkState var33 = WALKS.computeIfAbsent(var32.walkAnimation.getClass(), MobMotion.WalkState::new);
-                     float var36 = var32.walkAnimation.position();
-                     float var38 = var32.walkAnimation.speed();
-                     float var40 = var33.ready ? var33.old(var32.walkAnimation) : 0.0F;
-                     double var41 = var0.getX();
-                     double var25 = var0.getY();
-                     double var27 = var0.getZ();
-                     if (var33.ready) {
-                        var0.tick();
-                     }
-
-                     var0.setPos(var41, var25, var27);
-                     if (var33.ready) {
-                        var33.restore(var32.walkAnimation, var36, var38, var40);
+                     if (var32.walkAnimation instanceof dev.bustling.mixin.WalkStateAccessor walk) {
+                        float position = walk.bustling$getPosition();
+                        float speed = walk.bustling$getSpeed();
+                        float oldSpeed = walk.bustling$getSpeedOld();
+                        double x = var0.getX(), y = var0.getY(), z = var0.getZ();
+                        try {
+                           var0.tick();
+                        } finally {
+                           walk.bustling$setPosition(position);
+                           walk.bustling$setSpeed(speed);
+                           walk.bustling$setSpeedOld(oldSpeed);
+                           var0.setPos(x, y, z);
+                        }
                      }
 
                      CrowdNavigation.animateWalk(var32.walkAnimation, (float)Math.min(1.0, var15 * 4.0), 0.4F, var1, var2);
@@ -575,55 +569,4 @@ public final class MobMotion {
       }
    }
 
-   private static final class WalkState {
-      Method positionSet;
-      Method oldGet;
-      Method oldSet;
-      Field position;
-      Field speedOld;
-      boolean ready;
-
-      WalkState(Class<?> var1) {
-         try {
-            this.positionSet = var1.getMethod("setPosition", float.class);
-            this.oldGet = var1.getMethod("getSpeedOld");
-            this.oldSet = var1.getMethod("setSpeedOld", float.class);
-            this.ready = true;
-         } catch (ReflectiveOperationException var3) {
-            try {
-               this.position = var1.getDeclaredField("position");
-               this.speedOld = var1.getDeclaredField("speedOld");
-               this.position.setAccessible(true);
-               this.speedOld.setAccessible(true);
-               this.ready = true;
-            } catch (RuntimeException | ReflectiveOperationException var2) {
-               this.ready = false;
-            }
-         }
-      }
-
-      float old(Object var1) {
-         try {
-            return this.oldGet != null ? ((Number)this.oldGet.invoke(var1)).floatValue() : this.speedOld.getFloat(var1);
-         } catch (ReflectiveOperationException var2) {
-            return 0.0F;
-         }
-      }
-
-      void restore(WalkAnimationState var1, float var2, float var3, float var4) {
-         try {
-            if (this.positionSet != null) {
-               this.positionSet.invoke(var1, var2);
-               this.oldSet.invoke(var1, var4);
-            } else {
-               this.position.setFloat(var1, var2);
-               this.speedOld.setFloat(var1, var4);
-            }
-
-            var1.setSpeed(var3);
-         } catch (ReflectiveOperationException var5) {
-            this.ready = false;
-         }
-      }
-   }
 }

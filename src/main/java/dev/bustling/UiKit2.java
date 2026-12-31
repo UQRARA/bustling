@@ -1,55 +1,79 @@
 package dev.bustling;
 
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraftforge.client.event.RenderTooltipEvent.Color;
+import net.minecraftforge.client.event.RenderTooltipEvent;
 import net.minecraftforge.common.MinecraftForge;
 
+/**
+ * Multi-line safe tooltip renderer for Bustling UI panels (properly splits '\n' into lines instead of rendering tofu boxes).
+ */
 public final class UiKit2 {
-   private static boolean registered;
-   private static boolean drawingBustlingTooltip;
+    private static boolean registered;
+    private static boolean drawingBustlingTooltip;
 
-   private UiKit2() {
-   }
+    private UiKit2() {
+    }
 
-   public static void tooltip(GuiGraphics var0, String var1, int var2, int var3) {
-      if (var1 != null && !var1.isEmpty()) {
-         ensureColors();
-         boolean var4 = drawingBustlingTooltip;
-         drawingBustlingTooltip = true;
+    public static void tooltip(GuiGraphics graphics, String text, int x, int y) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        String clean = text.replace("\r", "");
+        ensureColors();
+        boolean prev = drawingBustlingTooltip;
+        drawingBustlingTooltip = true;
+        try {
+            Font font = Minecraft.getInstance().font;
+            if (clean.indexOf('\n') >= 0) {
+                String[] rawLines = clean.split("\n", -1);
+                List<Component> lines = new ArrayList<>(rawLines.length);
+                for (int i = 0; i < rawLines.length; i++) {
+                    String line = rawLines[i];
+                    if (line.isEmpty() && i == rawLines.length - 1) continue;
+                    lines.add(i == 0
+                            ? Component.literal(line)
+                            : Component.literal(line).withStyle(ChatFormatting.GRAY));
+                }
+                if (!lines.isEmpty()) {
+                    graphics.renderComponentTooltip(font, lines, x, y);
+                }
+            } else {
+                graphics.renderTooltip(font, Component.literal(clean), x, y);
+            }
+        } finally {
+            drawingBustlingTooltip = prev;
+        }
+    }
 
-         try {
-            var0.renderTooltip(Minecraft.getInstance().font, Component.literal(var1), var2, var3);
-         } finally {
-            drawingBustlingTooltip = var4;
-         }
-      }
-   }
+    private static void ensureColors() {
+        if (registered) {
+            return;
+        }
+        registered = true;
+        try {
+            MinecraftForge.EVENT_BUS.addListener(UiKit2::onTooltipColor);
+        } catch (RuntimeException | LinkageError ignored) {
+        }
+    }
 
-   private static void ensureColors() {
-      if (!registered) {
-         registered = true;
-
-         try {
-            MinecraftForge.EVENT_BUS
-               .addListener(
-                  (Color var0x) -> {
-                     if (drawingBustlingTooltip) {
-                        int var1 = (UiTheme.panel >> 16 & 0xFF) * 299 + (UiTheme.panel >> 8 & 0xFF) * 587 + (UiTheme.panel & 0xFF) * 114 >= 160000
-                           ? 3423299
-                           : UiTheme.panel;
-                        int var2 = -268435456 | UiTheme.darken(var1, 0.16);
-                        int var3 = -268435456 | UiTheme.darken(var1, 0.02);
-                        var0x.setBackgroundStart(var2);
-                        var0x.setBackgroundEnd(var3);
-                        var0x.setBorderStart(0xFF000000 | UiTheme.bevel);
-                        var0x.setBorderEnd(0xFF000000 | UiTheme.outline);
-                     }
-                  }
-               );
-         } catch (LinkageError | RuntimeException var0) {
-         }
-      }
-   }
+    private static void onTooltipColor(RenderTooltipEvent.Color event) {
+        if (!drawingBustlingTooltip) {
+            return;
+        }
+        int panel = UiTheme.panel;
+        int luma = ((panel >> 16) & 0xFF) * 299 + ((panel >> 8) & 0xFF) * 587 + (panel & 0xFF) * 114;
+        int base = luma >= 160000 ? 0x343C43 : panel;
+        int bgStart = 0xF0000000 | UiTheme.darken(base, 0.16D);
+        int bgEnd = 0xF0000000 | UiTheme.darken(base, 0.02D);
+        event.setBackgroundStart(bgStart);
+        event.setBackgroundEnd(bgEnd);
+        event.setBorderStart(0xFF000000 | UiTheme.bevel);
+        event.setBorderEnd(0xFF000000 | UiTheme.outline);
+    }
 }

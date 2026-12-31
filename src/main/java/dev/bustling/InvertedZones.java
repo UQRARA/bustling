@@ -4,356 +4,488 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.Vec3;
 
-/** Spatial cache, exclusion enforcement, active avoidance, and stripe geometry for inverted areas. */
 final class InvertedZones {
-    static final class Zone {
-        final CrowdData.Emitter row;
-        final String dimension;
-        final List<double[]> contour;
-        final double minX, maxX, minY, maxY, minZ, maxZ;
+   private static final List<InvertedZones.Zone> ZONES = new ArrayList<>();
+   private static Level world;
+   private static long revision = Long.MIN_VALUE;
+   private static final double VERTICAL_TOLERANCE = 2.5;
 
-        Zone(CrowdData.Emitter row, List<double[]> contour) {
-            this.row = row;
-            this.dimension = row.dim;
-            this.contour = contour;
-            double x0 = Double.POSITIVE_INFINITY, x1 = Double.NEGATIVE_INFINITY;
-            double y0 = Double.POSITIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY;
-            double z0 = Double.POSITIVE_INFINITY, z1 = Double.NEGATIVE_INFINITY;
-            for (double[] p : contour) {
-                x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]);
-                y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
-                z0 = Math.min(z0, p[2]); z1 = Math.max(z1, p[2]);
+   private InvertedZones() {
+   }
+
+   static void clear() {
+      ZONES.clear();
+      world = null;
+      revision = Long.MIN_VALUE;
+   }
+
+   static List<InvertedZones.Zone> buildZones(String var0, List<CrowdData.Emitter> var1) {
+      if (var0 != null && var1 != null && !var1.isEmpty()) {
+         ArrayList var2 = new ArrayList();
+
+         for (CrowdData.Emitter var3 : var1) {
+            if (isInvertedZone(var3) && var3.subLevel == null && (var3.dim == null || var3.dim.isBlank() || var0.equals(var3.dim))) {
+               List var5 = NodeGeometry.polygon(var3);
+               if (var5 != null && var5.size() >= 3) {
+                  var2.add(new InvertedZones.Zone(var3, var5));
+               }
             }
-            this.minX = x0; this.maxX = x1;
-            this.minY = y0; this.maxY = y1;
-            this.minZ = z0; this.maxZ = z1;
-        }
-    }
+         }
 
-    private static final List<Zone> ZONES = new ArrayList<>();
-    private static Level world;
-    private static long revision = Long.MIN_VALUE;
-    private static final double VERTICAL_TOLERANCE = 2.5;
+         return var2.isEmpty() ? List.of() : List.copyOf(var2);
+      } else {
+         return List.of();
+      }
+   }
 
-    private InvertedZones() {}
+   static InvertedZones.Zone zoneAt(List<InvertedZones.Zone> var0, CrowdData.Emitter var1, double var2, double var4, double var6, double var8) {
+      if (var0 != null && !var0.isEmpty() && (var1 == null || var1.subLevel == null)) {
+         InvertedZones.Zone var10 = null;
+         double var11 = 0.0;
 
-    static void clear() {
-        ZONES.clear();
-        world = null;
-        revision = Long.MIN_VALUE;
-    }
-
-    static List<Zone> buildZones(String dim, List<CrowdData.Emitter> emitters) {
-        if (dim == null || emitters == null || emitters.isEmpty()) return List.of();
-        var list = new ArrayList<Zone>();
-        for (CrowdData.Emitter row : emitters) {
-            if (!isInvertedZone(row) || row.subLevel != null) continue;
-            if (row.dim != null && !row.dim.isBlank() && !dim.equals(row.dim)) continue;
-            var contour = NodeGeometry.polygon(row);
-            if (contour == null || contour.size() < 3) continue;
-            list.add(new Zone(row, contour));
-        }
-        return list.isEmpty() ? List.of() : List.copyOf(list);
-    }
-
-    static Zone zoneAt(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return null;
-        Zone deepest = null;
-        double best = 0;
-        for (Zone zone : zones) {
-            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
-            double depth = penetrationDepth(zone, x, z, radius);
-            if (depth > best && matchesHeight(zone, x, y, z)) {
-                best = depth;
-                deepest = zone;
+         for (InvertedZones.Zone var13 : var0) {
+            if (var1 == null || var1.dim == null || var13.dimension == null || var1.dim.equals(var13.dimension)) {
+               double var15 = penetrationDepth(var13, var2, var6, var8);
+               if (var15 > var11 && matchesHeight(var13, var2, var4, var6)) {
+                  var11 = var15;
+                  var10 = var13;
+               }
             }
-        }
-        return deepest;
-    }
+         }
 
-    static boolean blocksMovement(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        return zoneAt(zones, owner, x, y, z, radius) != null;
-    }
+         return var10;
+      } else {
+         return null;
+      }
+   }
 
-    static void refresh(Level level, long nextRevision) {
-        if (level == world && revision == nextRevision) return;
-        clear();
-        world = level;
-        revision = nextRevision;
-        if (level == null) return;
-        ZONES.addAll(buildZones(level.dimension().location().toString(), CrowdData.EMITTERS));
-    }
+   static boolean blocksMovement(List<InvertedZones.Zone> var0, CrowdData.Emitter var1, double var2, double var4, double var6, double var8) {
+      return zoneAt(var0, var1, var2, var4, var6, var8) != null;
+   }
 
-    static boolean isInvertedZone(CrowdData.Emitter row) {
-        return row != null && row.enabled && !row.isLine()
-                && !NodeGeometry.openBoundary(row) && NodeGeometry.inverted(row);
-    }
+   static void refresh(Level var0, long var1) {
+      if (var0 != world || revision != var1) {
+         clear();
+         world = var0;
+         revision = var1;
+         if (var0 != null) {
+            ZONES.addAll(buildZones(var0.dimension().location().toString(), CrowdData.EMITTERS));
+         }
+      }
+   }
 
-    private static boolean matchesHeight(Zone zone, double x, double y, double z) {
-        if (y < zone.minY - VERTICAL_TOLERANCE || y > zone.maxY + VERTICAL_TOLERANCE) return false;
-        double surface = LayoutSurface.height(zone.row, x, z);
-        return !Double.isFinite(surface) || Math.abs(y - surface) <= VERTICAL_TOLERANCE + 1.0;
-    }
+   static boolean isInvertedZone(CrowdData.Emitter var0) {
+      return var0 != null && var0.enabled && !var0.isLine() && !NodeGeometry.openBoundary(var0) && NodeGeometry.inverted(var0);
+   }
 
-    static double penetrationDepth(Zone zone, double x, double z, double radius) {
-        if (x + radius < zone.minX || x - radius > zone.maxX
-                || z + radius < zone.minZ || z - radius > zone.maxZ) return 0;
-        double edgeDist = edgeDistance(zone.contour, x, z);
-        if (pointInPolygon(zone.contour, x, z)) return edgeDist + radius;
-        return Math.max(0, radius - edgeDist);
-    }
+   private static boolean matchesHeight(InvertedZones.Zone var0, double var1, double var3, double var5) {
+      if (!(var3 < var0.minY - 2.5) && !(var3 > var0.maxY + 2.5)) {
+         double var7 = LayoutSurface.height(var0.row, var1, var5);
+         return !Double.isFinite(var7) || Math.abs(var3 - var7) <= 3.5;
+      } else {
+         return false;
+      }
+   }
 
-    private static boolean pointInPolygon(List<double[]> polygon, double x, double z) {
-        boolean inside = false;
-        int n = polygon.size();
-        for (int i = 0, j = n - 1; i < n; j = i++) {
-            double[] a = polygon.get(i), b = polygon.get(j);
-            if ((a[2] > z) != (b[2] > z) && x < (b[0] - a[0]) * (z - a[2]) / (b[2] - a[2]) + a[0]) {
-                inside = !inside;
+   static double penetrationDepth(InvertedZones.Zone var0, double var1, double var3, double var5) {
+      if (!(var1 + var5 < var0.minX) && !(var1 - var5 > var0.maxX) && !(var3 + var5 < var0.minZ) && !(var3 - var5 > var0.maxZ)) {
+         double var7 = edgeDistance(var0.contour, var1, var3);
+         return pointInPolygon(var0.contour, var1, var3) ? var7 + var5 : Math.max(0.0, var5 - var7);
+      } else {
+         return 0.0;
+      }
+   }
+
+   private static boolean pointInPolygon(List<double[]> var0, double var1, double var3) {
+      boolean var5 = false;
+      int var6 = var0.size();
+      int var7 = 0;
+
+      for (int var8 = var6 - 1; var7 < var6; var8 = var7++) {
+         double[] var9 = (double[])var0.get(var7);
+         double[] var10 = (double[])var0.get(var8);
+         if (var9[2] > var3 != var10[2] > var3 && var1 < (var10[0] - var9[0]) * (var3 - var9[2]) / (var10[2] - var9[2]) + var9[0]) {
+            var5 = !var5;
+         }
+      }
+
+      return var5;
+   }
+
+   private static double edgeDistance(List<double[]> var0, double var1, double var3) {
+      double var5 = Double.POSITIVE_INFINITY;
+      int var7 = var0.size();
+
+      for (int var8 = 0; var8 < var7; var8++) {
+         double[] var9 = (double[])var0.get(var8);
+         double[] var10 = (double[])var0.get((var8 + 1) % var7);
+         double var11 = var10[0] - var9[0];
+         double var13 = var10[2] - var9[2];
+         double var15 = var11 * var11 + var13 * var13;
+         double var17 = var15 < 1.0E-8 ? 0.0 : Compat1201.clamp(((var1 - var9[0]) * var11 + (var3 - var9[2]) * var13) / var15, 0.0, 1.0);
+         var5 = Math.min(var5, Math.hypot(var1 - (var9[0] + var17 * var11), var3 - (var9[2] + var17 * var13)));
+      }
+
+      return var5;
+   }
+
+   static InvertedZones.Zone zoneAt(CrowdData.Emitter var0, double var1, double var3, double var5, double var7) {
+      if (!ZONES.isEmpty() && (var0 == null || var0.subLevel == null)) {
+         InvertedZones.Zone var9 = null;
+         double var10 = 0.0;
+
+         for (InvertedZones.Zone var12 : ZONES) {
+            if (var0 == null || var0.dim == null || var12.dimension == null || var0.dim.equals(var12.dimension)) {
+               double var14 = penetrationDepth(var12, var1, var5, var7);
+               if (var14 > var10 && matchesHeight(var12, var1, var3, var5)) {
+                  var10 = var14;
+                  var9 = var12;
+               }
             }
-        }
-        return inside;
-    }
+         }
 
-    private static double edgeDistance(List<double[]> polygon, double x, double z) {
-        double best = Double.POSITIVE_INFINITY;
-        int n = polygon.size();
-        for (int i = 0; i < n; i++) {
-            double[] a = polygon.get(i), b = polygon.get((i + 1) % n);
-            double dx = b[0] - a[0], dz = b[2] - a[2];
-            double len2 = dx * dx + dz * dz;
-            double t = len2 < 1e-8 ? 0 : ForgeJdk.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / len2, 0, 1);
-            best = Math.min(best, Math.hypot(x - (a[0] + t * dx), z - (a[2] + t * dz)));
-        }
-        return best;
-    }
+         return var9;
+      } else {
+         return null;
+      }
+   }
 
-    static Zone zoneAt(CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        if (ZONES.isEmpty() || owner != null && owner.subLevel != null) return null;
-        Zone deepest = null;
-        double best = 0;
-        for (Zone zone : ZONES) {
-            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
-            double depth = penetrationDepth(zone, x, z, radius);
-            if (depth > best && matchesHeight(zone, x, y, z)) {
-                best = depth;
-                deepest = zone;
+   static boolean inside(CrowdData.Emitter var0, double var1, double var3, double var5, double var7) {
+      return zoneAt(var0, var1, var3, var5, var7) != null;
+   }
+
+   static boolean nearby(CrowdData.Emitter var0, double var1, double var3, double var5, double var7) {
+      return zoneAt(var0, var1, var3, var5, var7) != null;
+   }
+
+   static boolean blocksSpawn(CrowdData.Emitter var0, double var1, double var3, double var5, double var7) {
+      return zoneAt(var0, var1, var3, var5, var7 + 0.2) != null;
+   }
+
+   static boolean blocksStep(CrowdData.Emitter var0, double var1, double var3, double var5, double var7, double var9, double var11) {
+      return blocksStep(ZONES, var0, var1, var3, var5, var7, var9, var11);
+   }
+
+   static boolean blocksStep(
+      List<InvertedZones.Zone> var0, CrowdData.Emitter var1, double var2, double var4, double var6, double var8, double var10, double var12
+   ) {
+      if (var0 != null && !var0.isEmpty() && (var1 == null || var1.subLevel == null)) {
+         double var14 = (var2 + var8) * 0.5;
+         double var16 = (var6 + var10) * 0.5;
+
+         for (InvertedZones.Zone var18 : var0) {
+            if ((var1 == null || var1.dim == null || var18.dimension == null || var1.dim.equals(var18.dimension))
+               && (matchesHeight(var18, var8, var4, var10) || matchesHeight(var18, var2, var4, var6))) {
+               double var20 = penetrationDepth(var18, var8, var10, var12);
+               double var22 = penetrationDepth(var18, var14, var16, var12);
+               double var24 = Math.max(var20, var22);
+               if (!(var24 <= 0.0)) {
+                  double var26 = penetrationDepth(var18, var2, var6, var12);
+                  if (var26 <= 0.0 || var20 >= var26 - 0.002) {
+                     return true;
+                  }
+               }
             }
-        }
-        return deepest;
-    }
+         }
 
-    static boolean inside(CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        return zoneAt(owner, x, y, z, radius) != null;
-    }
+         return false;
+      } else {
+         return false;
+      }
+   }
 
-    static boolean nearby(CrowdData.Emitter owner, double x, double y, double z, double margin) {
-        return zoneAt(owner, x, y, z, margin) != null;
-    }
+   static double outwardHeading(InvertedZones.Zone var0, double var1, double var3, int var5) {
+      double var6 = Double.POSITIVE_INFINITY;
+      double var8 = 0.0;
+      double var10 = 0.0;
+      int var12 = var0.contour.size();
 
-    static boolean blocksSpawn(CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        return zoneAt(owner, x, y, z, radius + 0.20) != null;
-    }
+      for (int var13 = 0; var13 < var12; var13++) {
+         double[] var14 = var0.contour.get(var13);
+         double[] var15 = var0.contour.get((var13 + 1) % var12);
+         double var16 = var15[0] - var14[0];
+         double var18 = var15[2] - var14[2];
+         double var20 = var16 * var16 + var18 * var18;
+         if (!(var20 < 1.0E-8)) {
+            double var22 = Compat1201.clamp(((var1 - var14[0]) * var16 + (var3 - var14[2]) * var18) / var20, 0.0, 1.0);
+            double var24 = var14[0] + var22 * var16;
+            double var26 = var14[2] + var22 * var18;
+            double var28 = var24 - var1;
+            double var30 = var26 - var3;
+            double var32 = Math.hypot(var28, var30);
+            if (var32 < var6) {
+               var6 = var32;
+               if (var32 > 1.0E-5) {
+                  boolean var34 = pointInPolygon(var0.contour, var1, var3);
+                  double var35 = var34 ? 1.0 : -1.0;
+                  var8 = var28 / var32 * var35;
+                  var10 = var30 / var32 * var35;
+               } else {
+                  double var40 = Math.sqrt(var20);
+                  double var36 = var18 / var40;
+                  double var38 = -var16 / var40;
+                  if (pointInPolygon(var0.contour, var24 + var36 * 0.05, var26 + var38 * 0.05)) {
+                     var36 = -var36;
+                     var38 = -var38;
+                  }
 
-    /** Hard barrier preventing entry into inverted zones while permitting trapped walkers to step strictly outward. */
-    static boolean blocksStep(CrowdData.Emitter owner, double x, double y, double z, double nx, double nz, double radius) {
-        return blocksStep(ZONES, owner, x, y, z, nx, nz, radius);
-    }
-
-    static boolean blocksStep(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double nx, double nz, double radius) {
-        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return false;
-        double mx = (x + nx) * 0.5, mz = (z + nz) * 0.5;
-        for (Zone zone : zones) {
-            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
-            if (!matchesHeight(zone, nx, y, nz) && !matchesHeight(zone, x, y, z)) continue;
-            double dEnd = penetrationDepth(zone, nx, nz, radius);
-            double dMid = penetrationDepth(zone, mx, mz, radius);
-            double dMax = Math.max(dEnd, dMid);
-            if (dMax <= 0) continue;
-            double dStart = penetrationDepth(zone, x, z, radius);
-            if (dStart <= 0 || dEnd >= dStart - 0.002) return true;
-        }
-        return false;
-    }
-
-    /** Compute nearest exit heading from inside or edge of an inverted zone. */
-    static double outwardHeading(Zone zone, double x, double z, int seedIndex) {
-        double bestDist = Double.POSITIVE_INFINITY;
-        double outX = 0, outZ = 0;
-        int n = zone.contour.size();
-        for (int i = 0; i < n; i++) {
-            double[] a = zone.contour.get(i), b = zone.contour.get((i + 1) % n);
-            double dx = b[0] - a[0], dz = b[2] - a[2];
-            double len2 = dx * dx + dz * dz;
-            if (len2 < 1e-8) continue;
-            double t = ForgeJdk.clamp(((x - a[0]) * dx + (z - a[2]) * dz) / len2, 0, 1);
-            double px = a[0] + t * dx, pz = a[2] + t * dz;
-            double ox = px - x, oz = pz - z;
-            double d = Math.hypot(ox, oz);
-            if (d < bestDist) {
-                bestDist = d;
-                if (d > 1e-5) {
-                    boolean inside = pointInPolygon(zone.contour, x, z);
-                    double sign = inside ? 1.0 : -1.0;
-                    outX = (ox / d) * sign;
-                    outZ = (oz / d) * sign;
-                } else {
-                    double len = Math.sqrt(len2);
-                    double tx = dz / len, tz = -dx / len;
-                    if (pointInPolygon(zone.contour, px + tx * 0.05, pz + tz * 0.05)) {
-                        tx = -tx;
-                        tz = -tz;
-                    }
-                    outX = tx;
-                    outZ = tz;
-                }
+                  var8 = var36;
+                  var10 = var38;
+               }
             }
-        }
-        return Math.hypot(outX, outZ) > 1e-5 ? Math.atan2(outX, outZ) : (seedIndex * 2.3999632297 % (Math.PI * 2.0));
-    }
+         }
+      }
 
-    /** True if any sample along horizontal segment (x,z)->(tx,tz) penetrates an inverted zone. */
-    static boolean blocksSegment(CrowdData.Emitter owner, double x, double y, double z, double tx, double tz, double radius) {
-        return blocksSegment(ZONES, owner, x, y, z, tx, tz, radius);
-    }
+      return Math.hypot(var8, var10) > 1.0E-5 ? Math.atan2(var8, var10) : var5 * 2.3999632297 % (Math.PI * 2);
+   }
 
-    static boolean blocksSegment(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double tx, double tz, double radius) {
-        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return false;
-        double len = Math.hypot(tx - x, tz - z);
-        int samples = Math.max(2, (int)Math.ceil(len / 0.55));
-        for (Zone zone : zones) {
-            if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
-            if (!matchesHeight(zone, x, y, z) && !matchesHeight(zone, tx, y, tz)) continue;
-            double pad = radius + 0.05;
-            double segMinX = Math.min(x, tx) - pad, segMaxX = Math.max(x, tx) + pad;
-            double segMinZ = Math.min(z, tz) - pad, segMaxZ = Math.max(z, tz) + pad;
-            if (segMaxX < zone.minX || segMinX > zone.maxX || segMaxZ < zone.minZ || segMinZ > zone.maxZ) continue;
-            for (int i = 1; i <= samples; i++) {
-                double t = (double)i / samples;
-                double sx = x + (tx - x) * t, sz = z + (tz - z) * t;
-                if (penetrationDepth(zone, sx, sz, radius) > 0) return true;
+   static boolean blocksSegment(CrowdData.Emitter var0, double var1, double var3, double var5, double var7, double var9, double var11) {
+      return blocksSegment(ZONES, var0, var1, var3, var5, var7, var9, var11);
+   }
+
+   static boolean blocksSegment(
+      List<InvertedZones.Zone> var0, CrowdData.Emitter var1, double var2, double var4, double var6, double var8, double var10, double var12
+   ) {
+      if (var0 != null && !var0.isEmpty() && (var1 == null || var1.subLevel == null)) {
+         double var14 = Math.hypot(var8 - var2, var10 - var6);
+         int var16 = Math.max(2, (int)Math.ceil(var14 / 0.55));
+
+         for (InvertedZones.Zone var17 : var0) {
+            if ((var1 == null || var1.dim == null || var17.dimension == null || var1.dim.equals(var17.dimension))
+               && (matchesHeight(var17, var2, var4, var6) || matchesHeight(var17, var8, var4, var10))) {
+               double var19 = var12 + 0.05;
+               double var21 = Math.min(var2, var8) - var19;
+               double var23 = Math.max(var2, var8) + var19;
+               double var25 = Math.min(var6, var10) - var19;
+               double var27 = Math.max(var6, var10) + var19;
+               if (!(var23 < var17.minX) && !(var21 > var17.maxX) && !(var27 < var17.minZ) && !(var25 > var17.maxZ)) {
+                  for (int var29 = 1; var29 <= var16; var29++) {
+                     double var30 = (double)var29 / var16;
+                     double var32 = var2 + (var8 - var2) * var30;
+                     double var34 = var6 + (var10 - var6) * var30;
+                     if (penetrationDepth(var17, var32, var34, var12) > 0.0) {
+                        return true;
+                     }
+                  }
+               }
             }
-        }
-        return false;
-    }
+         }
 
-    record Steering(double heading, int side) {}
+         return false;
+      } else {
+         return false;
+      }
+   }
 
-    /** Suggest an avoidance tangent heading if current trajectory leads toward a nearby inverted zone. */
-    static Double avoidHeading(CrowdData.Emitter owner, double x, double y, double z, double radius,
-                              double vx, double vz, int seedIndex) {
-        Steering s = steer(owner, x, y, z, radius, vx, vz, 0, seedIndex);
-        return s == null ? null : s.heading();
-    }
+   static Double avoidHeading(CrowdData.Emitter var0, double var1, double var3, double var5, double var7, double var9, double var11, int var13) {
+      InvertedZones.Steering var14 = steer(var0, var1, var3, var5, var7, var9, var11, 0, var13);
+      return var14 == null ? null : var14.heading();
+   }
 
-    /** Suggest a smooth, hysteretic tangent steering heading and perimeter side around nearby inverted zones. */
-    static Steering steer(CrowdData.Emitter owner, double x, double y, double z, double radius,
-                          double vx, double vz, int preferredSide, int seedIndex) {
-        return steer(ZONES, owner, x, y, z, radius, vx, vz, preferredSide, seedIndex);
-    }
+   static InvertedZones.Steering steer(
+      CrowdData.Emitter var0, double var1, double var3, double var5, double var7, double var9, double var11, int var13, int var14
+   ) {
+      return steer(ZONES, var0, var1, var3, var5, var7, var9, var11, var13, var14);
+   }
 
-    static Steering steer(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius,
-                          double vx, double vz, int preferredSide, int seedIndex) {
-        if (zones == null || zones.isEmpty() || owner != null && owner.subLevel != null) return null;
-        double speed = Math.hypot(vx, vz);
-        if (speed < 1e-4) return null;
-        double ux = vx / speed, uz = vz / speed;
-        double margin = radius + 0.45;
-        Zone hitZone = null;
-        for (double dist : new double[]{0.35, 0.90, 1.55}) {
-            double sx = x + ux * dist, sz = z + uz * dist;
-            for (Zone zone : zones) {
-                if (owner != null && owner.dim != null && zone.dimension != null && !owner.dim.equals(zone.dimension)) continue;
-                if (!matchesHeight(zone, sx, y, sz)) continue;
-                if (penetrationDepth(zone, sx, sz, margin) > 0) {
-                    hitZone = zone;
-                    break;
-                }
+   static InvertedZones.Steering steer(
+      List<InvertedZones.Zone> var0,
+      CrowdData.Emitter var1,
+      double var2,
+      double var4,
+      double var6,
+      double var8,
+      double var10,
+      double var12,
+      int var14,
+      int var15
+   ) {
+      if (var0 != null && !var0.isEmpty() && (var1 == null || var1.subLevel == null)) {
+         double var16 = Math.hypot(var10, var12);
+         if (var16 < 1.0E-4) {
+            return null;
+         } else {
+            double var18 = var10 / var16;
+            double var20 = var12 / var16;
+            double var22 = var8 + 0.45;
+            InvertedZones.Zone var24 = null;
+
+            double[] var29;
+            for (double var25 : var29 = new double[]{0.35, 0.9, 1.55}) {
+               double var30 = var2 + var18 * var25;
+               double var32 = var6 + var20 * var25;
+
+               for (InvertedZones.Zone var34 : var0) {
+                  if ((var1 == null || var1.dim == null || var34.dimension == null || var1.dim.equals(var34.dimension))
+                     && matchesHeight(var34, var30, var4, var32)
+                     && penetrationDepth(var34, var30, var32, var22) > 0.0) {
+                     var24 = var34;
+                     break;
+                  }
+               }
+
+               if (var24 != null) {
+                  break;
+               }
             }
-            if (hitZone != null) break;
-        }
-        if (hitZone == null) return null;
-        double out = outwardHeading(hitZone, x, z, seedIndex);
-        double nx = Math.sin(out), nz = Math.cos(out);
-        double movingOut = ux * nx + uz * nz;
-        if (movingOut > 0.55 && penetrationDepth(hitZone, x, z, radius + 0.15) <= 0) return null;
-        // Tangent T(side) = (-nz * side, +nx * side); dot(U, T) = side * (uz * nx - ux * nz).
-        double aligned = uz * nx - ux * nz;
-        int side = preferredSide != 0 ? (preferredSide > 0 ? 1 : -1)
-                : (Math.abs(aligned) > 0.08 ? (aligned > 0 ? 1 : -1) : ((seedIndex & 1) == 0 ? 1 : -1));
-        if (owner != null) {
-            double probe = radius + 0.65;
-            double px1 = x + (-nz * side + nx * 0.15) * probe;
-            double pz1 = z + (nx * side + nz * 0.15) * probe;
-            boolean ok1 = PathBranches.insideTravelArea(owner, px1, pz1, radius) && !blocksMovement(zones, owner, px1, y, pz1, radius);
-            if (!ok1) {
-                double px2 = x + (nz * side + nx * 0.15) * probe;
-                double pz2 = z + (-nx * side + nz * 0.15) * probe;
-                boolean ok2 = PathBranches.insideTravelArea(owner, px2, pz2, radius) && !blocksMovement(zones, owner, px2, y, pz2, radius);
-                if (ok2) side = -side;
-            }
-        }
-        double curDepth = penetrationDepth(hitZone, x, z, radius + 0.25);
-        double pushOut = curDepth > 0 ? 0.35 : 0.08;
-        double tx = -nz * side + nx * pushOut;
-        double tz = nx * side + nz * pushOut;
-        return new Steering(Math.atan2(tx, tz), side);
-    }
 
-    /** Push a candidate spawn point outside an enclosing inverted zone along shortest boundary exit, or null if impossible. */
-    static double[] escapePoint(CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        return escapePoint(ZONES, owner, x, y, z, radius);
-    }
+            if (var24 == null) {
+               return null;
+            } else {
+               double var48 = outwardHeading(var24, var2, var6, var15);
+               double var49 = Math.sin(var48);
+               double var50 = Math.cos(var48);
+               double var31 = var18 * var49 + var20 * var50;
+               if (var31 > 0.55 && penetrationDepth(var24, var2, var6, var8 + 0.15) <= 0.0) {
+                  return null;
+               } else {
+                  double var33 = var20 * var49 - var18 * var50;
+                  int var51 = var14 != 0 ? (var14 > 0 ? 1 : -1) : (Math.abs(var33) > 0.08 ? (var33 > 0.0 ? 1 : -1) : ((var15 & 1) == 0 ? 1 : -1));
+                  if (var1 != null) {
+                     double var36 = var8 + 0.65;
+                     double var38 = var2 + (-var50 * var51 + var49 * 0.15) * var36;
+                     double var40 = var6 + (var49 * var51 + var50 * 0.15) * var36;
+                     boolean var42 = PathBranches.insideTravelArea(var1, var38, var40, var8) && !blocksMovement(var0, var1, var38, var4, var40, var8);
+                     if (!var42) {
+                        double var43 = var2 + (var50 * var51 + var49 * 0.15) * var36;
+                        double var45 = var6 + (-var49 * var51 + var50 * 0.15) * var36;
+                        boolean var47 = PathBranches.insideTravelArea(var1, var43, var45, var8) && !blocksMovement(var0, var1, var43, var4, var45, var8);
+                        if (var47) {
+                           var51 = -var51;
+                        }
+                     }
+                  }
 
-    static double[] escapePoint(List<Zone> zones, CrowdData.Emitter owner, double x, double y, double z, double radius) {
-        Zone zone = zoneAt(zones, owner, x, y, z, radius + 0.25);
-        if (zone == null) return new double[]{x, z};
-        double depth = penetrationDepth(zone, x, z, radius + 0.40);
-        double heading = outwardHeading(zone, x, z, 0);
-        double push = depth + 0.55;
-        return new double[]{x + Math.sin(heading) * push, z + Math.cos(heading) * push};
-    }
+                  double var52 = penetrationDepth(var24, var2, var6, var8 + 0.25);
+                  double var53 = var52 > 0.0 ? 0.35 : 0.08;
+                  double var54 = -var50 * var51 + var49 * var53;
+                  double var55 = var49 * var51 + var50 * var53;
+                  return new InvertedZones.Steering(Math.atan2(var54, var55), var51);
+               }
+            }
+         }
+      } else {
+         return null;
+      }
+   }
 
-    /** Compute clipped 45-degree diagonal caution-stripe segments [x0, z0, x1, z1] inside a polygon XZ contour. */
-    static List<double[]> diagonalStripesXZ(List<double[]> polygon, double spacing) {
-        if (polygon == null || polygon.size() < 3 || spacing <= 0.05) return List.of();
-        double minU = Double.POSITIVE_INFINITY, maxU = Double.NEGATIVE_INFINITY;
-        for (double[] p : polygon) {
-            double u = p[0] - p[2];
-            minU = Math.min(minU, u);
-            maxU = Math.max(maxU, u);
-        }
-        double span = maxU - minU;
-        if (!Double.isFinite(span) || span < 1e-4) return List.of();
-        double step = Math.max(spacing, span / 52.0);
-        int n = polygon.size();
-        var segments = new ArrayList<double[]>();
-        double[] hits = new double[n];
-        for (double u = Math.floor(minU / step) * step + step * 0.5; u < maxU; u += step) {
-            int count = 0;
-            for (int i = 0; i < n; i++) {
-                double[] a = polygon.get(i), b = polygon.get((i + 1) % n);
-                double ua = a[0] - a[2], ub = b[0] - b[2];
-                // Half-open vertex rule avoids double-counting vertices on scanline
-                if ((ua <= u && ub > u) || (ub <= u && ua > u)) {
-                    double t = (u - ua) / (ub - ua);
-                    double vx = a[0] + t * (b[0] - a[0]);
-                    double vz = a[2] + t * (b[2] - a[2]);
-                    hits[count++] = vx + vz;
-                }
+   static double[] escapePoint(CrowdData.Emitter var0, double var1, double var3, double var5, double var7) {
+      return escapePoint(ZONES, var0, var1, var3, var5, var7);
+   }
+
+   static double[] escapePoint(List<InvertedZones.Zone> var0, CrowdData.Emitter var1, double var2, double var4, double var6, double var8) {
+      InvertedZones.Zone var10 = zoneAt(var0, var1, var2, var4, var6, var8 + 0.25);
+      if (var10 == null) {
+         return new double[]{var2, var6};
+      } else {
+         double var11 = penetrationDepth(var10, var2, var6, var8 + 0.4);
+         double var13 = outwardHeading(var10, var2, var6, 0);
+         double var15 = var11 + 0.55;
+         return new double[]{var2 + Math.sin(var13) * var15, var6 + Math.cos(var13) * var15};
+      }
+   }
+
+   static List<double[]> diagonalStripesXZ(List<double[]> var0, double var1) {
+      if (var0 != null && var0.size() >= 3 && !(var1 <= 0.05)) {
+         double var3 = Double.POSITIVE_INFINITY;
+         double var5 = Double.NEGATIVE_INFINITY;
+
+         for (double[] var7 : var0) {
+            double var9 = var7[0] - var7[2];
+            var3 = Math.min(var3, var9);
+            var5 = Math.max(var5, var9);
+         }
+
+         double var30 = var5 - var3;
+         if (Double.isFinite(var30) && !(var30 < 1.0E-4)) {
+            double var31 = Math.max(var1, var30 / 52.0);
+            int var11 = var0.size();
+            ArrayList var12 = new ArrayList();
+            double[] var13 = new double[var11];
+
+            for (double var14 = Math.floor(var3 / var31) * var31 + var31 * 0.5; var14 < var5; var14 += var31) {
+               int var16 = 0;
+
+               for (int var17 = 0; var17 < var11; var17++) {
+                  double[] var18 = (double[])var0.get(var17);
+                  double[] var19 = (double[])var0.get((var17 + 1) % var11);
+                  double var20 = var18[0] - var18[2];
+                  double var22 = var19[0] - var19[2];
+                  if (var20 <= var14 && var22 > var14 || var22 <= var14 && var20 > var14) {
+                     double var24 = (var14 - var20) / (var22 - var20);
+                     double var26 = var18[0] + var24 * (var19[0] - var18[0]);
+                     double var28 = var18[2] + var24 * (var19[2] - var18[2]);
+                     var13[var16++] = var26 + var28;
+                  }
+               }
+
+               if (var16 >= 2) {
+                  Arrays.sort(var13, 0, var16);
+
+                  for (int var32 = 0; var32 + 1 < var16; var32 += 2) {
+                     double var33 = var13[var32];
+                     double var34 = var13[var32 + 1];
+                     if (!(var34 - var33 < 0.15)) {
+                        double var35 = 0.5 * (var14 + var33);
+                        double var36 = 0.5 * (var33 - var14);
+                        double var37 = 0.5 * (var14 + var34);
+                        double var38 = 0.5 * (var34 - var14);
+                        var12.add(new double[]{var35, var36, var37, var38});
+                     }
+                  }
+               }
             }
-            if (count < 2) continue;
-            Arrays.sort(hits, 0, count);
-            for (int i = 0; i + 1 < count; i += 2) {
-                double v0 = hits[i], v1 = hits[i + 1];
-                if (v1 - v0 < 0.15) continue;
-                double x0 = 0.5 * (u + v0), z0 = 0.5 * (v0 - u);
-                double x1 = 0.5 * (u + v1), z1 = 0.5 * (v1 - u);
-                segments.add(new double[]{x0, z0, x1, z1});
-            }
-        }
-        return segments;
-    }
+
+            return var12;
+         } else {
+            return List.of();
+         }
+      } else {
+         return List.of();
+      }
+   }
+
+   record Steering(double heading, int side) {
+   }
+
+   static final class Zone {
+      final CrowdData.Emitter row;
+      final String dimension;
+      final List<double[]> contour;
+      final double minX;
+      final double maxX;
+      final double minY;
+      final double maxY;
+      final double minZ;
+      final double maxZ;
+
+      Zone(CrowdData.Emitter var1, List<double[]> var2) {
+         this.row = var1;
+         this.dimension = var1.dim;
+         this.contour = var2;
+         double var3 = Double.POSITIVE_INFINITY;
+         double var5 = Double.NEGATIVE_INFINITY;
+         double var7 = Double.POSITIVE_INFINITY;
+         double var9 = Double.NEGATIVE_INFINITY;
+         double var11 = Double.POSITIVE_INFINITY;
+         double var13 = Double.NEGATIVE_INFINITY;
+
+         for (double[] var15 : var2) {
+            var3 = Math.min(var3, var15[0]);
+            var5 = Math.max(var5, var15[0]);
+            var7 = Math.min(var7, var15[1]);
+            var9 = Math.max(var9, var15[1]);
+            var11 = Math.min(var11, var15[2]);
+            var13 = Math.max(var13, var15[2]);
+         }
+
+         this.minX = var3;
+         this.maxX = var5;
+         this.minY = var7;
+         this.maxY = var9;
+         this.minZ = var11;
+         this.maxZ = var13;
+      }
+   }
 }

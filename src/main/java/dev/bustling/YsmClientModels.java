@@ -1,387 +1,454 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import com.mojang.authlib.GameProfile;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.Map.Entry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.client.event.RenderNameTagEvent;
 import net.minecraftforge.eventbus.api.Event;
 
 public final class YsmClientModels {
-    private static final String PREFIX = "bustling:ysm_model/";
-    private static final int REFRESH_TICKS = 20;
-    private static final int PROXY_TTL = 200;
-    private static final Map<ProxyKey, Proxy> PROXIES = new HashMap<>();
-    private static ClientLevel level;
-    private static Marker seatedRenderVehicle;
-    private static Bindings api;
-    private static boolean attempted;
-    private static int tick;
-    private static int revision;
-    private static Map<String, Model> models = Map.of();
-    private static Map<?, ?> lastCatalog;
-    private static Set<?> lastPermissions = Set.of();
-    private static String lastLanguage;
+   private static final String PREFIX = "bustling:ysm_model/";
+   private static final int REFRESH_TICKS = 20;
+   private static final int PROXY_TTL = 200;
+   private static final Map<YsmClientModels.ProxyKey, YsmClientModels.Proxy> PROXIES = new HashMap<>();
+   private static ClientLevel level;
+   private static Marker seatedRenderVehicle;
+   private static YsmClientModels.Bindings api;
+   private static boolean attempted;
+   private static int tick;
+   private static int revision;
+   private static Map<String, YsmClientModels.Model> models = Map.of();
+   private static Map<?, ?> lastCatalog;
+   private static Set<?> lastPermissions = Set.of();
+   private static String lastLanguage;
 
-    record Model(String id, String texture, ClientSkinPacks.Listing listing) {}
-    private record ProxyKey(String group, int index) {}
+   private YsmClientModels() {
+   }
 
-    private static final class Proxy {
-        final Model model;
-        final RemotePlayer player;
-        int lastSeen;
+   static boolean isCrowdPlayer(Entity var0) {
+      return var0 instanceof YsmClientModels.CrowdPlayer || NativeAnimLayer.isNativePlayer(var0);
+   }
 
-        Proxy(Model model, RemotePlayer player) {
-            this.model = model;
-            this.player = player;
-        }
-    }
+   static String rowId(String var0) {
+      return "bustling:ysm_model/" + var0;
+   }
 
-    private static final class CrowdPlayer extends RemotePlayer {
-        boolean floating, sitting, hadGunSynced, wasAiming, wasFiring, wasReloading, wasSwinging;
-        long lastSwingUntil = Long.MIN_VALUE;
-        double strideCadence = 1;
+   static boolean isModelRow(String var0) {
+      return var0 != null && var0.startsWith("bustling:ysm_model/");
+   }
 
-        CrowdPlayer(ClientLevel level) {
-            super(level, new GameProfile(UUID.randomUUID(), "Bustling"));
-            setOnGround(true);
-        }
+   static void reloadLocalModels() {
+      IntegratedServer var0 = Minecraft.getInstance().getSingleplayerServer();
+      if (var0 != null && available()) {
+         var0.execute(() -> var0.getCommands().performPrefixedCommand(var0.createCommandSourceStack(), "ysm model reload"));
+      }
+   }
 
-        @Override public Component getDisplayName() {
-            return Component.empty();
-        }
+   static int revision() {
+      return revision;
+   }
 
-        @Override public boolean isInWater() {
-            return floating;
-        }
+   static List<YsmClientModels.Model> models() {
+      return WorldSystem.isCompatDisabled("yes_steve_model") ? List.of() : List.copyOf(models.values());
+   }
 
-        @Override public Vec3 getDeltaMovement() {
-            Vec3 motion = super.getDeltaMovement();
-            return strideCadence == 1 ? motion : motion.multiply(strideCadence, 1, strideCadence);
-        }
+   static ClientSkinPacks.Listing firstListing() {
+      Iterator var0 = models.values().iterator();
+      return var0.hasNext() ? ((YsmClientModels.Model)var0.next()).listing() : null;
+   }
 
-        @Override public boolean isPassenger() {
-            return sitting || super.isPassenger();
-        }
+   static boolean addModels(CrowdData.Emitter var0, List<YsmClientModels.Model> var1) {
+      if (var0 != null && !AppearanceModes.isWhite(var0) && !var1.isEmpty()) {
+         int var2 = 0;
 
-        @Override public Entity getVehicle() {
-            if (!sitting) return super.getVehicle();
-            // YSM uses its generic "sit" animation for a mount without a vehicle-specific pose.
-            if (seatedRenderVehicle == null || seatedRenderVehicle.level() != level()) {
-                seatedRenderVehicle = new Marker(EntityType.MARKER, level());
+         for (YsmClientModels.Model var3 : var1) {
+            String var5 = var3.listing().rowId();
+            YsmClientModels.Model var6 = models.get(var5);
+            if (var6 != null && ObjectEntries.append(var0, var5, "", var6.listing().name())) {
+               var2++;
             }
-            return seatedRenderVehicle;
-        }
+         }
 
-        @Override public void tick() {
-            // MobMotion advances the visual clocks without running player physics or world interactions.
-        }
-    }
+         if (var2 == 0) {
+            return false;
+         } else {
+            ObjectEntries.finishAdding(var0, var2);
+            return true;
+         }
+      } else {
+         return false;
+      }
+   }
 
-    private YsmClientModels() {}
+   static ClientSkinPacks.Listing listing(String var0) {
+      YsmClientModels.Model var1 = models.get(var0);
+      return var1 == null ? null : var1.listing();
+   }
 
-    static boolean isCrowdPlayer(Entity entity) {
-        return entity instanceof CrowdPlayer;
-    }
+   static void tick(TickEvent.ClientTickEvent var0) {
+        if (var0.phase != TickEvent.Phase.END) return;
+      Minecraft var1 = Minecraft.getInstance();
+      if (var1.level != level) {
+         clear();
+         level = var1.level;
+      }
 
-    static String rowId(String id) {
-        return PREFIX + id;
-    }
+      if (level != null && var1.player != null) {
+         if (available()) {
+            if (tick++ % 20 == 0) {
+               if (!PROXIES.isEmpty()) {
+                  PROXIES.values().removeIf(var0x -> tick - var0x.lastSeen > 200);
+               }
 
-    static boolean isModelRow(String row) {
-        return row != null && row.startsWith(PREFIX);
-    }
-
-    static void reloadLocalModels() {
-        var server = Minecraft.getInstance().getSingleplayerServer();
-        if (server == null || !YsmSupport.available()) return;
-        // The integrated server owns the local YSM catalog, including unpacked models.
-        server.execute(() -> server.getCommands().performPrefixedCommand(
-                server.createCommandSourceStack(), "ysm model reload"));
-    }
-
-    static int revision() {
-        return revision;
-    }
-
-    static List<Model> models() {
-        return WorldSystem.isCompatDisabled("yes_steve_model") ? List.of() : List.copyOf(models.values());
-    }
-
-    static ClientSkinPacks.Listing firstListing() {
-        var items = models.values().iterator();
-        return items.hasNext() ? items.next().listing() : null;
-    }
-
-    static boolean addModels(CrowdData.Emitter group, List<Model> selected) {
-        if (group == null || AppearanceModes.isWhite(group) || selected.isEmpty()) return false;
-        int added = 0;
-        for (Model item : selected) {
-            String id = item.listing().rowId();
-            Model current = models.get(id);
-            if (current != null && ObjectEntries.append(group, id, "", current.listing().name())) added++;
-        }
-        if (added == 0) return false;
-        ObjectEntries.finishAdding(group, added);
-        return true;
-    }
-
-    static ClientSkinPacks.Listing listing(String row) {
-        Model model = models.get(row);
-        return model == null ? null : model.listing();
-    }
-
-    static void tick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level != level) {
-            clear();
-            level = mc.level;
-        }
-        if (level == null || mc.player == null) return;
-        if (!attempted) {
-            attempted = true;
-            if (YsmSupport.available()) {
-                try {
-                    api = Bindings.load();
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                    disable(failure);
-                }
+               try {
+                  refreshCatalog(var1.player, var1.getLanguageManager().getSelected());
+               } catch (RuntimeException | LinkageError | ReflectiveOperationException var3) {
+                  disable(var3);
+               }
             }
-        }
-        if (api == null) return;
-        if (tick++ % REFRESH_TICKS != 0) return;
-        if (!PROXIES.isEmpty()) PROXIES.values().removeIf(proxy -> tick - proxy.lastSeen > PROXY_TTL);
-        try {
-            refreshCatalog(mc.player, mc.getLanguageManager().getSelected());
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+         }
+      }
+   }
+
+   static boolean available() {
+      if (!attempted && YsmSupport.available()) {
+         attempted = true;
+         try {
+            api = Bindings.load();
+         } catch (RuntimeException | LinkageError | ReflectiveOperationException failure) {
             disable(failure);
-        }
-    }
+         }
+      }
+      return api != null;
+   }
 
-    private static void refreshCatalog(Player viewer, String language) throws ReflectiveOperationException {
-        Map<?, ?> catalog = (Map<?, ?>) api.catalog().invoke(null);
-        Object access = ((Optional<?>) api.permissions().invoke(null, viewer)).orElse(null);
-        Set<?> permissions = access == null ? Set.of() : (Set<?>) api.allowedModelIds().invoke(access);
-        if (catalog == lastCatalog && permissions.equals(lastPermissions) && language.equals(lastLanguage)) return;
-        Map<String, Model> next = new LinkedHashMap<>();
-        for (var entry : catalog.entrySet().stream()
-                .sorted(Comparator.comparing(e -> (String) e.getKey())).toList()) {
-            String id = (String) entry.getKey();
-            Object container = entry.getValue();
-            Object metadata = api.metadata().invoke(container);
-            if ((boolean) api.restricted().invoke(metadata) && !permissions.contains(id)) continue;
+   private static void refreshCatalog(Player var0, String var1) throws ReflectiveOperationException {
+      Map var2 = (Map)api.catalog().invoke(null);
+      Object var3 = api.permissions().find(var0);
+      Set var4 = var3 == null ? Set.of() : (Set)api.allowedModelIds().invoke(var3);
+      if (var2 != lastCatalog || !var4.equals(lastPermissions) || !var1.equals(lastLanguage)) {
+         LinkedHashMap var5 = new LinkedHashMap();
 
-            String key = UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)).toString();
-            String name = (String) api.displayName().invoke(container, id);
-            if (name == null || name.isBlank()) name = id;
-            String texture = (String) api.defaultTexture().invoke(api.modelProperties().invoke(container));
-            if (texture == null || texture.isBlank()) texture = "default";
-            ClientSkinPacks.Listing listing = new ClientSkinPacks.Listing(key, name, "", 1, ClientSkinPacks.Source.YSM);
-            next.put(rowId(key), new Model(id, texture, listing));
-        }
-        Map<?, ?> previous = lastCatalog;
-        PROXIES.values().removeIf(proxy -> !next.containsKey(proxy.model.listing().rowId())
-                || previous != null && previous.get(proxy.model.id()) != catalog.get(proxy.model.id()));
-        lastCatalog = catalog;
-        lastPermissions = Set.copyOf(permissions);
-        lastLanguage = language;
-        if (!models.equals(next)) {
-            models = next;
+         for (Entry<String, ?> var6 : ((Map<String, ?>)var2).entrySet().stream().sorted(Comparator.comparing(var0x -> var0x.getKey())).toList()) {
+            String var8 = (String)var6.getKey();
+            Object var9 = var6.getValue();
+            Object var10 = api.metadata().invoke(var9);
+            if (!(Boolean)api.restricted().invoke(var10) || var4.contains(var8)) {
+               String var11 = UUID.nameUUIDFromBytes(var8.getBytes(StandardCharsets.UTF_8)).toString();
+               String var12 = (String)api.displayName().invoke(var9, var8);
+               if (var12 == null || var12.isBlank()) {
+                  var12 = var8;
+               }
+
+               String var13 = (String)api.defaultTexture().invoke(api.modelProperties().invoke(var9));
+               if (var13 == null || var13.isBlank()) {
+                  var13 = "default";
+               }
+
+               ClientSkinPacks.Listing var14 = new ClientSkinPacks.Listing(var11, var12, "", 1, ClientSkinPacks.Source.YSM);
+               var5.put(rowId(var11), new YsmClientModels.Model(var8, var13, var14));
+            }
+         }
+
+         Map var15 = lastCatalog;
+         PROXIES.values()
+            .removeIf(var3x -> !var5.containsKey(var3x.model.listing().rowId()) || var15 != null && var15.get(var3x.model.id()) != var2.get(var3x.model.id()));
+         lastCatalog = var2;
+         lastPermissions = Set.copyOf(var4);
+         lastLanguage = var1;
+         if (!models.equals(var5)) {
+            models = var5;
             revision++;
-        }
-    }
+         }
+      }
+   }
 
-    static void clear() {
-        level = null;
-        seatedRenderVehicle = null;
-        tick = 0;
-        if (!models.isEmpty()) revision++;
-        models = Map.of();
-        lastCatalog = null;
-        lastPermissions = Set.of();
-        lastLanguage = null;
-        clearProxies();
-    }
+   static void clear() {
+      level = null;
+      seatedRenderVehicle = null;
+      tick = 0;
+      if (!models.isEmpty()) {
+         revision++;
+      }
 
-    static void clearProxies() {
-        PROXIES.clear();
-    }
+      models = Map.of();
+      lastCatalog = null;
+      lastPermissions = Set.of();
+      lastLanguage = null;
+      clearProxies();
+   }
 
-    static void releasePreview(String group) {
-        PROXIES.remove(new ProxyKey(group, 0));
-    }
+   static void clearProxies() {
+      PROXIES.clear();
+   }
 
-    private static void disable(Throwable failure) {
-        api = null;
-        clear();
-        Bustling.LOGGER.warn("Could not use Bustling's optional YSM client integration", failure);
-    }
+   static void releasePreview(String var0) {
+      PROXIES.remove(new YsmClientModels.ProxyKey(var0, 0));
+   }
 
-    /** Entry point for the existing entity rendering path. The proxy is never added to the world. */
-    public static Entity instance(String group, int index, String row, String nbt) {
-        if (!isModelRow(row)) return MobMotion.instance(group, index, row, nbt);
-        if (WorldSystem.isCompatDisabled("yes_steve_model")) return null;
-        Model model = models.get(row);
-        if (api == null || model == null || level == null || level != Minecraft.getInstance().level) return null;
-        ProxyKey key = new ProxyKey(group, index);
-        Proxy proxy = PROXIES.get(key);
-        if (proxy == null || !proxy.model.equals(model)) {
-            try {
-                RemotePlayer player = new CrowdPlayer(level);
-                Object attachment = ((Optional<?>) api.attachment().invoke(null, player)).orElse(null);
-                if (attachment == null) return null;
-                api.select().invoke(attachment, model.id(), model.texture());
-                proxy = new Proxy(model, player);
-                PROXIES.put(key, proxy);
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                disable(failure);
-                return null;
+   private static void disable(Throwable var0) {
+      api = null;
+      clear();
+      Bustling.LOGGER.warn("Could not use Bustling's optional YSM client integration", var0);
+   }
+
+   public static Entity instance(String var0, int var1, String var2, String var3) {
+      if (!isModelRow(var2)) {
+         return MobMotion.instance(var0, var1, var2, var3);
+      } else if (WorldSystem.isCompatDisabled("yes_steve_model")) {
+         return null;
+      } else {
+         YsmClientModels.Model var4 = models.get(var2);
+         if (api != null && var4 != null && level != null && level == Minecraft.getInstance().level) {
+            YsmClientModels.ProxyKey var5 = new YsmClientModels.ProxyKey(var0, var1);
+            YsmClientModels.Proxy var6 = PROXIES.get(var5);
+            if (var6 == null || !var6.model.equals(var4)) {
+               try {
+                  YsmClientModels.CrowdPlayer var7 = new YsmClientModels.CrowdPlayer(level);
+                  Object var8 = api.attachment().find(var7);
+                  if (var8 == null) {
+                     return null;
+                  }
+
+                  api.select().invoke(var8, var4.id(), var4.texture());
+                  var6 = new YsmClientModels.Proxy(var4, var7);
+                  PROXIES.put(var5, var6);
+               } catch (RuntimeException | LinkageError | ReflectiveOperationException var9) {
+                  disable(var9);
+                  return null;
+               }
             }
-        }
-        proxy.lastSeen = tick;
-        return proxy.player;
-    }
 
-    public static void animate(Entity entity, CrowdData.Emitter emitter, CrowdSampler.Ghost ghost) {
-        boolean mounted = emitter != null && CrowdRoster.mount(emitter, ghost.idx()) != null;
-        boolean sitting = mounted || ghost.move() == CrowdSeat.SITTING;
-        boolean inWater = CrowdWater.floating(ghost.move());
-        float swim = CrowdWater.swimBlend(ghost.move());
-        boolean swimming = !mounted && swim > .1f;
-        if (entity instanceof CrowdPlayer player) {
-            player.floating = inWater;
-            player.sitting = sitting;
-            player.strideCadence = sitting || inWater ? 1 : CrowdNavigation.formationCadence(emitter, ghost.idx());
-            boolean grounded = !inWater && CrowdNavigation.grounded(emitter, ghost.idx());
-            if (player.onGround() != grounded) player.setOnGround(grounded);
-            var motion = CrowdNavigation.motionPose(emitter, ghost.idx());
-            boolean crouch = !sitting && !inWater && motion != null && motion.crouch > .45f;
-            if (player.isShiftKeyDown() != crouch) player.setShiftKeyDown(crouch);
-            Pose pose = sitting ? Pose.SITTING : swimming ? Pose.SWIMMING : crouch ? Pose.CROUCHING : Pose.STANDING;
-            if (player.getPose() != pose) player.setPose(pose);
-            boolean hasGun = emitter != null && CrowdEquipmentRender.hasTaczGun(emitter, ghost.idx());
-            if (hasGun) {
-                // YSM cancels TaCZ parallel arm poses when living.swinging is active
-                player.swinging = false;
-                player.swingTime = 0;
-                player.attackAnim = 0f;
-                player.oAttackAnim = 0f;
-                boolean aiming = CrowdNavigation.isAimingGun(emitter, ghost.idx());
-                boolean firing = CrowdNavigation.isFiringGun(emitter, ghost.idx());
-                boolean reloading = CrowdNavigation.isReloadingGun(emitter, ghost.idx());
-                long reloadTicks = CrowdNavigation.reloadRemainingTicks(emitter, ghost.idx());
-                TaczEquipment.syncCrowdPlayerState(player, true, aiming, firing, reloading, reloadTicks);
-                if (!player.hadGunSynced || player.wasAiming != aiming
-                        || (!player.wasFiring && firing) || (!player.wasReloading && reloading)) {
-                    triggerParallelGunRefresh(player);
-                }
-                player.hadGunSynced = true;
-                player.wasAiming = aiming;
-                player.wasFiring = firing;
-                player.wasReloading = reloading;
+            var6.lastSeen = tick;
+            return var6.player;
+         } else {
+            return null;
+         }
+      }
+   }
+
+   public static void animate(Entity var0, CrowdData.Emitter var1, CrowdSampler.Ghost var2) {
+      boolean var3 = var1 != null && CrowdRoster.mount(var1, var2.idx()) != null;
+      boolean var4 = var3 || var2.move() == -3.0F;
+      boolean var5 = CrowdWater.floating(var2.move());
+      float var6 = CrowdWater.swimBlend(var2.move());
+      boolean var7 = !var3 && var6 > 0.1F;
+      if (var0 instanceof YsmClientModels.CrowdPlayer var8) {
+         var8.floating = var5;
+         var8.sitting = var4;
+         var8.strideCadence = !var4 && !var5 ? CrowdNavigation.formationCadence(var1, var2.idx()) : 1.0;
+         boolean var9 = !var5 && CrowdNavigation.grounded(var1, var2.idx());
+         if (var8.onGround() != var9) {
+            var8.setOnGround(var9);
+         }
+
+         CrowdNavigation.MotionPose var10 = CrowdNavigation.motionPose(var1, var2.idx());
+         boolean var11 = !var4 && !var5 && var10 != null && var10.crouch > 0.45F;
+         if (var8.isShiftKeyDown() != var11) {
+            var8.setShiftKeyDown(var11);
+         }
+
+         Pose var12 = var4 ? Pose.SITTING : (var7 ? Pose.SWIMMING : (var11 ? Pose.CROUCHING : Pose.STANDING));
+         if (var8.getPose() != var12) {
+            var8.setPose(var12);
+         }
+
+         boolean var13 = var1 != null && CrowdEquipmentRender.hasTaczGun(var1, var2.idx());
+         if (var13) {
+            var8.swinging = false;
+            var8.swingTime = 0;
+            var8.attackAnim = 0.0F;
+            var8.oAttackAnim = 0.0F;
+            boolean var14 = CrowdNavigation.isAimingGun(var1, var2.idx());
+            boolean var15 = CrowdNavigation.isFiringGun(var1, var2.idx());
+            boolean var16 = CrowdNavigation.isReloadingGun(var1, var2.idx());
+            long var17 = CrowdNavigation.reloadRemainingTicks(var1, var2.idx());
+            TaczEquipment.syncCrowdPlayerState(var8, true, var14, var15, var16, var17);
+            var8.hadGunSynced = true;
+         } else {
+            if (var8.hadGunSynced) {
+               TaczEquipment.syncCrowdPlayerState(var8, false, false, false, false, 0L);
+               var8.hadGunSynced = false;
+            }
+
+            float var21 = var1 == null ? 0.0F : CrowdNavigation.aggroSwing(var1, var2.idx());
+            long var22 = var1 == null ? Long.MIN_VALUE : CrowdNavigation.swingUntil(var1, var2.idx());
+            if (var21 > 0.0F) {
+               float var23 = 1.0F - var21;
+               boolean var18 = !var8.wasSwinging || var8.lastSwingUntil != var22;
+               var8.swinging = true;
+               var8.swingingArm = InteractionHand.MAIN_HAND;
+               var8.oAttackAnim = Math.max(0.0F, var23 - 0.08F);
+               var8.attackAnim = var23;
+               var8.swingTime = var18 ? 0 : Compat1201.clamp((long)Math.round(var23 * 6.0F), 1, 5);
+               var8.wasSwinging = true;
+               var8.lastSwingUntil = var22;
             } else {
-                if (player.hadGunSynced) {
-                    TaczEquipment.syncCrowdPlayerState(player, false, false, false, false, 0L);
-                    triggerParallelGunRefresh(player);
-                    player.hadGunSynced = false;
-                    player.wasAiming = false;
-                    player.wasFiring = false;
-                    player.wasReloading = false;
-                }
-                float strike = emitter == null ? 0f : CrowdNavigation.aggroSwing(emitter, ghost.idx());
-                long swingWindow = emitter == null ? Long.MIN_VALUE : CrowdNavigation.swingUntil(emitter, ghost.idx());
-                if (strike > 0f) {
-                    float prog = 1f - strike;
-                    boolean freshSwing = !player.wasSwinging || player.lastSwingUntil != swingWindow;
-                    player.swinging = true;
-                    player.swingingArm = InteractionHand.MAIN_HAND;
-                    player.oAttackAnim = Math.max(0f, prog - 0.08f);
-                    player.attackAnim = prog;
-                    // YSM resets its swing controller strictly when swingTime == 0; set 0 once on swing start.
-                    player.swingTime = freshSwing ? 0 : ForgeJdk.clamp(Math.round(prog * 6f), 1, 5);
-                    player.wasSwinging = true;
-                    player.lastSwingUntil = swingWindow;
-                } else {
-                    player.swinging = false;
-                    player.attackAnim = 0f;
-                    player.oAttackAnim = 0f;
-                    player.swingTime = 0;
-                    player.wasSwinging = false;
-                    player.lastSwingUntil = Long.MIN_VALUE;
-                }
+               var8.swinging = false;
+               var8.attackAnim = 0.0F;
+               var8.oAttackAnim = 0.0F;
+               var8.swingTime = 0;
+               var8.wasSwinging = false;
+               var8.lastSwingUntil = Long.MIN_VALUE;
             }
-        }
-        if (inWater) {
-            // The underlying entity clock reads positive intensity to advance locomotion.
-            ghost = new CrowdSampler.Ghost(ghost.x(), ghost.y(), ghost.z(), ghost.yaw(), ghost.alpha(),
-                    ghost.size(), ghost.color(), ghost.idx(), ghost.gait(), swim);
-        }
-        MobMotion.animate(entity, emitter, ghost);
-        if (entity instanceof net.minecraft.world.entity.TamableAnimal animal && animal.isInSittingPose() != sitting) {
-            animal.setInSittingPose(sitting);
-        }
-        if (entity.isSwimming() != swimming) entity.setSwimming(swimming);
-        boolean sprinting = !inWater && CrowdPace.runBlend(ghost.move()) > .25f;
-        if (entity.isSprinting() != sprinting) entity.setSprinting(sprinting);
-    }
+         }
+      } else {
+         NativeAnimLayer.syncPlayerState(var0, var1, var2, var4, var5, var7);
+      }
 
-    private static void triggerParallelGunRefresh(Player player) {
-        if (api == null || api.forceParallelRefresh() == null) return;
-        try {
-            Object attachment = ((Optional<?>) api.attachment().invoke(null, player)).orElse(null);
-            if (attachment != null) api.forceParallelRefresh().invoke(attachment, Boolean.TRUE);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
-    }
+      if (var5) {
+         var2 = new CrowdSampler.Ghost(var2.x(), var2.y(), var2.z(), var2.yaw(), var2.alpha(), var2.size(), var2.color(), var2.idx(), var2.gait(), var6);
+      }
 
-    static void hideNameTag(RenderNameTagEvent event) {
-        if (event.getEntity() instanceof CrowdPlayer) event.setResult(Event.Result.DENY);
-    }
+      MobMotion.animate(var0, var1, var2);
+      NativeAnimLayer.syncMotionAfterMobMotion(var0, var1, var2);
+      if (var0 instanceof TamableAnimal var19 && var19.isInSittingPose() != var4) {
+         var19.setInSittingPose(var4);
+      }
 
-    private record Bindings(Method catalog, Method metadata, Method restricted, Method permissions,
-                            Method allowedModelIds, Method displayName, Method modelProperties, Method defaultTexture,
-                            Method attachment, Method select, Method forceParallelRefresh) {
-        static Bindings load() throws ReflectiveOperationException {
-            // YSM 2.6.5's model picker and NeoForge player-render layer use these same methods.
-            String primary = "oOo0OO0O0o000OO0O000oo0o";
-            String secondary = "oOoo00O0o0oO0o0oO00OO0O0";
-            var library = YsmSupport.type("oo0o0Oooo0OOO00OOo0OO000");
-            var container = YsmSupport.type("o0o0o00oo0OO0o000OOo0oo0");
-            var permissions = YsmSupport.type("OOo0o0000Ooo0o00OO0oOOoO");
-            var attachment = YsmSupport.type("OoooO0OO0000O00oo0Oo00OO");
-            Method data = container.getMethod("OoooO0OO0000O00oo0Oo00OO");
-            Method properties = container.getMethod(primary);
-            Method forceRefresh = null;
-            try {
-                forceRefresh = attachment.getMethod("OO000o0ooOooooOOOOO0Ooo0", boolean.class);
-            } catch (ReflectiveOperationException ignored) {}
-            return new Bindings(library.getMethod(secondary), data, data.getReturnType().getMethod(secondary),
-                    permissions.getMethod(primary, Player.class),
-                    permissions.getMethod(primary),
-                    container.getMethod(primary, String.class), properties,
-                    properties.getReturnType().getMethod("ooOooOO0oO00o00o0o0oOOoO"),
-                    attachment.getMethod(secondary, Player.class),
-                    attachment.getMethod(primary, String.class, String.class),
-                    forceRefresh);
-        }
-    }
+      if (var0.isSwimming() != var7) {
+         var0.setSwimming(var7);
+      }
+
+      boolean var20 = !var5 && CrowdPace.runBlend(var2.move()) > 0.25F;
+      if (var0.isSprinting() != var20) {
+         var0.setSprinting(var20);
+      }
+   }
+
+   static void hideNameTag(RenderNameTagEvent var0) {
+      if (isCrowdPlayer(var0.getEntity())) {
+         var0.setResult(Event.Result.DENY);
+      }
+   }
+
+   @FunctionalInterface
+   private interface Lookup {
+      Object find(Player player) throws ReflectiveOperationException;
+   }
+
+   // Yes Steve Model 2.6.5 for MC 1.20.1. Never substitute favourites for the own_models permission set.
+   private record Bindings(Method catalog, Method metadata, Method restricted, Lookup permissions,
+                           Method allowedModelIds, Method displayName, Method modelProperties,
+                           Method defaultTexture, Lookup attachment, Method select) {
+      private static Method checked(Class<?> owner, String name, Class<?> result, Class<?>... args)
+              throws ReflectiveOperationException {
+         Method method = owner.getMethod(name, args);
+         if (!result.isAssignableFrom(method.getReturnType()))
+            throw new NoSuchMethodException(owner.getName() + "." + name);
+         return method;
+      }
+
+      private static Lookup capability(String provider, String field) throws ReflectiveOperationException {
+         var token = YsmSupport.type(provider).getField(field).get(null);
+         if (!(token instanceof net.minecraftforge.common.capabilities.Capability<?> cap))
+            throw new NoSuchFieldException("YSM capability unavailable");
+         return player -> player.getCapability(cap).resolve().orElse(null);
+      }
+      static Bindings load() throws ReflectiveOperationException {
+         String first = "Oo0Oo0o00O00Oo0OOoOOoooo";
+         String second = "o0OOooo0o0OO00OoOOOo0o0O";
+         Class<?> registry = YsmSupport.type("o0OooO00ooo0OO000O0OoOoO");
+         Class<?> model = YsmSupport.type("oOo0oO0OOo0ooOoo0oOo0oOo");
+         Class<?> ownModels = YsmSupport.type("oOOOo0OOO0ooooo0O00OO0o0");
+         Class<?> playerModel = YsmSupport.type("o0OOO0o0o0OOo000oO00o00O");
+         Method catalog = checked(registry, second, Map.class);
+         if (!java.lang.reflect.Modifier.isStatic(catalog.getModifiers())) throw new NoSuchMethodException("catalog");
+         Method metadata = model.getMethod("oo0OoO00oOoo000O0000o0oo");
+         Method properties = model.getMethod(first);
+         var permissions = capability("OOOOo0O0oO0OOo0O0O0Oo0O0", first);
+         var attachment = capability("O0OooOo0oOOoOoOoOooO000o", first);
+         return new Bindings(catalog, metadata, checked(metadata.getReturnType(), second, boolean.class),
+                 permissions, checked(ownModels, first, Set.class), checked(model, first, String.class, String.class),
+                 properties, checked(properties.getReturnType(), "Oo00o0OooOOo0ooOoo0oO0o0", String.class),
+                 attachment, checked(playerModel, first, void.class, String.class, String.class));
+      }
+   }
+
+   private static final class CrowdPlayer extends RemotePlayer {
+      boolean floating;
+      boolean sitting;
+      boolean hadGunSynced;
+      boolean wasSwinging;
+      long lastSwingUntil = Long.MIN_VALUE;
+      double strideCadence = 1.0;
+
+      CrowdPlayer(ClientLevel var1) {
+         super(var1, new GameProfile(UUID.randomUUID(), "Bustling"));
+         this.setOnGround(true);
+      }
+
+      public Component getDisplayName() {
+         return Component.empty();
+      }
+
+      public boolean isInWater() {
+         return this.floating;
+      }
+
+      public Vec3 getDeltaMovement() {
+         Vec3 var1 = super.getDeltaMovement();
+         return this.strideCadence == 1.0 ? var1 : var1.multiply(this.strideCadence, 1.0, this.strideCadence);
+      }
+
+      public boolean isPassenger() {
+         return this.sitting || super.isPassenger();
+      }
+
+      public Entity getVehicle() {
+         if (!this.sitting) {
+            return super.getVehicle();
+         } else {
+            if (YsmClientModels.seatedRenderVehicle == null || YsmClientModels.seatedRenderVehicle.level() != this.level()) {
+               YsmClientModels.seatedRenderVehicle = new Marker(EntityType.MARKER, this.level());
+            }
+
+            return YsmClientModels.seatedRenderVehicle;
+         }
+      }
+
+      public void tick() {
+      }
+   }
+
+   record Model(String id, String texture, ClientSkinPacks.Listing listing) {
+   }
+
+   private static final class Proxy {
+      final YsmClientModels.Model model;
+      final RemotePlayer player;
+      int lastSeen;
+
+      Proxy(YsmClientModels.Model var1, RemotePlayer var2) {
+         this.model = var1;
+         this.player = var2;
+      }
+   }
+
+   private record ProxyKey(String group, int index) {
+   }
 }

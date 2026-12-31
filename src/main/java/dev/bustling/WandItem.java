@@ -28,7 +28,7 @@ public class WandItem extends Item {
             case AREA -> "区域";
             case PATH -> "路径";
             case DELETE -> "删除";
-            case NODES -> Texts.tr("mode.nodes");
+            default -> throw new IllegalStateException();
          });
       }
    }

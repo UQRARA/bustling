@@ -14,7 +14,6 @@ import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.registries.DeferredRegister;
 
 /** Use vanilla carriers so players without Bustling can join. */
@@ -23,11 +22,30 @@ public final class WorldItems {
     private WorldItems() {}
 
     public static void register(IEventBus bus) {
+        var items = DeferredRegister.create(Registries.ITEM, "bustling");
+        alias(items, "wand", "popped_chorus_fruit");
+        alias(items, "region_editor", "popped_chorus_fruit");
+        alias(items, "edit_tool", "phantom_membrane");
+        alias(items, "object_editor", "phantom_membrane");
+        alias(items, "point_tool", "nautilus_shell");
+        alias(items, "copy_tool", "shulker_shell");
+        alias(items, "world_panel", "heart_of_the_sea");
+        alias(items, "client_settings", "heart_of_the_sea");
+        alias(items, "district_tool", "heart_of_the_sea");
+        alias(items, "crowd_diffuser", "spawner");
+        alias(items, "diffusion_device", "spawner");
+        alias(items, "sound_device", "spawner");
+        items.register(bus);
 
-        // Concrete entity types are part of NeoForge's mandatory registry handshake.
-        // Crowd actors, including combatants, are virtual and need no registry entry.
+        var blocks = DeferredRegister.create(Registries.BLOCK, "bustling");
+        alias(blocks, "crowd_diffuser", "spawner");
+        alias(blocks, "diffusion_device", "spawner");
+        alias(blocks, "sound_device", "spawner");
+        blocks.register(bus);
+
         if (FMLEnvironment.dist.isClient()) registerToolsTab(bus);
         DiffuserPowerPayload.register(ForgePackets.registration());
+        DistrictDispatchPayload.register(ForgePackets.registration());
         LayoutPayloads.register(ForgePackets.registration());
         MinecraftForge.EVENT_BUS.addListener(WorldItems::registerCommands);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onPermissionNodes);
@@ -37,9 +55,14 @@ public final class WorldItems {
         MinecraftForge.EVENT_BUS.addListener(LevelNavigation::chunkUnloaded);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onExplosionDetonate);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onCrowdProjectileImpact);
+        WantedTracker.SERVER.setScopeResolver((emitter, x, z) -> JurisdictionZones.scopeKey(ServerCrowdStore.emitters(), emitter, x, z));
+        MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerProjectileSweep);
+        MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobSpawnPlacementCheck);
+        MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobSpawnPositionCheck);
+        MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobFinalizeSpawn);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedIn);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedOut);
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, DeviceBlocks::drop);
+        MinecraftForge.EVENT_BUS.addListener(DeviceBlocks::drop);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdStore::flushDevicePower);
         MinecraftForge.EVENT_BUS.addListener(ServerCrowdStore::checkpointIdle);
         MinecraftForge.EVENT_BUS.addListener(CrowdStructureLayouts::reload);
@@ -48,6 +71,9 @@ public final class WorldItems {
         MinecraftForge.EVENT_BUS.addListener(CrowdStructureLayouts::stopped);
     }
 
+    private static void alias(DeferredRegister<?> registry, String old, String vanilla) {
+        // MC 1.20.1 Forge handles legacy aliases via MissingMappingsEvent if ever needed.
+    }
 
     private static void registerToolsTab(IEventBus bus) {
         var tabs = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, "bustling");
@@ -59,8 +85,19 @@ public final class WorldItems {
         tabs.register(bus);
     }
 
+    private static final ToolItems.Kind[] TAB_ORDER = {
+            ToolItems.Kind.REGION,
+            ToolItems.Kind.POINT,
+            ToolItems.Kind.OBJECT,
+            ToolItems.Kind.COPY,
+            ToolItems.Kind.SETTINGS,
+            ToolItems.Kind.DISTRICT,
+            ToolItems.Kind.DEVICE,
+            ToolItems.Kind.SOUND_DEVICE
+    };
+
     private static void addTools(CreativeModeTab.Output output) {
-        for (ToolItems.Kind kind : ToolItems.Kind.values()) {
+        for (ToolItems.Kind kind : TAB_ORDER) {
             output.accept(kind.stack(), CreativeModeTab.TabVisibility.PARENT_TAB_ONLY);
         }
     }

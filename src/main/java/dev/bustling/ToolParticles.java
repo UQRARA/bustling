@@ -1,4 +1,5 @@
 package dev.bustling;
+import net.minecraftforge.event.TickEvent;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -8,7 +9,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.TickEvent.ClientTickEvent;
 
 public final class ToolParticles {
    private static final int SCAN_COLOR = 7724031;
@@ -82,9 +82,8 @@ public final class ToolParticles {
       }
    }
 
-   public static void tick(ClientTickEvent var0) {
-        if (var0.phase != net.minecraftforge.event.TickEvent.Phase.END) return;
-
+   public static void tick(TickEvent.ClientTickEvent var0) {
+        if (var0.phase != TickEvent.Phase.END) return;
       if (ringTicks > 0) {
          Minecraft var1 = Minecraft.getInstance();
          LocalPlayer var2 = var1.player;

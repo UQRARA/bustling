@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -24,7 +25,7 @@ final class CrowdEquipmentScreen extends UiScreen {
     private static final int COUNT = CrowdLoadouts.CANDIDATES;
     private static final int[] COLORS = {0x88bbc0, 0xc8a16b, 0x9a90bc, 0xb88685, 0xa4b88b};
 
-    private final EditScreen parent;
+    private final Screen parent;
     private final CrowdEdits.Key key;
     private final CrowdTeams.Team target;
     private View view = View.OVERVIEW;
@@ -38,14 +39,14 @@ final class CrowdEquipmentScreen extends UiScreen {
     private UiButton restore, clear;
     private int gridX, gridY, cell, slotStride, rowStride, sideX, sideW, sideY, valueStride, inventoryStride;
 
-    CrowdEquipmentScreen(EditScreen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
+    CrowdEquipmentScreen(Screen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
         super(tr("equipment.title", scope));
         this.parent = parent;
         this.key = CrowdEdits.key(layout);
         this.target = team;
     }
 
-    @Override protected EditScreen parentScreen() { return parent; }
+    @Override protected Screen parentScreen() { return parent; }
     @Override protected int nominalWidth() { return 384; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected boolean showReset() { return false; }
@@ -55,33 +56,34 @@ final class CrowdEquipmentScreen extends UiScreen {
 
     @Override protected void buildWidgets() {
         gridY = 41;
-        rowStride = ForgeJdk.clamp((panelH - gridY - 23) / SLOTS.length, 14, 25);
-        gridX = ForgeJdk.clamp(panelW / 6, 42, 55) + 12;
-        int inventorySpace = ForgeJdk.clamp(panelW - 160, 105, 177);
-        cell = ForgeJdk.clamp(Math.min(rowStride - 5, (panelW - gridX - inventorySpace) / COUNT - 2), 9, 20);
+        rowStride = Compat1201.clamp((panelH - gridY - 23) / SLOTS.length, 14, 25);
+        gridX = Compat1201.clamp(panelW / 6, 42, 55) + 12;
+        int inventorySpace = Compat1201.clamp(panelW - 160, 105, 177);
+        cell = Compat1201.clamp(Math.min(rowStride - 5, (panelW - gridX - inventorySpace) / COUNT - 2), 9, 20);
         slotStride = cell + 3;
-        sideX = gridX + COUNT * slotStride + 10;
-        sideW = panelW - sideX - 9;
-        sideY = 31;
-        valueStride = ForgeJdk.clamp((panelH - 82) / COUNT, 14, 21);
-        int inventoryWidth = (sideW - 14) / INVENTORY_COLUMNS;
+        sideX = gridX + COUNT * slotStride + UiMetrics.GAP;
+        sideW = panelW - sideX - UiMetrics.PAD;
+        sideY = UiMetrics.HEADER_H + UiMetrics.PAD;
+        valueStride = Compat1201.clamp((panelH - 82) / COUNT, 14, 21);
+        int inventoryWidth = (sideW - UiMetrics.PAD_COMPACT * 2) / INVENTORY_COLUMNS;
         int inventoryHeight = (panelH - inventoryY() - 53) / 5;
-        inventoryStride = ForgeJdk.clamp(Math.min(inventoryWidth, inventoryHeight), 8, 18);
+        inventoryStride = Compat1201.clamp(Math.min(inventoryWidth, inventoryHeight), 8, 18);
         values.clear();
         restore = clear = null;
         if (view == View.OVERVIEW) return;
-        addRenderableWidget(new UiButton(px(sideX + sideW - 19), py(sideY + 5), 13, 12, "", UiIcons.NAV_LEFT,
+        addRenderableWidget(new UiButton(px(sideX + sideW - UiMetrics.PAD_COMPACT - 13), py(sideY + UiMetrics.GAP_TIGHT), 13, 12, "", UiIcons.NAV_LEFT,
                 UiButton.Style.BUTTON, this::backView).tip(tr("common.back")));
+        int sideBtnY = py(panelH - UiMetrics.PAD - UiMetrics.PAD_COMPACT - UiMetrics.ROW_H_COMPACT);
         if (view == View.RATIOS) {
             for (int i = 0; i < COUNT; i++) {
                 int index = i;
                 values.add(addRenderableWidget(new UiValue(px(sideX + sideW - 53), py(ratioY(i)), 40, 14, 0, 100, 1,
                         () -> percent(index), number -> setPercent(index, (int)number), 0, true)));
             }
-            restore = addRenderableWidget(new UiButton(px(sideX + 7), py(panelH - 28), sideW - 14, 16,
+            restore = addRenderableWidget(new UiButton(px(sideX + UiMetrics.PAD_COMPACT), sideBtnY, sideW - UiMetrics.PAD_COMPACT * 2, UiMetrics.ROW_H_COMPACT,
                     tr(target == null ? "equipment.reset_row" : "equipment.inherit"), -1, UiButton.Style.BUTTON, () -> update(List.of())));
         } else {
-            clear = addRenderableWidget(new UiButton(px(sideX + 7), py(panelH - 28), sideW - 14, 15,
+            clear = addRenderableWidget(new UiButton(px(sideX + UiMetrics.PAD_COMPACT), sideBtnY, sideW - UiMetrics.PAD_COMPACT * 2, UiMetrics.ROW_H_COMPACT,
                     tr("equipment.remove"), -1, UiButton.Style.BUTTON, () -> choose(CrowdLoadouts.EMPTY)));
         }
     }
@@ -136,6 +138,8 @@ final class CrowdEquipmentScreen extends UiScreen {
             layout.teams = List.copyOf(teams);
         }
         CrowdData.save();
+        CrowdPresence.markInteractiveEdit();
+        if (JurisdictionZones.isJurisdiction(layout) || parent instanceof JurisdictionScreen) WorldSystem.invalidate();
         refresh();
     }
 
@@ -245,8 +249,19 @@ final class CrowdEquipmentScreen extends UiScreen {
     }
 
     @Override public boolean keyPressed(int key, int scan, int modifiers) {
-        if (key == GLFW.GLFW_KEY_ESCAPE && view != View.OVERVIEW
-                && !(getFocused() instanceof UiValue value && value.editing())) {
+        boolean typing = getFocused() instanceof UiValue value && value.editing();
+        if (key == GLFW.GLFW_KEY_DELETE && !typing && ready()) {
+            if (view == View.INVENTORY) {
+                choose(CrowdLoadouts.EMPTY);
+                ToolSounds.deleted();
+                return true;
+            } else if (view == View.RATIOS) {
+                update(List.of());
+                ToolSounds.deleted();
+                return true;
+            }
+        }
+        if (key == GLFW.GLFW_KEY_ESCAPE && view != View.OVERVIEW && !typing) {
             backView();
             return true;
         }
@@ -256,7 +271,7 @@ final class CrowdEquipmentScreen extends UiScreen {
     @Override protected void drawContent(GuiGraphics graphics, int mouseX, int mouseY, float tick) {
         boolean editable = ready();
         UiKit.text(graphics, tr("equipment.slots"), px(11), py(28), UiTheme.muted);
-        UiKit.listBox(graphics, px(sideX), py(sideY), sideW, panelH - sideY - 9);
+        UiKit.listBox(graphics, px(sideX), py(sideY), sideW, panelH - sideY - UiMetrics.PAD);
         for (var slot : SLOTS) drawRow(graphics, slot, mouseX, mouseY);
         UiKit.text(graphics, UiKit.ellipsis(font, tr("equipment.grid_tip"), sideX - 15), px(11), py(panelH - 16), UiTheme.muted);
 

@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.PoseStack.Pose;
 import java.lang.System.Logger.Level;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -23,9 +22,6 @@ public final class RenderPolicy {
    private static final int MAX_FACES = 1024;
    private static final int MAX_BOXES = 48;
    private static final double SHADOW_DISTANCE_SQ = 1024.0;
-   private static boolean flagChecked;
-   private static boolean flagWarned;
-   private static Field shadowFlag;
    private static boolean irisChecked;
    private static Object iris;
    private static Method irisShadowPass;
@@ -102,43 +98,9 @@ public final class RenderPolicy {
       }
    }
 
-   private static void flagUnavailable() {
-      if (!flagWarned) {
-         flagWarned = true;
-         System.getLogger("Bustling")
-            .log(Level.WARNING, "Could not read entity dispatcher shadow state; preserving renderer flags. Contact shadows remain available.");
-      }
-   }
-
-   private static Boolean currentShadow(EntityRenderDispatcher var0) {
-      if (!flagChecked) {
-         flagChecked = true;
-
-         try {
-            Field var1 = EntityRenderDispatcher.class.getDeclaredField("shouldRenderShadow");
-            if (var1.trySetAccessible()) {
-               shadowFlag = var1;
-            }
-         } catch (RuntimeException | ReflectiveOperationException var3) {
-            shadowFlag = null;
-         }
-
-         if (shadowFlag == null) {
-            flagUnavailable();
-         }
-      }
-
-      if (shadowFlag == null) {
-         return null;
-      } else {
-         try {
-            return shadowFlag.getBoolean(var0);
-         } catch (RuntimeException | ReflectiveOperationException var2) {
-            shadowFlag = null;
-            flagUnavailable();
-            return null;
-         }
-      }
+   private static Boolean currentShadow(EntityRenderDispatcher dispatcher) {
+      return dispatcher instanceof dev.bustling.mixin.ShadowFlagAccessor flags
+              ? flags.bustling$getShouldRenderShadow() : null;
    }
 
    public static void render(
@@ -195,6 +157,15 @@ public final class RenderPolicy {
       }
    }
 
+   public static void beginFrame() {
+      packEnabled = false;
+      packChecked = false;
+   }
+
+   public static boolean isShaderPackActive() {
+      return isShaderPackInUse();
+   }
+
    public static void begin() {
       candidates = 0;
       emittedFaces = 0;
@@ -216,14 +187,14 @@ public final class RenderPolicy {
 
    private static RenderType shadowType() {
       if (shadowType == null) {
-         shadowType = RenderType.entityShadow(new ResourceLocation("textures/misc/shadow.png"));
+         shadowType = RenderType.entityShadow(Compat1201.mcRl("textures/misc/shadow.png"));
       }
 
       return shadowType;
    }
 
    private static void vertex(VertexConsumer var0, Pose var1, float var2, float var3, float var4, float var5, float var6, int var7) {
-      var0.vertex(var1.pose(), var2, var3, var4).color(255, 255, 255, var7).uv(var5, var6).overlayCoords(655360).uv2(15728880).normal(0.0F, 1.0F, 0.0F).endVertex();
+      var0.vertex(var1.pose(), var2, var3, var4).color(255, 255, 255, var7).uv(var5, var6).overlayCoords(655360).uv2(15728880).normal(var1.normal(), 0.0F, 1.0F, 0.0F).endVertex();
    }
 
    public static void groundShadow(Minecraft var0, PoseStack var1, MultiBufferSource var2, double var3, double var5, double var7, float var9, float var10) {
@@ -240,13 +211,13 @@ public final class RenderPolicy {
                   if (var0.level.hasChunkAt(BlockPos.containing(var3 - var20, var5, var7 - var20))
                      && var0.level.hasChunkAt(BlockPos.containing(var3 + var20, var5, var7 + var20))) {
                      candidates++;
-                     Iterable<VoxelShape> var22 = var0.level
+                     Iterable var22 = var0.level
                         .getBlockCollisions(null, new AABB(var3 - var20, var5 - 2.0, var7 - var20, var3 + var20, var5 + 0.025, var7 + var20));
                      int var23 = 0;
                      VertexConsumer var24 = null;
                      Pose var25 = var1.last();
 
-                     for (VoxelShape var26 : var22) {
+                     for (VoxelShape var26 : (Iterable<VoxelShape>)var22) {
                         for (AABB var28 : var26.toAabbs()) {
                            if (++var23 > 48 || emittedFaces >= 1024) {
                               return;

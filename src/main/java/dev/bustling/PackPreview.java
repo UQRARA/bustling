@@ -1,87 +1,120 @@
 package dev.bustling;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import java.util.Objects;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.world.entity.Entity;
 
-/** One transient model tooltip per picker, clamped inside the screen safe viewport. */
 final class PackPreview {
-    private static final String PROXY = "ysm-pack-picker";
-    private static final int GAP = 10;
-    private static final int HOVER_DELAY = 140;
-    private ClientSkinPacks.Listing hovered;
-    private long entered;
-    private boolean failed;
+   private static final String PROXY = "ysm-pack-picker";
+   private static final int GAP = 10;
+   private static final int HOVER_DELAY = 140;
+   private ClientSkinPacks.Listing hovered;
+   private long entered;
+   private boolean failed;
 
-    boolean draw(GuiGraphics g, int mouseX, int mouseY, ClientSkinPacks.Listing row) {
-        long now = Util.getMillis();
-        if (!java.util.Objects.equals(hovered, row)) {
-            clear();
-            hovered = row;
-            entered = now;
-        }
-        if (row == null || now - entered < HOVER_DELAY) return false;
-        UiRect safe = UiRect.of(UiMetrics.OVERLAY_MARGIN, UiMetrics.OVERLAY_MARGIN,
-                Math.max(0, g.guiWidth() - 2 * UiMetrics.OVERLAY_MARGIN),
-                Math.max(0, g.guiHeight() - 2 * UiMetrics.OVERLAY_MARGIN));
-        int w = Math.min(104, safe.w());
-        int h = Math.min(111, safe.h());
-        if (w < 48 || h < 54) return false;
-        UiRect box = UiRect.placeNearCursor(mouseX, mouseY, w, h, GAP, safe);
-        g.flush();
-        var pose = g.pose();
-        pose.pushPose();
-        try {
-            pose.translate(0, 0, 400);
-            drawTooltip(g, row, box, now);
-        } finally {
-            pose.popPose();
-        }
-        return true;
-    }
+   boolean draw(GuiGraphics var1, int var2, int var3, ClientSkinPacks.Listing var4) {
+      long var5 = Util.getMillis();
+      if (!Objects.equals(this.hovered, var4)) {
+         this.clear();
+         this.hovered = var4;
+         this.entered = var5;
+      }
 
-    private void drawTooltip(GuiGraphics g, ClientSkinPacks.Listing row, UiRect box, long now) {
-        int left = box.x(), top = box.y(), w = box.w(), h = box.h();
-        int center = box.centerX();
-        var font = Minecraft.getInstance().font;
-        g.fill(left, top, left + w, top + h, UiStyle.orbit() ? 0xff000000 | UiTheme.panel : 0xFF19232E);
-        g.renderOutline(left, top, w, h, 0xFF60798A);
-        g.fill(left + 1, top + 1, left + w - 1, top + 16, UiStyle.orbit() ? UiStyle.SELECTED : 0xFF2A3B49);
-        UiKit.fillA(g, left + 1, top + 16, w - 2, 1, UiTheme.copper, 130);
-        UiKit.textCenter(g, UiKit.ellipsis(font, row.name(), w - 8), center, top + 5, UiTheme.text);
-        boolean details = !row.description().isBlank() && h >= 72;
-        int bottom = top + h - (details ? 15 : 2);
-        float scale = Math.min(29, (bottom - top - 17) * .34f);
-        float spin = 24 + (now - entered - HOVER_DELAY) % 6800 * (360f / 6800);
-        g.flush();
-        boolean rendered = false;
-        try (var clip = UiScissor.push(g, left + 1, top + 17, Math.max(0, w - 2), Math.max(0, bottom - (top + 17)))) {
-            if (!failed) rendered = drawModel(g, row, center, bottom - 10, scale, spin, now);
-        } catch (RuntimeException | LinkageError failure) {
-            failed = true;
-            Bustling.LOGGER.warn("Could not preview skin pack {}", row.rowId(), failure);
-        }
-        if (!rendered) UiKit.textCenter(g, Texts.tr("edit.no_preview"), center, (top + 17 + bottom) / 2, UiTheme.dim);
-        if (details) UiKit.textCenter(g, UiKit.ellipsis(font, row.description(), w - 8), center, top + h - 12, UiTheme.muted);
-    }
+      if (var4 != null && var5 - this.entered >= 140L) {
+         UiRect var7 = UiRect.of(4, 4, Math.max(0, var1.guiWidth() - 8), Math.max(0, var1.guiHeight() - 8));
+         int var8 = Math.min(104, var7.w());
+         int var9 = Math.min(111, var7.h());
+         if (var8 >= 48 && var9 >= 54) {
+            UiRect var10 = UiRect.placeNearCursor(var2, var3, var8, var9, 10, var7);
+            var1.flush();
+            PoseStack var11 = var1.pose();
+            var11.pushPose();
 
-    private static boolean drawModel(GuiGraphics g, ClientSkinPacks.Listing row, int x, int floor,
-                                     float scale, float spin, long time) {
-        if (row.source() == ClientSkinPacks.Source.YSM) {
-            var entity = YsmClientModels.instance(PROXY, 0, row.rowId(), "");
-            if (entity == null) return false;
-            ModelPreview.entity(g, entity, x, floor, scale, spin, time);
-        } else {
-            var skin = ClientSkinPacks.previewSkin(row.rowId());
-            if (skin == null) return false;
-            ModelPreview.skin(g, skin, x, floor, scale, spin);
-        }
-        return true;
-    }
+            try {
+               var11.translate(0.0F, 0.0F, 400.0F);
+               this.drawTooltip(var1, var4, var10, var5);
+            } finally {
+               var11.popPose();
+            }
 
-    void clear() {
-        if (hovered != null && hovered.source() == ClientSkinPacks.Source.YSM) YsmClientModels.releasePreview(PROXY);
-        hovered = null;
-        failed = false;
-    }
+            return true;
+         } else {
+            return false;
+         }
+      } else {
+         return false;
+      }
+   }
+
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   private void drawTooltip(GuiGraphics var1, ClientSkinPacks.Listing var2, UiRect var3, long var4) {
+      int var6 = var3.x();
+      int var7 = var3.y();
+      int var8 = var3.w();
+      int var9 = var3.h();
+      int var10 = var3.centerX();
+      Font var11 = Minecraft.getInstance().font;
+      var1.fill(var6, var7, var6 + var8, var7 + var9, UiStyle.orbit() ? 0xFF000000 | UiTheme.panel : -15129810);
+      var1.renderOutline(var6, var7, var8, var9, -10454646);
+      var1.fill(var6 + 1, var7 + 1, var6 + var8 - 1, var7 + 16, UiStyle.orbit() ? -5847862 : -14009527);
+      UiKit.fillA(var1, var6 + 1, var7 + 16, var8 - 2, 1, UiTheme.copper, 130);
+      UiKit.textCenter(var1, UiKit.ellipsis(var11, var2.name(), var8 - 8), var10, var7 + 5, UiTheme.text);
+      boolean var12 = !var2.description().isBlank() && var9 >= 72;
+      int var13 = var7 + var9 - (var12 ? 15 : 2);
+      float var14 = Math.min(29.0F, (var13 - var7 - 17) * 0.34F);
+      float var15 = 24.0F + (float)((var4 - this.entered - 140L) % 6800L) * 0.052941177F;
+      var1.flush();
+      boolean var16 = false;
+
+      try (UiScissor.Scope var19 = UiScissor.push(var1, var6 + 1, var7 + 17, Math.max(0, var8 - 2), Math.max(0, var13 - (var7 + 17)))) {
+         if (!this.failed) {
+            var16 = drawModel(var1, var2, var10, var13 - 10, var14, var15, var4);
+         }
+      } catch (LinkageError | RuntimeException var28) {
+         this.failed = true;
+         Bustling.LOGGER.warn("Could not preview skin pack {}", var2.rowId(), var28);
+      }
+
+      if (!var16) {
+         UiKit.textCenter(var1, Texts.tr("edit.no_preview"), var10, (var7 + 17 + var13) / 2, UiTheme.dim);
+      }
+
+      if (var12) {
+         UiKit.textCenter(var1, UiKit.ellipsis(var11, var2.description(), var8 - 8), var10, var7 + var9 - 12, UiTheme.muted);
+      }
+   }
+
+   private static boolean drawModel(GuiGraphics var0, ClientSkinPacks.Listing var1, int var2, int var3, float var4, float var5, long var6) {
+      if (var1.source() == ClientSkinPacks.Source.YSM) {
+         Entity var8 = YsmClientModels.instance("ysm-pack-picker", 0, var1.rowId(), "");
+         if (var8 == null) {
+            return false;
+         }
+
+         ModelPreview.entity(var0, var8, var2, var3, var4, var5, var6);
+      } else {
+         SkinLibrary.Skin var9 = ClientSkinPacks.previewSkin(var1.rowId());
+         if (var9 == null) {
+            return false;
+         }
+
+         ModelPreview.skin(var0, var9, var2, var3, var4, var5);
+      }
+
+      return true;
+   }
+
+   void clear() {
+      if (this.hovered != null && this.hovered.source() == ClientSkinPacks.Source.YSM) {
+         YsmClientModels.releasePreview("ysm-pack-picker");
+      }
+
+      this.hovered = null;
+      this.failed = false;
+   }
 }
