@@ -12,9 +12,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
-import com.mojang.brigadier.CommandDispatcher;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 
 public final class SelectionTool {
    private static final List<double[]> AREA_POINTS = new ArrayList<>();
@@ -105,8 +102,6 @@ public final class SelectionTool {
    }
 
    public static void onTick() {
-
-
       if (WorldSystem.enabled) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.player != null && var1.level != null) {
@@ -314,7 +309,7 @@ public final class SelectionTool {
    private static void feedback(Minecraft var0, String var1) {
    }
 
-   public static void onRenderGui(GuiGraphics var0) {
+   public static void onRenderGui(net.minecraft.client.gui.GuiGraphics var0) {
       ToolHud.onRenderGui(var0);
    }
 
@@ -329,7 +324,7 @@ public final class SelectionTool {
                   case AREA -> Texts.tr("common.area");
                   case PATH -> Texts.tr("common.path");
                   case DELETE -> Texts.tr("common.delete");
-                  case NODES -> Texts.tr("mode.nodes");
+                  default -> throw new IllegalStateException();
                });
             } else if (ToolItems.isCopy(var2)) {
                String var6 = Texts.tr("common.copy");
@@ -466,14 +461,14 @@ public final class SelectionTool {
       }
    }
 
-   public static void onRegisterCommands(CommandDispatcher<FabricClientCommandSource> commands) {
-      commands
+   public static void onRegisterCommands(com.mojang.brigadier.CommandDispatcher<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource> var0) {
+      var0
          .register(
-            (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)ClientCommandManager.literal(
+            (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal(
                                     "bustling"
                                  )
                                  .then(
-                                    ClientCommandManager.literal("reload")
+                                    net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("reload")
                                        .executes(
                                           var0x -> {
                                              CrowdData.load();
@@ -481,7 +476,8 @@ public final class SelectionTool {
                                              endPath();
                                              quiet(
                                                 () -> Component.literal(
-                                                   Texts.tr("debug.reloaded", CrowdData.EMITTERS.size(), CrowdData.totalCount()
+                                                   Texts.tr("debug.reloaded", 
+                                                      CrowdData.EMITTERS.size(), CrowdData.totalCount()
                                                    )
                                                 ),
                                                 false
@@ -490,7 +486,7 @@ public final class SelectionTool {
                                           }
                                        )
                                  ))
-                              .then(ClientCommandManager.literal("clear").executes(var0x -> {
+                              .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("clear").executes(var0x -> {
                                  CrowdData.clear();
                                  AREA_POINTS.clear();
                                  endPath();
@@ -498,7 +494,7 @@ public final class SelectionTool {
                                  return 1;
                               })))
                            .then(
-                              ClientCommandManager.literal("list")
+                              net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("list")
                                  .executes(
                                     var0x -> {
                                        quiet(
@@ -511,18 +507,18 @@ public final class SelectionTool {
                                     }
                                  )
                            ))
-                        .then(ClientCommandManager.literal("endpath").executes(var0x -> {
+                        .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("endpath").executes(var0x -> {
                            endPath();
                            quiet(() -> Component.literal(Texts.tr("debug.path_ended")), false);
                            return 1;
                         })))
-                     .then(ClientCommandManager.literal("count").then(ClientCommandManager.argument("n", IntegerArgumentType.integer(0, 5000)).executes(var0x -> {
+                     .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("count").then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument("n", IntegerArgumentType.integer(0, 5000)).executes(var0x -> {
                         ToolConfig.density = Math.max(1, Math.min(200, IntegerArgumentType.getInteger(var0x, "n")));
                         ToolConfig.save();
                         quiet(() -> Component.literal(Texts.tr("debug.density", ToolConfig.density)), false);
                         return 1;
                      }))))
-                  .then(ClientCommandManager.literal("demo").executes(var0x -> {
+                  .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("demo").executes(var0x -> {
                      int var1 = CrowdDemo.spawn();
                      if (var1 <= 0) {
                         return 0;
@@ -531,7 +527,7 @@ public final class SelectionTool {
                         return 1;
                      }
                   })))
-               .then(ClientCommandManager.literal("test").executes(var0x -> {
+               .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("test").executes(var0x -> {
                   Minecraft var1 = Minecraft.getInstance();
                   if (var1.player != null) {
                      double var2 = var1.player.getX();

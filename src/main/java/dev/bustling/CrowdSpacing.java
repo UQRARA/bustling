@@ -1,461 +1,621 @@
 package dev.bustling;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** A tick-local grid of simulated bodies and their reserved destinations. */
 final class CrowdSpacing {
-    private static final double CELL = 2;
-    private static final double COMFORT_PADDING = .06;
-    private static final double MAX_MOVE = 1.1;
-    private static final double EPSILON = 1e-8;
-    private final Map<Long, List<Body>> cells = new HashMap<>();
-    private final java.util.ArrayDeque<List<Body>> spareBuckets = new java.util.ArrayDeque<>();
-    private double largestRadius, longestReservation;
+   private static final double CELL = 2.0;
+   private static final double COMFORT_PADDING = 0.06;
+   private static final double MAX_MOVE = 1.1;
+   private static final double EPSILON = 1.0E-8;
+   private final Map<Long, List<CrowdSpacing.Body>> cells = new HashMap<>();
+   private final ArrayDeque<List<CrowdSpacing.Body>> spareBuckets = new ArrayDeque<>();
+   private double largestRadius;
+   private double longestReservation;
 
-    static final class Body {
-        final long id;
-        final Passage passage = new Passage();
-        Object formation;
-        boolean cohesive, leader;
-        double intentX, intentZ;
-        double x, y, z, radius, height, targetX, targetZ, reservationLength;
+   void clear() {
+      for (List var1 : this.cells.values()) {
+         var1.clear();
+         if (this.spareBuckets.size() < 512) {
+            this.spareBuckets.addLast(var1);
+         }
+      }
 
-        Body(long id) {
-            this.id = id;
-        }
-    }
+      this.cells.clear();
+      this.largestRadius = this.longestReservation = 0.0;
+   }
 
-    void clear() {
-        for (List<Body> bucket : cells.values()) {
-            bucket.clear();
-            if (spareBuckets.size() < 512) spareBuckets.addLast(bucket);
-        }
-        cells.clear();
-        largestRadius = longestReservation = 0;
-    }
+   void add(CrowdSpacing.Body var1, double var2, double var4, double var6, double var8, double var10, double var12, double var14) {
+      var1.x = var2;
+      var1.y = var4;
+      var1.z = var6;
+      var1.radius = var8;
+      var1.height = var10;
+      this.largestRadius = Math.max(this.largestRadius, var8);
+      this.reserve(var1, var12, var14);
+      this.cells
+         .computeIfAbsent(
+            key(cell(var2), cell(var6)), var1x -> (List<CrowdSpacing.Body>)(this.spareBuckets.isEmpty() ? new ArrayList<>() : Compat1201.removeLast(this.spareBuckets))
+         )
+         .add(var1);
+   }
 
-    void add(Body body, double x, double y, double z, double radius, double height, double targetX, double targetZ) {
-        body.x = x;
-        body.y = y;
-        body.z = z;
-        body.radius = radius;
-        body.height = height;
-        largestRadius = Math.max(largestRadius, radius);
-        reserve(body, targetX, targetZ);
-        cells.computeIfAbsent(key(cell(x), cell(z)), ignored -> spareBuckets.isEmpty() ? new ArrayList<>() : spareBuckets.removeLast()).add(body);
-    }
+   void reserve(CrowdSpacing.Body var1, double var2, double var4) {
+      var1.targetX = var2;
+      var1.targetZ = var4;
+      var1.reservationLength = Math.hypot(var2 - var1.x, var4 - var1.z);
+      this.longestReservation = Math.max(this.longestReservation, var1.reservationLength);
+   }
 
-    void reserve(Body body, double x, double z) {
-        body.targetX = x;
-        body.targetZ = z;
-        body.reservationLength = Math.hypot(x - body.x, z - body.z);
-        longestReservation = Math.max(longestReservation, body.reservationLength);
-    }
+   void remove(CrowdSpacing.Body var1) {
+      List var2 = this.cells.get(key(cell(var1.x), cell(var1.z)));
+      if (var2 != null) {
+         var2.remove(var1);
+      }
+   }
 
-    void remove(Body body) {
-        var bucket = cells.get(key(cell(body.x), cell(body.z)));
-        if (bucket != null) bucket.remove(body);
-    }
+   void nearby(CrowdSpacing.Body var1, double var2, double var4, double var6, List<CrowdSpacing.Body> var8) {
+      this.nearby(var1, var2, var4, var6, 0.0, false, var8);
+   }
 
-    void nearby(Body actor, double x, double y, double z, List<Body> out) {
-        nearby(actor, x, y, z, 0, false, out);
-    }
+   void nearby(CrowdSpacing.Body var1, double var2, double var4, double var6, double var8, List<CrowdSpacing.Body> var10) {
+      this.nearby(var1, var2, var4, var6, var8, false, var10);
+   }
 
-    void nearby(Body actor, double x, double y, double z, double lookAhead, List<Body> out) {
-        nearby(actor, x, y, z, lookAhead, false, out);
-    }
+   void nearbyIncludingFormation(CrowdSpacing.Body var1, double var2, double var4, double var6, List<CrowdSpacing.Body> var8) {
+      this.nearby(var1, var2, var4, var6, 0.0, true, var8);
+   }
 
-    void nearbyIncludingFormation(Body actor, double x, double y, double z, List<Body> out) {
-        nearby(actor, x, y, z, 0, true, out);
-    }
+   private void nearby(CrowdSpacing.Body var1, double var2, double var4, double var6, double var8, boolean var10, List<CrowdSpacing.Body> var11) {
+      var11.clear();
+      double var12 = var1.radius + this.largestRadius + 0.06 + 1.1 + this.longestReservation + var8;
+      int var14 = cell(var2 - var12);
+      int var15 = cell(var2 + var12);
+      int var16 = cell(var6 - var12);
+      int var17 = cell(var6 + var12);
 
-    private void nearby(Body actor, double x, double y, double z, double lookAhead,
-                        boolean includeFormation, List<Body> out) {
-        out.clear();
-        // Account for the other body's radius and both remaining swept steps.
-        double reach = actor.radius + largestRadius + COMFORT_PADDING + MAX_MOVE + longestReservation + lookAhead;
-        int minX = cell(x - reach), maxX = cell(x + reach);
-        int minZ = cell(z - reach), maxZ = cell(z + reach);
-        for (int cx = minX; cx <= maxX; cx++) {
-            for (int cz = minZ; cz <= maxZ; cz++) {
-                List<Body> bucket = cells.get(key(cx, cz));
-                if (bucket == null) continue;
-                for (Body other : bucket) {
-                    if (other == actor || !includeFormation && actor.cohesive && other.cohesive && actor.formation == other.formation
-                            || other.y + other.height <= y + .1 || y + actor.height <= other.y + .1) continue;
-                    double dx = x - other.x, dz = z - other.z;
-                    double range = clearance(actor, other) + COMFORT_PADDING + MAX_MOVE + other.reservationLength + lookAhead;
-                    if (dx * dx + dz * dz < range * range) out.add(other);
-                }
+      for (int var18 = var14; var18 <= var15; var18++) {
+         for (int var19 = var16; var19 <= var17; var19++) {
+            List<CrowdSpacing.Body> var20 = this.cells.get(key(var18, var19));
+            if (var20 != null) {
+               for (CrowdSpacing.Body var21 : var20) {
+                  if (var21 != var1
+                     && (var10 || !var1.cohesive || !var21.cohesive || var1.formation != var21.formation)
+                     && !(var21.y + var21.height <= var4 + 0.1)
+                     && !(var4 + var1.height <= var21.y + 0.1)) {
+                     double var23 = var2 - var21.x;
+                     double var25 = var6 - var21.z;
+                     double var27 = clearance(var1, var21) + 0.06 + 1.1 + var21.reservationLength + var8;
+                     if (var23 * var23 + var25 * var25 < var27 * var27) {
+                        var11.add(var21);
+                     }
+                  }
+               }
             }
-        }
-    }
+         }
+      }
+   }
 
-    boolean canPlace(Body actor, double x, double y, double z, List<Body> scratch) {
-        nearbyIncludingFormation(actor, x, y, z, scratch);
-        for (Body other : scratch) {
-            double gap = clearance(actor, other) + .015;
-            double rx = x - other.x, rz = z - other.z;
-            if (rx * rx + rz * rz < gap * gap - EPSILON
-                    || entersClearance(rx, rz, other.x - other.targetX, other.z - other.targetZ, gap * gap)) return false;
-        }
-        return true;
-    }
+   boolean canPlace(CrowdSpacing.Body var1, double var2, double var4, double var6, List<CrowdSpacing.Body> var8) {
+      this.nearbyIncludingFormation(var1, var2, var4, var6, var8);
 
-    static double pressure(Body actor, List<Body> neighbors, double x, double z, double[] out) {
-        return pressure(actor, neighbors, x, z, out, false);
-    }
+      for (CrowdSpacing.Body var9 : var8) {
+         double var11 = clearance(var1, var9) + 0.015;
+         double var13 = var2 - var9.x;
+         double var15 = var6 - var9.z;
+         if (var13 * var13 + var15 * var15 < var11 * var11 - 1.0E-8
+            || entersClearance(var13, var15, var9.x - var9.targetX, var9.z - var9.targetZ, var11 * var11)) {
+            return false;
+         }
+      }
 
-    static double pressure(Body actor, List<Body> neighbors, double x, double z, double[] out, boolean fixedWalker) {
-        double sx = 0, sz = 0, overlap = 0;
-        for (Body other : neighbors) {
-            if (fixedWalker && other.formation != null) continue;
-            double dx = x - other.x, dz = z - other.z;
-            double hardGap = clearance(actor, other), gap = hardGap + COMFORT_PADDING;
-            double distanceSquared = dx * dx + dz * dz;
-            if (distanceSquared >= gap * gap) continue;
-            overlap += Math.max(0, hardGap * hardGap - distanceSquared);
-            if (distanceSquared < EPSILON) {
-                long first = Math.min(actor.id, other.id), second = Math.max(actor.id, other.id);
-                double angle = Math.floorMod(first * 73856093L + second * 19349663L, 6283) / 1000.0;
-                double sign = actor.id < other.id ? 1 : -1;
-                sx += Math.cos(angle) * sign * gap;
-                sz += Math.sin(angle) * sign * gap;
-            } else {
-                double distance = Math.sqrt(distanceSquared), scale = (gap - distance) / distance;
-                sx += dx * scale;
-                sz += dz * scale;
+      return true;
+   }
+
+   static double pressure(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4, double[] var6) {
+      return pressure(var0, var1, var2, var4, var6, false);
+   }
+
+   static double pressure(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4, double[] var6, boolean var7) {
+      double var8 = 0.0;
+      double var10 = 0.0;
+      double var12 = 0.0;
+
+      for (CrowdSpacing.Body var14 : var1) {
+         if (!var7 || var14.formation == null) {
+            double var16 = var2 - var14.x;
+            double var18 = var4 - var14.z;
+            double var20 = clearance(var0, var14);
+            double var22 = var20 + 0.06;
+            double var24 = var16 * var16 + var18 * var18;
+            if (!(var24 >= var22 * var22)) {
+               var12 += Math.max(0.0, var20 * var20 - var24);
+               if (var24 < 1.0E-8) {
+                  long var26 = Math.min(var0.id, var14.id);
+                  long var28 = Math.max(var0.id, var14.id);
+                  double var30 = Math.floorMod(var26 * 73856093L + var28 * 19349663L, 6283) / 1000.0;
+                  double var32 = var0.id < var14.id ? 1 : -1;
+                  var8 += Math.cos(var30) * var32 * var22;
+                  var10 += Math.sin(var30) * var32 * var22;
+               } else {
+                  double var36 = Math.sqrt(var24);
+                  double var37 = (var22 - var36) / var36;
+                  var8 += var16 * var37;
+                  var10 += var18 * var37;
+               }
             }
-        }
-        double length = Math.hypot(sx, sz);
-        double scale = length > .25 ? .25 / length : 1;
-        out[0] = sx * scale;
-        out[1] = sz * scale;
-        return overlap;
-    }
+         }
+      }
 
-    static boolean permits(Body actor, List<Body> neighbors, double x, double z, double dx, double dz) {
-        return permits(actor, neighbors, x, z, dx, dz, 0);
-    }
+      double var34 = Math.hypot(var8, var10);
+      double var35 = var34 > 0.25 ? 0.25 / var34 : 1.0;
+      var6[0] = var8 * var35;
+      var6[1] = var10 * var35;
+      return var12;
+   }
 
-    static boolean permits(Body actor, List<Body> neighbors, double x, double z, double dx, double dz,
-                           double recoveryOverlap) {
-        double oldOverlap = 0, newOverlap = 0;
-        for (Body other : neighbors) {
-            double rx = x - other.x, rz = z - other.z;
-            double tx = x - other.targetX, tz = z - other.targetZ;
-            double gap = clearance(actor, other), limit = gap * gap;
-            // During recovery allow slight contact with a third body if the total penetration drops.
-            double contact = Math.max(gap - .035, gap * .95);
-            double sweepLimit = recoveryOverlap > 0 ? Math.max(contact * contact, limit - recoveryOverlap * .6) : limit;
-            if (entersClearance(rx, rz, dx, dz, sweepLimit)
-                    || entersClearance(tx, tz, dx, dz, sweepLimit)
-                    || entersClearance(rx, rz, dx + tx - rx, dz + tz - rz, sweepLimit)) return false;
-            oldOverlap += Math.max(0, limit - (rx * rx + rz * rz));
-            newOverlap += Math.max(0, limit - ((rx + dx) * (rx + dx) + (rz + dz) * (rz + dz)));
-        }
-        return recoveryOverlap > 0 ? newOverlap < recoveryOverlap - EPSILON : newOverlap <= oldOverlap + EPSILON;
-    }
+   static boolean permits(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4, double var6, double var8) {
+      return permits(var0, var1, var2, var4, var6, var8, 0.0);
+   }
 
-    static boolean blocksStep(Body actor, Body other, double x, double z, double dx, double dz) {
-        return blocksStep(actor, other, x, z, dx, dz, 1);
-    }
+   static boolean permits(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4, double var6, double var8, double var10) {
+      double var12 = 0.0;
+      double var14 = 0.0;
 
-    static boolean blocksStep(Body actor, Body other, double x, double z, double dx, double dz, double clearanceScale) {
-        double rx = x - other.x, rz = z - other.z, tx = x - other.targetX, tz = z - other.targetZ;
-        double gap = clearance(actor, other) * clearanceScale, limit = gap * gap;
-        return entersClearance(rx, rz, dx, dz, limit) || entersClearance(tx, tz, dx, dz, limit)
-                || entersClearance(rx, rz, dx + tx - rx, dz + tz - rz, limit)
-                || Math.max(0, limit - ((rx + dx) * (rx + dx) + (rz + dz) * (rz + dz)))
-                    > Math.max(0, limit - (rx * rx + rz * rz)) + EPSILON;
-    }
+      for (CrowdSpacing.Body var16 : var1) {
+         double var18 = var2 - var16.x;
+         double var20 = var4 - var16.z;
+         double var22 = var2 - var16.targetX;
+         double var24 = var4 - var16.targetZ;
+         double var26 = clearance(var0, var16);
+         double var28 = var26 * var26;
+         double var30 = Math.max(var26 - 0.035, var26 * 0.95);
+         double var32 = var10 > 0.0 ? Math.max(var30 * var30, var28 - var10 * 0.6) : var28;
+         if (entersClearance(var18, var20, var6, var8, var32)
+            || entersClearance(var22, var24, var6, var8, var32)
+            || entersClearance(var18, var20, var6 + var22 - var18, var8 + var24 - var20, var32)) {
+            return false;
+         }
 
-    static boolean clearsAlongside(Body mover, Body walker, double x, double z, double nx, double nz,
-                                   double walkerX, double walkerZ, double scale) {
-        double rx = walker.x - x, rz = walker.z - z;
-        double tx = walkerX - nx, tz = walkerZ - nz;
-        double safe = scale * (mover.radius + walker.radius), squared = safe * safe;
-        double before = rx * rx + rz * rz, after = tx * tx + tz * tz;
-        if (before < squared) return after > before + .015;
-        return after >= squared && !entersClearance(rx, rz, tx - rx, tz - rz, squared);
-    }
+         var12 += Math.max(0.0, var28 - (var18 * var18 + var20 * var20));
+         var14 += Math.max(0.0, var28 - ((var18 + var6) * (var18 + var6) + (var20 + var8) * (var20 + var8)));
+      }
 
-    record Yield(double dx, double dz, double forwardX, double forwardZ, double across) {}
+      return var10 > 0.0 ? var14 < var10 - 1.0E-8 : var14 <= var12 + 1.0E-8;
+   }
 
-    /** A leader's intended path is visible even when another body prevented its last reservation. */
-    static Yield yieldForFormation(Body actor, List<Body> neighbors, double x, double z) {
-        if (actor.formation != null) return null;
-        double best = 0;
-        Yield choice = null;
-        for (Body other : neighbors) {
-            if (other.formation == null) continue;
-            double vx = other.targetX - other.x, vz = other.targetZ - other.z;
-            double speed = Math.hypot(vx, vz);
-            if (speed <= .02 && other.leader) {
-                vx = other.intentX;
-                vz = other.intentZ;
-                speed = Math.hypot(vx, vz);
+   static boolean blocksStep(CrowdSpacing.Body var0, CrowdSpacing.Body var1, double var2, double var4, double var6, double var8) {
+      return blocksStep(var0, var1, var2, var4, var6, var8, 1.0);
+   }
+
+   static boolean blocksStep(CrowdSpacing.Body var0, CrowdSpacing.Body var1, double var2, double var4, double var6, double var8, double var10) {
+      double var12 = var2 - var1.x;
+      double var14 = var4 - var1.z;
+      double var16 = var2 - var1.targetX;
+      double var18 = var4 - var1.targetZ;
+      double var20 = clearance(var0, var1) * var10;
+      double var22 = var20 * var20;
+      return entersClearance(var12, var14, var6, var8, var22)
+         || entersClearance(var16, var18, var6, var8, var22)
+         || entersClearance(var12, var14, var6 + var16 - var12, var8 + var18 - var14, var22)
+         || Math.max(0.0, var22 - ((var12 + var6) * (var12 + var6) + (var14 + var8) * (var14 + var8)))
+            > Math.max(0.0, var22 - (var12 * var12 + var14 * var14)) + 1.0E-8;
+   }
+
+   static boolean clearsAlongside(
+      CrowdSpacing.Body var0, CrowdSpacing.Body var1, double var2, double var4, double var6, double var8, double var10, double var12, double var14
+   ) {
+      double var16 = var1.x - var2;
+      double var18 = var1.z - var4;
+      double var20 = var10 - var6;
+      double var22 = var12 - var8;
+      double var24 = var14 * (var0.radius + var1.radius);
+      double var26 = var24 * var24;
+      double var28 = var16 * var16 + var18 * var18;
+      double var30 = var20 * var20 + var22 * var22;
+      return var28 < var26 ? var30 > var28 + 0.015 : var30 >= var26 && !entersClearance(var16, var18, var20 - var16, var22 - var18, var26);
+   }
+
+   static CrowdSpacing.Yield yieldForFormation(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4) {
+      if (var0.formation != null) {
+         return null;
+      } else {
+         double var6 = 0.0;
+         CrowdSpacing.Yield var8 = null;
+
+         for (CrowdSpacing.Body var9 : var1) {
+            if (var9.formation != null) {
+               double var11 = var9.targetX - var9.x;
+               double var13 = var9.targetZ - var9.z;
+               double var15 = Math.hypot(var11, var13);
+               if (var15 <= 0.02 && var9.leader) {
+                  var11 = var9.intentX;
+                  var13 = var9.intentZ;
+                  var15 = Math.hypot(var11, var13);
+               }
+
+               double var17 = var2 - var9.x;
+               double var19 = var4 - var9.z;
+               double var21 = clearance(var0, var9) + 0.34;
+               if (var15 > 0.02) {
+                  var11 /= var15;
+                  var13 /= var15;
+                  double var23 = var17 * var11 + var19 * var13;
+                  double var25 = var17 * var13 - var19 * var11;
+                  if (!(var23 < -0.18) && !(var23 > (var9.leader ? 1.9 : 1.65))) {
+                     double var27 = (var21 - Math.abs(var25)) * (1.0 - Math.max(0.0, var23) * 0.24);
+                     if (!(var27 <= var6)) {
+                        double var29 = Math.abs(var25) < 0.04 ? (var0.id < var9.id ? -1 : 1) : Math.signum(var25);
+                        var6 = var27;
+                        var8 = new CrowdSpacing.Yield(var29 * var13 + 0.32 * var11, -var29 * var11 + 0.32 * var13, var11, var13, var25);
+                     }
+                  }
+               } else {
+                  double var33 = Math.hypot(var17, var19);
+                  double var34 = var21 * 0.72 - var33;
+                  if (!(var34 <= var6)) {
+                     var6 = var34;
+                     var8 = new CrowdSpacing.Yield(
+                        var33 > 0.001 ? var17 / var33 : (var0.id < var9.id ? -1 : 1), var33 > 0.001 ? var19 / var33 : 0.0, 0.0, 0.0, 0.0
+                     );
+                  }
+               }
             }
-            double rx = x - other.x, rz = z - other.z;
-            double reach = clearance(actor, other) + .34;
-            if (speed > .02) {
-                vx /= speed;
-                vz /= speed;
-                double ahead = rx * vx + rz * vz, across = rx * vz - rz * vx;
-                if (ahead < -.18 || ahead > (other.leader ? 1.9 : 1.65)) continue;
-                double weight = (reach - Math.abs(across)) * (1 - Math.max(0, ahead) * .24);
-                if (weight <= best) continue;
-                double sign = Math.abs(across) < .04 ? (actor.id < other.id ? -1 : 1) : Math.signum(across);
-                best = weight;
-                choice = new Yield(sign * vz + .32 * vx, -sign * vx + .32 * vz, vx, vz, across);
-            } else {
-                double distance = Math.hypot(rx, rz);
-                double weight = reach * .72 - distance;
-                if (weight <= best) continue;
-                best = weight;
-                choice = new Yield(distance > .001 ? rx / distance : actor.id < other.id ? -1 : 1,
-                        distance > .001 ? rz / distance : 0, 0, 0, 0);
+         }
+
+         return var8;
+      }
+   }
+
+   static boolean yieldForRetreat(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4, double var6, double var8, double[] var10) {
+      double var11 = var2 - var6;
+      double var13 = var4 - var8;
+      double var15 = 0.0;
+
+      for (CrowdSpacing.Body var17 : var1) {
+         double var19 = var17.x - var6;
+         double var21 = var17.z - var8;
+         double var23 = Math.hypot(var19, var21);
+         if (!(var23 < 0.001) && !(var23 >= 1.998)) {
+            double var25 = var19 / var23;
+            double var27 = var21 / var23;
+            double var29 = var11 * var25 + var13 * var27;
+            double var31 = -var11 * var27 + var13 * var25;
+            double var33 = clearance(var0, var17) + 0.06;
+            if (!(var29 < var23) && !(var29 > 2.2 + var33)) {
+               double var35 = var33 - Math.abs(var31);
+               if (!(var35 <= var15)) {
+                  var15 = var35;
+                  double var37 = Math.abs(var31) < 0.015 ? (var0.id < var17.id ? -1 : 1) : Math.signum(var31);
+                  var10[0] = -var27 * var37 + var25 * 0.35;
+                  var10[1] = var25 * var37 + var27 * 0.35;
+               }
             }
-        }
-        return choice;
-    }
+         }
+      }
 
-    /** Give an occupant of the outer ring a sideways direction if it blocks a retreating neighbor. */
-    static boolean yieldForRetreat(Body actor, List<Body> neighbors, double x, double z,
-                                   double playerX, double playerZ, double[] out) {
-        double xFromPlayer = x - playerX, zFromPlayer = z - playerZ;
-        double best = 0;
-        for (Body other : neighbors) {
-            double rx = other.x - playerX, rz = other.z - playerZ;
-            double distance = Math.hypot(rx, rz);
-            if (distance < .001 || distance >= PlayerApproach.HOLD_DISTANCE - .002) continue;
-            double normalX = rx / distance, normalZ = rz / distance;
-            double ahead = xFromPlayer * normalX + zFromPlayer * normalZ;
-            double sideways = -xFromPlayer * normalZ + zFromPlayer * normalX;
-            double gap = clearance(actor, other) + COMFORT_PADDING;
-            if (ahead < distance || ahead > PlayerApproach.RETREAT_DISTANCE + gap) continue;
-            double obstruction = gap - Math.abs(sideways);
-            if (obstruction <= best) continue;
-            best = obstruction;
-            double side = Math.abs(sideways) < .015 ? (actor.id < other.id ? -1 : 1) : Math.signum(sideways);
-            out[0] = -normalZ * side + normalX * .35;
-            out[1] = normalX * side + normalZ * .35;
-        }
-        return best > 0;
-    }
+      return var15 > 0.0;
+   }
 
-    /** Find the less occupied flank of the crowd facing inward toward the player. */
-    static int approachSide(Body actor, List<Body> neighbors, double x, double z,
-                            double inwardX, double inwardZ, int preferred) {
-        double balance = 0;
-        for (Body other : neighbors) {
-            double dx = other.targetX - x, dz = other.targetZ - z;
-            double ahead = dx * inwardX + dz * inwardZ;
-            double across = -dx * inwardZ + dz * inwardX;
-            double gap = clearance(actor, other);
-            if (ahead < -gap * .35 || ahead > gap * 2.5 || Math.abs(across) > gap * 2.5) continue;
-            double weight = Java17.clamp(1 - Math.abs(ahead - gap) / (1.5 * gap), 0, 1);
-            balance += weight * Java17.clamp(across / gap, -1, 1);
-        }
-        return Math.abs(balance) < .25 ? preferred : balance > 0 ? -1 : 1;
-    }
+   static int approachSide(CrowdSpacing.Body var0, List<CrowdSpacing.Body> var1, double var2, double var4, double var6, double var8, int var10) {
+      double var11 = 0.0;
 
-    @FunctionalInterface
-    interface Walkable { boolean test(double x, double z); }
+      for (CrowdSpacing.Body var13 : var1) {
+         double var15 = var13.targetX - var2;
+         double var17 = var13.targetZ - var4;
+         double var19 = var15 * var6 + var17 * var8;
+         double var21 = -var15 * var8 + var17 * var6;
+         double var23 = clearance(var0, var13);
+         if (!(var19 < -var23 * 0.35) && !(var19 > var23 * 2.5) && !(Math.abs(var21) > var23 * 2.5)) {
+            double var25 = Compat1201.clamp(1.0 - Math.abs(var19 - var23) / (1.5 * var23), 0.0, 1.0);
+            var11 += var25 * Compat1201.clamp(var21 / var23, -1.0, 1.0);
+         }
+      }
 
-    /** A short-lived right of way for a one-body opening. The yielding stream
-     * steps off the centreline before entering, then rejoins after the pass. */
-    static final class Passage {
-        double fx, fz, originX, originZ, stepX, stepZ, exit;
-        long until = Long.MIN_VALUE, retry, timeout;
-        boolean yield;
-        private static final class Window {
-            long clearAt;
-        }
-        private Window window;
-        private void start(double x, double z, double vx, double vz, long tick, boolean giveWay) {
-            originX = x;
-            originZ = z;
-            fx = vx;
-            fz = vz;
-            yield = giveWay;
-            exit = 2.3;
-            until = tick + 38;
-            timeout = tick + 122;
-        }
+      return Math.abs(var11) < 0.25 ? var10 : (var11 > 0.0 ? -1 : 1);
+   }
 
-        boolean plan(Body self, List<Body> neighbors, double x, double z, double vx, double vz,
-                     double step, long tick, Walkable terrain) {
-            if (tick > until) {
-                if (tick < retry) return false;
-                for (Body other : neighbors) {
-                    if (other.formation != null) continue;
-                    double dx = other.x-x, dz = other.z-z;
-                    double ahead = dx*vx + dz*vz;
-                    if (ahead < .10 || ahead > 2.5 || Math.abs(dx*vz-dz*vx) > clearance(self,other)) continue;
-                    Passage peer = other.passage;
-                    if (tick <= peer.until && vx*peer.fx + vz*peer.fz > .8 && ahead < 1.25
-                            && peer.timeout > tick + 8) {
-                        start(x,z,peer.fx,peer.fz,tick,peer.yield);
-                        timeout = peer.timeout;
-                        window = peer.window;
-                        double separation = (peer.originX-x)*fx + (peer.originZ-z)*fz;
-                        exit = Math.min(8, peer.exit + separation);
-                        until = Math.min(timeout, peer.yield ? peer.until : tick + (long)(exit / Math.max(step, .04)) + 6);
-                        if (!yield) window.clearAt = Math.max(window.clearAt, until);
+   private static boolean entersClearance(double var0, double var2, double var4, double var6, double var8) {
+      if (var0 * var0 + var2 * var2 < var8 - 1.0E-8) {
+         return false;
+      } else {
+         double var10 = var4 * var4 + var6 * var6;
+         if (var10 < 1.0E-8) {
+            return false;
+         } else {
+            double var12 = Compat1201.clamp(-(var0 * var4 + var2 * var6) / var10, 0.0, 1.0);
+            double var14 = var0 + var4 * var12;
+            double var16 = var2 + var6 * var12;
+            return var14 * var14 + var16 * var16 < var8 - 1.0E-8;
+         }
+      }
+   }
+
+   private static double clearance(CrowdSpacing.Body var0, CrowdSpacing.Body var1) {
+      double var2 = var0.radius + var1.radius;
+      return var0.formation != null && var0.formation == var1.formation ? 0.58 * var2 : var2;
+   }
+
+   private static int cell(double var0) {
+      return (int)Math.floor(var0 / 2.0);
+   }
+
+   private static long key(int var0, int var1) {
+      return (long)var0 << 32 ^ var1 & 4294967295L;
+   }
+
+   static final class Body {
+      final long id;
+      final CrowdSpacing.Passage passage = new CrowdSpacing.Passage();
+      Object formation;
+      boolean cohesive;
+      boolean leader;
+      double intentX;
+      double intentZ;
+      double x;
+      double y;
+      double z;
+      double radius;
+      double height;
+      double targetX;
+      double targetZ;
+      double reservationLength;
+
+      Body(long var1) {
+         this.id = var1;
+      }
+   }
+
+   static final class Passage {
+      double fx;
+      double fz;
+      double originX;
+      double originZ;
+      double stepX;
+      double stepZ;
+      double exit;
+      long until = Long.MIN_VALUE;
+      long retry;
+      long timeout;
+      boolean yield;
+      private CrowdSpacing.Passage.Window window;
+
+      private void start(double var1, double var3, double var5, double var7, long var9, boolean var11) {
+         this.originX = var1;
+         this.originZ = var3;
+         this.fx = var5;
+         this.fz = var7;
+         this.yield = var11;
+         this.exit = 2.3;
+         this.until = var9 + 38L;
+         this.timeout = var9 + 122L;
+      }
+
+      boolean plan(
+         CrowdSpacing.Body var1,
+         List<CrowdSpacing.Body> var2,
+         double var3,
+         double var5,
+         double var7,
+         double var9,
+         double var11,
+         long var13,
+         CrowdSpacing.Walkable var15
+      ) {
+         if (var13 > this.until) {
+            if (var13 < this.retry) {
+               return false;
+            }
+
+            for (CrowdSpacing.Body var16 : var2) {
+               if (var16.formation == null) {
+                  double var18 = var16.x - var3;
+                  double var20 = var16.z - var5;
+                  double var22 = var18 * var7 + var20 * var9;
+                  if (!(var22 < 0.1) && !(var22 > 2.5) && !(Math.abs(var18 * var9 - var20 * var7) > CrowdSpacing.clearance(var1, var16))) {
+                     CrowdSpacing.Passage var24 = var16.passage;
+                     if (var13 <= var24.until && var7 * var24.fx + var9 * var24.fz > 0.8 && var22 < 1.25 && var24.timeout > var13 + 8L) {
+                        this.start(var3, var5, var24.fx, var24.fz, var13, var24.yield);
+                        this.timeout = var24.timeout;
+                        this.window = var24.window;
+                        double var38 = (var24.originX - var3) * this.fx + (var24.originZ - var5) * this.fz;
+                        this.exit = Math.min(8.0, var24.exit + var38);
+                        this.until = Math.min(this.timeout, var24.yield ? var24.until : var13 + (long)(this.exit / Math.max(var11, 0.04)) + 6L);
+                        if (!this.yield) {
+                           this.window.clearAt = Math.max(this.window.clearAt, this.until);
+                        }
                         break;
-                    }
-                    if (tick <= peer.until || (other.targetX-other.x)*vx+(other.targetZ-other.z)*vz > -.005) continue;
-                    retry = tick + 4;
-                    double probe = Math.min(1.1, ahead * .65);
-                    double px = x+vx*probe, pz = z+vz*probe, flank = clearance(self,other)*.8;
-                    if (terrain.test(px+vz*flank,pz-vx*flank) || terrain.test(px-vz*flank,pz+vx*flank)
-                            || !terrain.test(px,pz)) return false;
-                    // Both actors see the same winner independent of update order.
-                    boolean giveWay = self.id > other.id;
-                    start(x,z,vx,vz,tick,giveWay);
-                    peer.start(other.x,other.z,-vx,-vz,tick,!giveWay);
-                    window = peer.window = new Window();
-                    window.clearAt = until;
-                    break;
-                }
+                     }
+
+                     if (var13 > var24.until && !((var16.targetX - var16.x) * var7 + (var16.targetZ - var16.z) * var9 > -0.005)) {
+                        this.retry = var13 + 4L;
+                        double var25 = Math.min(1.1, var22 * 0.65);
+                        double var27 = var3 + var7 * var25;
+                        double var29 = var5 + var9 * var25;
+                        double var31 = CrowdSpacing.clearance(var1, var16) * 0.8;
+                        if (var15.test(var27 + var9 * var31, var29 - var7 * var31)
+                           || var15.test(var27 - var9 * var31, var29 + var7 * var31)
+                           || !var15.test(var27, var29)) {
+                           return false;
+                        }
+
+                        boolean var33 = var1.id > var16.id;
+                        this.start(var3, var5, var7, var9, var13, var33);
+                        var24.start(var16.x, var16.z, -var7, -var9, var13, !var33);
+                        this.window = var24.window = new CrowdSpacing.Passage.Window();
+                        this.window.clearAt = this.until;
+                        break;
+                     }
+                  }
+               }
             }
-            if (tick > until) return false;
-            // A turn, a changed goal or a new obstacle invalidates the old corridor.
-            if (vx*fx + vz*fz < .3 || !yield && !terrain.test(x+fx*step,z+fz*step)) {
-                until = tick - 1;
-                retry = tick + 5;
-                return false;
-            }
-            double along = (x-originX)*fx + (z-originZ)*fz;
-            double across = (x-originX)*fz - (z-originZ)*fx;
-            stepX = stepZ = 0;
-            if (!yield) {
-                if (along > exit) { until = tick-1; return false; }
-                stepX = fx*step;
-                stepZ = fz*step;
+         }
+
+         if (var13 > this.until) {
+            return false;
+         } else if (!(var7 * this.fx + var9 * this.fz < 0.3) && (this.yield || var15.test(var3 + this.fx * var11, var5 + this.fz * var11))) {
+            double var34 = (var3 - this.originX) * this.fx + (var5 - this.originZ) * this.fz;
+            double var35 = (var3 - this.originX) * this.fz - (var5 - this.originZ) * this.fx;
+            this.stepX = this.stepZ = 0.0;
+            if (!this.yield) {
+               if (var34 > this.exit) {
+                  this.until = var13 - 1L;
+                  return false;
+               }
+
+               this.stepX = this.fx * var11;
+               this.stepZ = this.fz * var11;
             } else {
-                // The entire incoming stream must clear before rear walkers merge.
-                // Bound the reservation so a stalled walker cannot hold a doorway forever.
-                until = Math.max(until, Math.min(timeout + 28, window.clearAt + 10 + (long)(5*(exit - 2.3))));
-                // Rejoin at the mouth of the opening instead of cutting the wall corner.
-                double offset = until - tick < 14 ? 0 : self.radius * 2 + .22;
-                if (offset == 0 && Math.abs(across) >= 1e-5) until = Math.max(until, Math.min(timeout + 35, tick + 3));
-                double shift = Java17.clamp(offset - across, -step, step);
-                if (Math.abs(shift) < 1e-5) {
-                    if (offset == 0) {
-                        // Keep the second stream aligned through the opening too.
-                        yield = false;
-                        until = tick + Math.min(120, (long)(exit / Math.max(.04,step)) + 8);
-                        timeout = until;
-                        window = new Window();
-                    }
-                    return true;
-                }
-                stepX = fz*shift;
-                stepZ = -fx*shift;
-                if (shift > 0 && !terrain.test(x+stepX,z+stepZ)) {
-                    stepX = -fx*step;
-                    stepZ = -fz*step;
-                }
+               this.until = Math.max(this.until, Math.min(this.timeout + 28L, this.window.clearAt + 10L + (long)(5.0 * (this.exit - 2.3))));
+               double var36 = this.until - var13 < 14L ? 0.0 : var1.radius * 2.0 + 0.22;
+               if (var36 == 0.0 && Math.abs(var35) >= 1.0E-5) {
+                  this.until = Math.max(this.until, Math.min(this.timeout + 35L, var13 + 3L));
+               }
+
+               double var37 = Compat1201.clamp(var36 - var35, -var11, var11);
+               if (Math.abs(var37) < 1.0E-5) {
+                  if (var36 == 0.0) {
+                     this.yield = false;
+                     this.until = var13 + Math.min(120L, (long)(this.exit / Math.max(0.04, var11)) + 8L);
+                     this.timeout = this.until;
+                     this.window = new CrowdSpacing.Passage.Window();
+                  }
+
+                  return true;
+               }
+
+               this.stepX = this.fz * var37;
+               this.stepZ = -this.fx * var37;
+               if (var37 > 0.0 && !var15.test(var3 + this.stepX, var5 + this.stepZ)) {
+                  this.stepX = -this.fx * var11;
+                  this.stepZ = -this.fz * var11;
+               }
             }
+
             return true;
-        }
-    }
+         } else {
+            this.until = var13 - 1L;
+            this.retry = var13 + 5L;
+            return false;
+         }
+      }
 
-    /** Scratch for one mover. Use a common passing side for opposing streams, and
-     * brake behind slow traffic instead of trying to overtake into a packed flank. */
-    static final class Traffic {
-        private double forwardX, forwardZ, speed, look;
-        private double positive, negative, closest, lateral, gap, closing;
-        private boolean oncoming;
+      private static final class Window {
+         long clearAt;
+      }
+   }
 
-        void begin(double fx, double fz, double pace) {
-            forwardX = fx;
-            forwardZ = fz;
-            speed = pace;
-            look = Java17.clamp(pace * .9 + .65, 1.65, 2.8);
-            positive = negative = 0;
-            closest = Double.POSITIVE_INFINITY;
-        }
+   static final class Traffic {
+      private double forwardX;
+      private double forwardZ;
+      private double speed;
+      private double look;
+      private double positive;
+      private double negative;
+      private double closest;
+      private double lateral;
+      private double gap;
+      private double closing;
+      private boolean oncoming;
 
-        void observe(double dx, double dz, double vx, double vz, double clearance) {
-            double ahead = dx * forwardX + dz * forwardZ;
-            if (ahead < -.15 || ahead > look) return;
-            double across = dx * forwardZ - dz * forwardX;
-            double abs = Math.abs(across);
-            if (abs > clearance + .95) return;
-            if (abs > .1) {
-                double load = (1 - Math.max(0, ahead) / look) * Java17.clamp((clearance + .95 - abs) * 1.5, 0, 1);
-                if (across > 0) positive += load;
-                else negative += load;
+      void begin(double var1, double var3, double var5) {
+         this.forwardX = var1;
+         this.forwardZ = var3;
+         this.speed = var5;
+         this.look = Compat1201.clamp(var5 * 0.9 + 0.65, 1.65, 2.8);
+         this.positive = this.negative = 0.0;
+         this.closest = Double.POSITIVE_INFINITY;
+      }
+
+      void observe(double var1, double var3, double var5, double var7, double var9) {
+         double var11 = var1 * this.forwardX + var3 * this.forwardZ;
+         if (!(var11 < -0.15) && !(var11 > this.look)) {
+            double var13 = var1 * this.forwardZ - var3 * this.forwardX;
+            double var15 = Math.abs(var13);
+            if (!(var15 > var9 + 0.95)) {
+               if (var15 > 0.1) {
+                  double var17 = (1.0 - Math.max(0.0, var11) / this.look) * Compat1201.clamp((var9 + 0.95 - var15) * 1.5, 0.0, 1.0);
+                  if (var13 > 0.0) {
+                     this.positive += var17;
+                  } else {
+                     this.negative += var17;
+                  }
+               }
+
+               if (!(var11 <= 0.04) && !(var11 >= this.closest) && !(var15 >= var9 + 0.12)) {
+                  double var22 = var5 * this.forwardX + var7 * this.forwardZ;
+                  if (!(var22 >= this.speed * 0.88) && (!(var22 >= -0.15) || !(var15 >= var9))) {
+                     double var19 = this.speed - var22;
+                     boolean var21 = var22 < -0.15;
+                     if (var21 || !(var11 > var9 + 0.18 + var19 * 0.62)) {
+                        this.closest = var11;
+                        this.lateral = var13;
+                        this.gap = var9;
+                        this.closing = var19;
+                        this.oncoming = var21;
+                     }
+                  }
+               }
             }
-            if (ahead <= .04 || ahead >= closest || abs >= clearance + .12) return;
-            double along = vx * forwardX + vz * forwardZ;
-            if (along >= speed * .88 || along >= -.15 && abs >= clearance) return;
-            double relative = speed - along;
-            boolean opposite = along < -.15;
-            if (!opposite && ahead > clearance + .18 + relative * .62) return;
-            closest = ahead;
-            lateral = across;
-            gap = clearance;
-            closing = relative;
-            oncoming = opposite;
-        }
+         }
+      }
 
-        double turn(int preferred) {
-            if (!Double.isFinite(closest) || speed <= .05) return 0;
-            int side;
-            if (Math.abs(lateral) > .16) side = lateral > 0 ? -1 : 1;
-            else if (oncoming) side = 1;
-            else if (Math.abs(positive - negative) > (preferred == 0 ? .18 : .43)) side = positive < negative ? 1 : -1;
-            else side = preferred == 0 ? 1 : preferred;
-            double room = (side > 0 ? positive : negative);
-            if (!oncoming && room > .75 && closest > gap + .08) return 0;
-            double offset = gap + .12 + side * lateral;
-            return side * Java17.clamp(Math.atan2(offset, Math.max(.1, closest - gap * .65)), .12, 1.12);
-        }
-
-        double paceScale() {
-            if (!Double.isFinite(closest) || oncoming || Math.abs(lateral) > gap * .85) return 1;
-            double approach = Math.max(0, closest - gap - .10);
-            double limit = speed - closing + approach * 2.2;
-            return Java17.clamp(limit / Math.max(.05, speed), .28, 1);
-        }
-
-        double steer(Body actor, List<Body> neighbors, double x, double z,
-                     double fx, double fz, double pace, int preferred) {
-            begin(fx, fz, pace);
-            for (Body other : neighbors) {
-                observe(other.x - x, other.z - z, (other.targetX - other.x) * 20,
-                        (other.targetZ - other.z) * 20, clearance(actor, other));
+      double turn(int var1) {
+         if (Double.isFinite(this.closest) && !(this.speed <= 0.05)) {
+            int var2;
+            if (Math.abs(this.lateral) > 0.16) {
+               var2 = this.lateral > 0.0 ? -1 : 1;
+            } else if (this.oncoming) {
+               var2 = 1;
+            } else if (Math.abs(this.positive - this.negative) > (var1 == 0 ? 0.18 : 0.43)) {
+               var2 = this.positive < this.negative ? 1 : -1;
+            } else {
+               var2 = var1 == 0 ? 1 : var1;
             }
-            return turn(preferred);
-        }
-    }
 
-    private static boolean entersClearance(double x, double z, double dx, double dz, double limit) {
-        if (x * x + z * z < limit - EPSILON) return false;
-        double length = dx * dx + dz * dz;
-        if (length < EPSILON) return false;
-        double closest = Java17.clamp(-(x * dx + z * dz) / length, 0, 1);
-        double nearX = x + dx * closest, nearZ = z + dz * closest;
-        return nearX * nearX + nearZ * nearZ < limit - EPSILON;
-    }
+            double var3 = var2 > 0 ? this.positive : this.negative;
+            if (!this.oncoming && var3 > 0.75 && this.closest > this.gap + 0.08) {
+               return 0.0;
+            } else {
+               double var5 = this.gap + 0.12 + var2 * this.lateral;
+               return var2 * Compat1201.clamp(Math.atan2(var5, Math.max(0.1, this.closest - this.gap * 0.65)), 0.12, 1.12);
+            }
+         } else {
+            return 0.0;
+         }
+      }
 
-    private static double clearance(Body a, Body b) {
-        double sum = a.radius + b.radius;
-        return a.formation != null && a.formation == b.formation ? .58 * sum : sum;
-    }
+      double paceScale() {
+         if (Double.isFinite(this.closest) && !this.oncoming && !(Math.abs(this.lateral) > this.gap * 0.85)) {
+            double var1 = Math.max(0.0, this.closest - this.gap - 0.1);
+            double var3 = this.speed - this.closing + var1 * 2.2;
+            return Compat1201.clamp(var3 / Math.max(0.05, this.speed), 0.28, 1.0);
+         } else {
+            return 1.0;
+         }
+      }
 
-    private static int cell(double value) {
-        return (int)Math.floor(value / CELL);
-    }
+      double steer(CrowdSpacing.Body var1, List<CrowdSpacing.Body> var2, double var3, double var5, double var7, double var9, double var11, int var13) {
+         this.begin(var7, var9, var11);
 
-    private static long key(int x, int z) {
-        return ((long)x << 32) ^ (z & 0xffffffffL);
-    }
+         for (CrowdSpacing.Body var14 : var2) {
+            this.observe(
+               var14.x - var3, var14.z - var5, (var14.targetX - var14.x) * 20.0, (var14.targetZ - var14.z) * 20.0, CrowdSpacing.clearance(var1, var14)
+            );
+         }
+
+         return this.turn(var13);
+      }
+   }
+
+   @FunctionalInterface
+   interface Walkable {
+      boolean test(double var1, double var3);
+   }
+
+   record Yield(double dx, double dz, double forwardX, double forwardZ, double across) {
+   }
 }

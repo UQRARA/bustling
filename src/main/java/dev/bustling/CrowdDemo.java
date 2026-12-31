@@ -15,8 +15,6 @@ public final class CrowdDemo {
    }
 
    public static void onTick() {
-
-
       if (!autoDone && System.getProperty("bustling.demo") != null) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.level != null && var1.player != null) {

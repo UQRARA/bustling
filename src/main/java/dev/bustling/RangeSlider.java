@@ -114,7 +114,7 @@ public final class RangeSlider extends AbstractWidget implements Renderable {
       return !this.isMouseOver(var1, var3) ? false : this.mouseClicked(var1, var3, var5);
    }
 
-   public boolean mouseScrolled(double var1, double var3, double var7) {
+   public boolean mouseScrolled(double var1, double var3, double var5, double var7) {
       if (!this.isMouseOver(var1, var3)) {
          return false;
       } else {

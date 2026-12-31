@@ -9,15 +9,26 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Select the device model from the layout at the block's actual position. */
+/** Selects diffuser or sound device models (floor / ceiling / 4-way wall bracket) with 4-stage analog redstone brightness. */
 final class DeviceCarrierModel extends BakedModelDelegate implements FabricBakedModel {
-    DeviceCarrierModel(BakedModel carrier) { super(carrier); }
+    DeviceCarrierModel(BakedModel carrier) {
+        super(carrier);
+    }
 
-    @Override public boolean isVanillaAdapter() { return false; }
+    @Override
+    public boolean isVanillaAdapter() {
+        return false;
+    }
 
-    @Override public void emitBlockQuads(BlockAndTintGetter level, BlockState state, BlockPos pos,
-                                         Supplier<RandomSource> random, RenderContext context) {
-        BakedModel device = ToolModels.deviceModel(pos);
-        ((FabricBakedModel)(device == null ? originalModel : device)).emitBlockQuads(level, state, pos, random, context);
+    @Override
+    public boolean useAmbientOcclusion() {
+        return false;
+    }
+
+    @Override
+    public void emitBlockQuads(BlockAndTintGetter level, BlockState state, BlockPos pos,
+                               Supplier<RandomSource> random, RenderContext context) {
+        BakedModel chosen = ToolModels.deviceModelAt(level, pos);
+        ((FabricBakedModel) (chosen == null ? originalModel : chosen)).emitBlockQuads(level, state, pos, random, context);
     }
 }

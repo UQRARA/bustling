@@ -1,0 +1,91 @@
+{
+  "ambientocclusion": false,
+  "render_type": "minecraft:solid",
+  "textures": {
+    "atlas": "bustling:block/bustling_models/district_tool",
+    "particle": "bustling:block/bustling_models/district_tool"
+  },
+  "elements": [
+    {
+      "from": [
+        6.5,
+        4.49,
+        6.5
+      ],
+      "to": [
+        9.5,
+        11.51,
+        9.5
+      ],
+      "rotation": {
+        "origin": [
+          8,
+          8,
+          8
+        ],
+        "axis": "y",
+        "angle": 45,
+        "rescale": false
+      },
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#atlas",
+          "uv": [
+            3.625,
+            3.375,
+            4.375,
+            5.125
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "south": {
+          "texture": "#atlas",
+          "uv": [
+            3.625,
+            3.375,
+            4.375,
+            5.125
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "west": {
+          "texture": "#atlas",
+          "uv": [
+            3.625,
+            3.375,
+            4.375,
+            5.125
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "east": {
+          "texture": "#atlas",
+          "uv": [
+            3.625,
+            3.375,
+            4.375,
+            5.125
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        }
+      }
+    }
+  ]
+}

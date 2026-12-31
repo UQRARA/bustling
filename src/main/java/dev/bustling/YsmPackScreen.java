@@ -1,231 +1,293 @@
 package dev.bustling;
 
-import static dev.bustling.Texts.tr;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 
 final class YsmPackScreen extends UiScreen {
-    private static final int ROW_H = 18;
-    private static final int ROW_PITCH = 21;
-    private static final long DOUBLE_CLICK_MS = 350;
+   private static final int ROW_H = 18;
+   private static final int ROW_PITCH = 21;
+   private static final long DOUBLE_CLICK_MS = 350L;
+   private final Screen parent;
+   private final Screen editor;
+   private final String groupId;
+   private final String prefix;
+   private final BiConsumer<String, String> customPick;
+   private final Map<YsmPackScreen.Entry, UiButton> rowButtons = new LinkedHashMap<>();
+   private final PackPreview preview = new PackPreview();
+   private List<YsmPackScreen.Entry> entries = List.of();
+   private YsmPackScreen.Entry selected;
+   private UiButton addButton;
+   private UiRect statusRect = UiRect.EMPTY;
+   private UiRect listCard = UiRect.EMPTY;
+   private UiRect listInner = UiRect.EMPTY;
+   private UiRect footerRule = UiRect.EMPTY;
+   private int revision;
+   private int offset;
+   private int visibleRows;
+   private long lastClick;
+   private boolean folderUnavailable;
 
-    private final Screen parent;
-    private final EditScreen editor;
-    private final String groupId;
-    private final String prefix;
-    private final Map<Entry, UiButton> rowButtons = new LinkedHashMap<>();
-    private final PackPreview preview = new PackPreview();
-    private List<Entry> entries = List.of();
-    private Entry selected;
-    private UiButton addButton;
-    private UiRect statusRect = UiRect.EMPTY;
-    private UiRect listCard = UiRect.EMPTY;
-    private UiRect listInner = UiRect.EMPTY;
-    private UiRect footerRule = UiRect.EMPTY;
-    private int revision;
-    private int offset;
-    private int visibleRows;
-    private long lastClick;
-    private boolean folderUnavailable;
+   YsmPackScreen(Screen var1, Screen var2, String var3, String var4) {
+      this(var1, var2, var3, var4, null);
+   }
 
-    record Entry(String label, String folder, List<YsmClientModels.Model> models) {}
+   YsmPackScreen(Screen var1, Screen var2, String var3, String var4, BiConsumer<String, String> var5) {
+      super(Texts.tr("ysm_pack.title"));
+      this.parent = var1;
+      this.editor = var2;
+      this.groupId = var3;
+      this.prefix = var4;
+      this.customPick = var5;
+   }
 
-    YsmPackScreen(Screen parent, EditScreen editor, String groupId, String prefix) {
-        super(tr("ysm_pack.title"));
-        this.parent = parent;
-        this.editor = editor;
-        this.groupId = groupId;
-        this.prefix = prefix;
-    }
+   @Override
+   protected boolean canReset() {
+      return false;
+   }
 
-    @Override protected boolean canReset() { return false; }
-    @Override protected int accentColor() { return UiTheme.walk; }
-    @Override protected int titleIcon() { return UiIcons.APPEARANCE_SKIN; }
-    @Override protected String backgroundMode() { return "edit"; }
-    @Override protected Screen parentScreen() { return parent; }
+   @Override
+   protected int accentColor() {
+      return UiTheme.walk;
+   }
 
-    static List<Entry> entries(List<YsmClientModels.Model> catalog, String prefix) {
-        Map<String, List<YsmClientModels.Model>> folders = new LinkedHashMap<>();
-        List<Entry> models = new ArrayList<>();
-        for (var model : catalog) {
-            if (!model.id().startsWith(prefix)) continue;
-            String local = model.id().substring(prefix.length());
-            int slash = local.indexOf('/');
-            if (slash < 0) {
-                models.add(new Entry(model.listing().name(), null, List.of(model)));
+   @Override
+   protected int titleIcon() {
+      return 5;
+   }
+
+   @Override
+   protected String backgroundMode() {
+      return "edit";
+   }
+
+   @Override
+   protected Screen parentScreen() {
+      return this.parent;
+   }
+
+   static List<YsmPackScreen.Entry> entries(List<YsmClientModels.Model> var0, String var1) {
+      LinkedHashMap var2 = new LinkedHashMap();
+      ArrayList var3 = new ArrayList();
+
+      for (YsmClientModels.Model var5 : var0) {
+         if (var5.id().startsWith(var1)) {
+            String var6 = var5.id().substring(var1.length());
+            int var7 = var6.indexOf(47);
+            if (var7 < 0) {
+               var3.add(new YsmPackScreen.Entry(var5.listing().name(), null, List.of(var5)));
             } else {
-                String folder = local.substring(0, slash);
-                folders.computeIfAbsent(folder, key -> new ArrayList<>()).add(model);
+               String var8 = var6.substring(0, var7);
+               ((Map<String, List<YsmClientModels.Model>>)var2).computeIfAbsent(var8, var0x -> new ArrayList<>()).add(var5);
             }
-        }
-        List<Entry> rows = new ArrayList<>(folders.size() + models.size());
-        folders.forEach((folder, children) ->
-                rows.add(new Entry(folder, prefix + folder + "/", List.copyOf(children))));
-        rows.addAll(models);
-        return rows;
-    }
+         }
+      }
 
-    @Override protected void buildWidgets() {
-        revision = YsmClientModels.revision();
-        entries = entries(YsmClientModels.models(), prefix);
-        if (selected != null && !entries.contains(selected)) selected = null;
+      ArrayList var9 = new ArrayList(var2.size() + var3.size());
+      ((Map<String, List<YsmClientModels.Model>>)var2).forEach((var2x, var3x) -> var9.add(new YsmPackScreen.Entry(var2x, var1 + var2x + "/", List.copyOf(var3x))));
+      var9.addAll(var3);
+      return var9;
+   }
 
-        UiRect area = bodyRect;
-        statusRect = area.topSlice(13);
-        area = area.trimTop(13, 4);
+   @Override
+   protected void buildWidgets() {
+      this.revision = YsmClientModels.revision();
+      this.entries = entries(YsmClientModels.models(), this.prefix);
+      if (this.selected != null && !this.entries.contains(this.selected)) {
+         this.selected = null;
+      }
 
-        UiRect footerBar = area.bottomSlice(UiMetrics.ROW_H);
-        area = area.trimBottom(UiMetrics.ROW_H, 4);
-        footerRule = area.bottomSlice(2);
-        listCard = area.trimBottom(2, 4);
-        listInner = listCard.inset(5, 4);
+      UiRect var1 = this.bodyRect;
+      this.statusRect = var1.topSlice(13);
+      var1 = var1.trimTop(13, 4);
+      UiRect var2 = var1.bottomSlice(18);
+      var1 = var1.trimBottom(18, 4);
+      this.footerRule = var1.bottomSlice(2);
+      this.listCard = var1.trimBottom(2, 4);
+      this.listInner = this.listCard.inset(5, 4);
+      this.visibleRows = Math.max(1, (this.listInner.h() + 3) / 21);
+      this.offset = Compat1201.clamp((long)this.offset, 0, this.maxOffset());
+      this.rowButtons.clear();
+      Font var3 = Minecraft.getInstance().font;
 
-        visibleRows = Math.max(1, (listInner.h() + 3) / ROW_PITCH);
-        offset = Java17.clamp(offset, 0, maxOffset());
-        rowButtons.clear();
-        var font = Minecraft.getInstance().font;
-        for (int i = 0; i < visibleRows && i + offset < entries.size(); i++) {
-            Entry entry = entries.get(i + offset);
-            String text = entry.folder() == null ? entry.label()
-                    : tr("ysm_pack.folder_row", entry.label(), entry.models().size());
-            String label = UiKit.ellipsis(font, text, Math.max(0, listInner.w() - 28));
-            UiButton button = new UiButton(listInner.x(), listInner.y() + ROW_PITCH * i, listInner.w(), ROW_H,
-                    label, entry.folder() == null ? UiIcons.APPEARANCE_SKIN : UiIcons.ACT_FOLDER,
-                    UiButton.Style.BUTTON, () -> select(entry));
-            button.accent(accent);
-            button.tip(entry.folder() == null ? entry.models().get(0).id() : tr("ysm_pack.folder_tip"));
-            rowButtons.put(entry, addRenderableWidget(button));
-        }
+      for (int var4 = 0; var4 < this.visibleRows && var4 + this.offset < this.entries.size(); var4++) {
+         YsmPackScreen.Entry var5 = this.entries.get(var4 + this.offset);
+         String var6 = var5.folder() == null ? var5.label() : Texts.tr("ysm_pack.folder_row", var5.label(), var5.models().size());
+         String var7 = UiKit.ellipsis(var3, var6, Math.max(0, this.listInner.w() - 28));
+         UiButton var8 = new UiButton(
+            this.listInner.x(),
+            this.listInner.y() + 21 * var4,
+            this.listInner.w(),
+            18,
+            var7,
+            var5.folder() == null ? 5 : 40,
+            UiButton.Style.BUTTON,
+            () -> this.select(var5)
+         );
+         var8.accent(this.accent);
+         var8.tip(var5.folder() == null ? Compat1201.first(var5.models()).id() : Texts.tr("ysm_pack.folder_tip"));
+         this.rowButtons.put(var5, (UiButton)this.addRenderableWidget(var8));
+      }
 
-        int navSpan = 18 * 2 + UiMetrics.GAP_TIGHT;
-        UiRect actionsArea = footerBar.trimRight(navSpan, UiMetrics.GAP);
-        UiRect[] cols = actionsArea.columns(3, UiMetrics.GAP_TIGHT);
-        addButton = addRenderableWidget(new UiButton(cols[0].x(), cols[0].y(), cols[0].w(), ROW_H,
-                tr("ysm_pack.add"), UiIcons.ACT_PICK, UiButton.Style.BUTTON, this::addSelected).accent(accent));
-        addRenderableWidget(new UiButton(cols[1].x(), cols[1].y(), cols[1].w(), ROW_H,
-                tr("ysm_pack.open_folder"), UiIcons.ACT_FOLDER, UiButton.Style.BUTTON, this::openFolder).accent(accent)
-                .tip(tr("ysm_pack.folder_path")));
-        boolean local = Minecraft.getInstance().getSingleplayerServer() != null;
-        addRenderableWidget(new UiButton(cols[2].x(), cols[2].y(), cols[2].w(), ROW_H,
-                tr("skin_pack.reload"), UiIcons.ACT_RESET, UiButton.Style.BUTTON, YsmClientModels::reloadLocalModels)
-                .accent(accent)).lock(!local, tr("ysm_pack.server_reload"));
+      byte var11 = 40;
+      UiRect var12 = var2.trimRight(var11, 6);
+      UiRect[] var13 = var12.columns(3, 4);
+      this.addButton = (UiButton)this.addRenderableWidget(
+         new UiButton(var13[0].x(), var13[0].y(), var13[0].w(), 18, Texts.tr("ysm_pack.add"), 16, UiButton.Style.BUTTON, this::addSelected).accent(this.accent)
+      );
+      this.addRenderableWidget(
+         new UiButton(var13[1].x(), var13[1].y(), var13[1].w(), 18, Texts.tr("ysm_pack.open_folder"), 40, UiButton.Style.BUTTON, this::openFolder)
+            .accent(this.accent)
+            .tip(Texts.tr("ysm_pack.folder_path"))
+      );
+      boolean var14 = Minecraft.getInstance().getSingleplayerServer() != null;
+      ((UiButton)this.addRenderableWidget(
+            new UiButton(
+                  var13[2].x(), var13[2].y(), var13[2].w(), 18, Texts.tr("skin_pack.reload"), 17, UiButton.Style.BUTTON, YsmClientModels::reloadLocalModels
+               )
+               .accent(this.accent)
+         ))
+         .lock(!var14, Texts.tr("ysm_pack.server_reload"));
+      UiRect var15 = var2.rightSlice(var11);
+      this.arrow(22, var15.x(), var15.y(), -this.visibleRows).lock(this.offset == 0, "");
+      this.arrow(23, var15.x() + 18 + 4, var15.y(), this.visibleRows).lock(this.offset == this.maxOffset(), "");
+      this.syncSelection();
+   }
 
-        UiRect navArea = footerBar.rightSlice(navSpan);
-        arrow(UiIcons.NAV_LEFT, navArea.x(), navArea.y(), -visibleRows).lock(offset == 0, "");
-        arrow(UiIcons.NAV_RIGHT, navArea.x() + 18 + UiMetrics.GAP_TIGHT, navArea.y(), visibleRows).lock(offset == maxOffset(), "");
-        syncSelection();
-    }
+   private void select(YsmPackScreen.Entry var1) {
+      long var2 = Util.getMillis();
+      if (var1.equals(this.selected) && var2 - this.lastClick <= 350L) {
+         if (var1.folder() != null) {
+            Minecraft.getInstance().setScreen(new YsmPackScreen(this, this.editor, this.groupId, var1.folder(), this.customPick));
+         } else {
+            this.addSelected();
+         }
+      } else {
+         this.selected = var1;
+         this.lastClick = var2;
+         this.syncSelection();
+      }
+   }
 
-    private void select(Entry row) {
-        long now = Util.getMillis();
-        if (row.equals(selected) && now - lastClick <= DOUBLE_CLICK_MS) {
-            if (row.folder() != null) {
-                Minecraft.getInstance().setScreen(new YsmPackScreen(this, editor, groupId, row.folder()));
-            } else {
-                addSelected();
+   private void syncSelection() {
+      this.rowButtons.forEach((var1, var2) -> var2.setSelected(var1.equals(this.selected)));
+      this.addButton.lock(this.selected == null, Texts.tr("ysm_pack.select"));
+   }
+
+   private void addSelected() {
+      if (this.selected != null) {
+         if (this.customPick == null) {
+            CrowdData.Emitter var3 = EditTool.selected();
+            if (var3 != null && this.groupId.equals(var3.id)) {
+               if (YsmClientModels.addModels(var3, this.selected.models())) {
+                  Minecraft.getInstance().setScreen(this.editor);
+               }
             }
-            return;
-        }
-        selected = row;
-        lastClick = now;
-        syncSelection();
-    }
-
-    private void syncSelection() {
-        rowButtons.forEach((row, button) -> button.setSelected(row.equals(selected)));
-        addButton.lock(selected == null, tr("ysm_pack.select"));
-    }
-
-    private void addSelected() {
-        CrowdData.Emitter group = EditTool.selected();
-        if (selected == null || group == null || !groupId.equals(group.id)) return;
-        if (YsmClientModels.addModels(group, selected.models())) {
-            Minecraft.getInstance().setScreen(editor);
-        }
-    }
-
-    private void openFolder() {
-        try {
-            Util.getPlatform().openFile(Files.createDirectories(YsmSupport.customFolder()).toFile());
-            folderUnavailable = false;
-        } catch (IOException | RuntimeException failure) {
-            folderUnavailable = true;
-            Bustling.LOGGER.warn("Could not open the YSM model folder", failure);
-        }
-    }
-
-    private int maxOffset() {
-        return Math.max(0, entries.size() - visibleRows);
-    }
-
-    private UiButton arrow(int icon, int x, int y, int change) {
-        return addRenderableWidget(new UiButton(x, y, 18, 18, "", icon, UiButton.Style.BUTTON,
-                () -> scroll(change)).accent(accent));
-    }
-
-    private void scroll(int change) {
-        int next = Java17.clamp(offset + change, 0, maxOffset());
-        if (next != offset) {
-            offset = next;
-            rebuild();
-        }
-    }
-
-    private void rebuild() {
-        clearWidgets();
-        init();
-    }
-
-    @Override public void tick() {
-        super.tick();
-        if (revision != YsmClientModels.revision()) rebuild();
-    }
-
-    @Override public boolean mouseScrolled(double x, double y, double dy) {
-        if (listCard.contains(x, y)) {
-            scroll(-(int) Math.signum(dy));
-            return true;
-        }
-        return super.mouseScrolled(x, y, dy);
-    }
-
-    @Override protected void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
-        int pageCount = Math.max(1, (entries.size() + visibleRows - 1) / visibleRows);
-        int curPage = Math.min(pageCount, offset / visibleRows + 1);
-        int badgeW = entries.isEmpty() ? 0
-                : UiKit.badge(gg, font, statusRect.right(), statusRect.y() + 1, curPage + "/" + pageCount, accent) + UiMetrics.GAP;
-        String status = folderUnavailable ? tr("skin_pack.folder_unavailable")
-                : entries.isEmpty() ? tr("ysm_pack.empty")
-                : prefix.isEmpty() ? tr("ysm_pack.select") : prefix;
-        UiKit.text(gg, UiKit.ellipsis(font, status, Math.max(0, statusRect.w() - badgeW)),
-                statusRect.x(), statusRect.y() + 2, UiTheme.muted);
-        UiKit.sectionCard(gg, listCard, -1);
-        UiKit.rule(gg, footerRule.x(), footerRule.y(), footerRule.w());
-    }
-
-    @Override protected void drawTooltips(GuiGraphics g, int mouseX, int mouseY) {
-        ClientSkinPacks.Listing row = null;
-        if (listInner.contains(mouseX, mouseY)) {
-            int y = mouseY - listInner.y();
-            if (y >= 0 && y % ROW_PITCH < ROW_H) {
-                int index = y / ROW_PITCH;
-                if (index < visibleRows && index + offset < entries.size()) row = entries.get(index + offset).models().get(0).listing();
+         } else {
+            for (YsmClientModels.Model var2 : this.selected.models()) {
+               this.customPick.accept(var2.listing().rowId(), var2.listing().name());
             }
-        }
-        if (!preview.draw(g, mouseX, mouseY, row)) super.drawTooltips(g, mouseX, mouseY);
-    }
 
-    @Override public void removed() {
-        preview.clear();
-        super.removed();
-    }
+            Minecraft.getInstance().setScreen(this.editor);
+         }
+      }
+   }
+
+   private void openFolder() {
+      try {
+         Util.getPlatform().openFile((Files.createDirectories(YsmSupport.customFolder())).toFile());
+         this.folderUnavailable = false;
+      } catch (RuntimeException | IOException var2) {
+         this.folderUnavailable = true;
+         Bustling.LOGGER.warn("Could not open the YSM model folder", var2);
+      }
+   }
+
+   private int maxOffset() {
+      return Math.max(0, this.entries.size() - this.visibleRows);
+   }
+
+   private UiButton arrow(int var1, int var2, int var3, int var4) {
+      return (UiButton)this.addRenderableWidget(new UiButton(var2, var3, 18, 18, "", var1, UiButton.Style.BUTTON, () -> this.scroll(var4)).accent(this.accent));
+   }
+
+   private void scroll(int var1) {
+      int var2 = Compat1201.clamp((long)(this.offset + var1), 0, this.maxOffset());
+      if (var2 != this.offset) {
+         this.offset = var2;
+         this.rebuild();
+      }
+   }
+
+   private void rebuild() {
+      this.clearWidgets();
+      this.init();
+   }
+
+   public void tick() {
+      super.tick();
+      if (this.revision != YsmClientModels.revision()) {
+         this.rebuild();
+      }
+   }
+
+   public boolean mouseScrolled(double var1, double var3, double var7) {
+      if (this.listCard.contains(var1, var3)) {
+         this.scroll(-((int)Math.signum(var7)));
+         return true;
+      } else {
+         return super.mouseScrolled(var1, var3, var7);
+      }
+   }
+
+   @Override
+   protected void drawContent(GuiGraphics var1, int var2, int var3, float var4) {
+      int var5 = Math.max(1, (this.entries.size() + this.visibleRows - 1) / this.visibleRows);
+      int var6 = Math.min(var5, this.offset / this.visibleRows + 1);
+      int var7 = this.entries.isEmpty()
+         ? 0
+         : UiKit.badge(var1, this.font, this.statusRect.right(), this.statusRect.y() + 1, var6 + "/" + var5, this.accent) + 6;
+      String var8 = this.folderUnavailable
+         ? Texts.tr("skin_pack.folder_unavailable")
+         : (this.entries.isEmpty() ? Texts.tr("ysm_pack.empty") : (this.prefix.isEmpty() ? Texts.tr("ysm_pack.select") : this.prefix));
+      UiKit.text(var1, UiKit.ellipsis(this.font, var8, Math.max(0, this.statusRect.w() - var7)), this.statusRect.x(), this.statusRect.y() + 2, UiTheme.muted);
+      UiKit.sectionCard(var1, this.listCard, -1);
+      UiKit.rule(var1, this.footerRule.x(), this.footerRule.y(), this.footerRule.w());
+   }
+
+   @Override
+   protected void drawTooltips(GuiGraphics var1, int var2, int var3) {
+      ClientSkinPacks.Listing var4 = null;
+      if (this.listInner.contains(var2, var3)) {
+         int var5 = var3 - this.listInner.y();
+         if (var5 >= 0 && var5 % 21 < 18) {
+            int var6 = var5 / 21;
+            if (var6 < this.visibleRows && var6 + this.offset < this.entries.size()) {
+               var4 = Compat1201.first(this.entries.get(var6 + this.offset).models()).listing();
+            }
+         }
+      }
+
+      if (!this.preview.draw(var1, var2, var3, var4)) {
+         super.drawTooltips(var1, var2, var3);
+      }
+   }
+
+   @Override
+   public void removed() {
+      this.preview.clear();
+      super.removed();
+   }
+
+   record Entry(String label, String folder, List<YsmClientModels.Model> models) {
+   }
 }

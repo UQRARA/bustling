@@ -40,13 +40,28 @@ public final class PolygonTool {
       return SelectionTool.activePath != null && SelectionTool.activePath.path != null && SelectionTool.activePath.path.size() < 2;
    }
 
+   public static boolean onUse(Minecraft var1) {
+      if (var1.screen != null || var1.player == null || !ToolItems.isRegion(var1.player.getMainHandItem())) {
+         return false;
+      } else if (ToolConfig.mode != ToolConfig.Mode.AREA && ToolConfig.mode != ToolConfig.Mode.PATH) {
+         return false;
+      } else {
+         boolean var2 = ToolConfig.mode == ToolConfig.Mode.AREA ? !draft().isEmpty() : SelectionTool.activePath != null || Screen.hasAltDown();
+         return var2 && closeOrOptions(var1.player);
+      }
+   }
+
+   public static boolean onAttack(Minecraft var1) {
+      return false;
+   }
+
    public static boolean addPoint(Vec3 var0) {
       if (ToolConfig.mode == ToolConfig.Mode.PATH) {
          return pathPoint(var0);
       } else if (ToolConfig.mode != ToolConfig.Mode.AREA) {
          return false;
       } else {
-         List<double[]> var1 = draft();
+         List var1 = draft();
          if (var1.size() >= 3 && Math.hypot(var0.x - ((double[])var1.get(0))[0], var0.z - ((double[])var1.get(0))[2]) < 0.2) {
             commitArea();
             return true;
@@ -54,7 +69,7 @@ public final class PolygonTool {
             message(Texts.tr("notice.max_points"));
             return true;
          } else {
-            for (double[] var2 : var1) {
+            for (double[] var2 : (List<double[]>)var1) {
                if (Math.hypot(var0.x - var2[0], var0.z - var2[2]) < 0.1) {
                   message(Texts.tr("notice.vertex_duplicate"));
                   return true;
@@ -172,7 +187,7 @@ public final class PolygonTool {
             }
 
             if (NodeTool.hasPolygon(var10)) {
-               List<double[]> var12 = NodeTool.previewPolygon(var10);
+               List var12 = NodeTool.previewPolygon(var10);
 
                for (int var13 = 0; var13 < var12.size(); var13++) {
                   SelectionRenderer.thickSeg(
@@ -190,7 +205,7 @@ public final class PolygonTool {
                   NodeTool.markControl(var0, var1, (double[])var12.get(var13), var6, var7, var8, var5, var12);
                }
 
-               for (int[] var19 : NodeTool.triangles(TRIANGLES, var10, var1x -> triangulate(var12))) {
+               for (int[] var19 : (List<int[]>)NodeTool.triangles(TRIANGLES, var10, var1x -> triangulate(var12))) {
                   double[] var15 = (double[])var12.get(var19[0]);
                   double[] var16 = (double[])var12.get(var19[1]);
                   double[] var17 = (double[])var12.get(var19[2]);
@@ -254,8 +269,8 @@ public final class PolygonTool {
    }
 
    public static List<int[]> triangulate(List<double[]> var0) {
-      ArrayList<int[]> var1 = new ArrayList<>();
-      ArrayList<Integer> var2 = new ArrayList<>();
+      ArrayList var1 = new ArrayList();
+      ArrayList var2 = new ArrayList();
       double var3 = 0.0;
 
       for (int var5 = 0; var5 < var0.size(); var5++) {
@@ -277,7 +292,7 @@ public final class PolygonTool {
             if (!(cross((double[])var0.get(var9), (double[])var0.get(var10), (double[])var0.get(var11)) * var15 <= 1.0E-9)) {
                boolean var12 = false;
 
-               for (int var13 : var2) {
+               for (int var13 : (List<Integer>)var2) {
                   if (var13 != var9
                      && var13 != var10
                      && var13 != var11

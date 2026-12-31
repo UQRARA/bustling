@@ -13,9 +13,10 @@ public final class Bustling implements ModInitializer {
     static MinecraftServer server() { return server; }
     static void setServer(MinecraftServer next) { server = next; }
 
-    @Override public void onInitialize() {
+    @Override
+    public void onInitialize() {
         WorldItems.register();
         CommonInit.init();
-        LOGGER.info("[Bustling] loaded");
+        LOGGER.info("[Bustling] loaded (Fabric 1.20.1)");
     }
 }

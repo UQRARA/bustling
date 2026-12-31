@@ -1,7 +1,7 @@
 package dev.bustling;
 
-import static dev.bustling.Texts.tr;
-
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -11,343 +11,386 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
-/**
- * 所有柔和像素面板的基类：背景、边框、标题 banner、关闭按钮、安全框与悬浮提示。
- *
- * <p>子类只关心内容布局（{@link #buildWidgets()} + {@link #drawContent}）。
- * 提供标准 {@link #panelRect} / {@link #headerRect} / {@link #bodyRect} 安全框几何区域，
- * 同时兼容历史相对坐标 {@link #px(int)} / {@link #py(int)}。</p>
- */
 public abstract class UiScreen extends Screen {
-    protected int left;
-    protected int top;
-    protected int panelW;
-    protected int panelH;
-    protected int accent;
-    protected UiRect panelRect = UiRect.EMPTY;
-    protected UiRect headerRect = UiRect.EMPTY;
-    protected UiRect bodyRect = UiRect.EMPTY;
-    public static final int FRAME_W = 336, FRAME_H = 216;
-    protected UiButton headerReset;
-    protected static final int HEADER_GAP = UiMetrics.HEADER_BTN_GAP;
-    protected static final int HEADER_BUTTON_W = UiMetrics.HEADER_BTN_W;
-    protected static final int HEADER_BUTTON_H = UiMetrics.HEADER_BTN_H;
+   protected int left;
+   protected int top;
+   protected int panelW;
+   protected int panelH;
+   protected int accent;
+   protected UiRect panelRect = UiRect.EMPTY;
+   protected UiRect headerRect = UiRect.EMPTY;
+   protected UiRect bodyRect = UiRect.EMPTY;
+   public static final int FRAME_W = 336;
+   public static final int FRAME_H = 216;
+   protected UiButton headerReset;
+   protected static final int HEADER_GAP = 4;
+   protected static final int HEADER_BUTTON_W = 14;
+   protected static final int HEADER_BUTTON_H = 14;
+   private int headerContentRight;
+   private int headerContentLeft;
+   private static final Map<String, ResourceLocation> BACKDROPS = new HashMap<>();
+   transient Object panelData;
 
-    protected UiScreen(String title) {
-        super(Component.literal(title));
-    }
+   protected UiScreen(String var1) {
+      super(Component.literal(var1));
+   }
 
-    // —— 子类定义 ——
+   protected int nominalWidth() {
+      return 336;
+   }
 
-    protected int nominalWidth() { return FRAME_W; }
+   protected int nominalHeight() {
+      return 216;
+   }
 
-    protected int nominalHeight() { return FRAME_H; }
+   protected abstract int accentColor();
 
-    protected abstract int accentColor();
+   protected abstract void buildWidgets();
 
-    /** 建立控件（已确定 left/top/panelW/panelH 与 panelRect/headerRect/bodyRect）。 */
-    protected abstract void buildWidgets();
+   protected abstract void drawContent(GuiGraphics var1, int var2, int var3, float var4);
 
-    /** 绘制面板内容（在控件之前）。 */
-    protected abstract void drawContent(GuiGraphics gg, int mouseX, int mouseY, float partialTick);
+   protected int titleIcon() {
+      return -1;
+   }
 
-    /** 标题栏图标，返回 -1 表示不画。 */
-    protected int titleIcon() {
-        return -1;
-    }
+   protected String titleText() {
+      return this.getTitle().getString();
+   }
 
-    /** 标题文字（默认取屏幕标题）。 */
-    protected String titleText() {
-        return this.getTitle().getString();
-    }
+   protected int bannerInset() {
+      return 3;
+   }
 
-    /** 标题 banner 相对面板边缘的内缩。 */
-    protected int bannerInset() {
-        return UiMetrics.BANNER_INSET;
-    }
+   protected int outerMarginLeft() {
+      return 6;
+   }
 
-    /** 面板外侧相对屏幕边缘的安全留白（支持左右外挂机械件时按需覆写）。 */
-    protected int outerMarginLeft() { return UiMetrics.OUTER_MARGIN; }
-    protected int outerMarginTop() { return UiMetrics.OUTER_MARGIN; }
-    protected int outerMarginRight() { return UiMetrics.OUTER_MARGIN; }
-    protected int outerMarginBottom() { return UiMetrics.OUTER_MARGIN; }
+   protected int outerMarginTop() {
+      return 6;
+   }
 
-    /** 内容区（bodyRect）内边距。 */
-    protected int bodyPad() { return UiMetrics.PAD; }
+   protected int outerMarginRight() {
+      return 6;
+   }
 
-    /** 是否绘制模式背景贴图与右下角水印（轻量模态弹窗可关闭）。 */
-    protected boolean drawBackdrop() { return true; }
+   protected int outerMarginBottom() {
+      return 6;
+   }
 
-    /** 是否在标题栏显示返回父页面按钮。 */
-    protected boolean showHeaderBack() { return parentScreen() != null; }
+   protected int bodyPad() {
+      return 8;
+   }
 
-    /** 标题栏关闭按钮提示文本。 */
-    protected String headerCloseTip() { return tr("common.close_panels"); }
+   protected boolean drawBackdrop() {
+      return true;
+   }
 
-    /** 点击标题栏关闭按钮的动作。 */
-    protected void onHeaderClose() { closePanels(); }
+   protected boolean showHeaderBack() {
+      return this.parentScreen() != null;
+   }
 
-    /** 画在控件之上的一层（悬浮预览等）。 */
-    protected void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
-    }
+   protected String headerCloseTip() {
+      return Texts.tr("common.close_panels");
+   }
 
-    protected void resetDefaults() {}
-    protected String resetTip() { return tr("common.reset"); }
-    protected boolean showReset() { return true; }
-    protected boolean canReset() { return true; }
-    protected String resetLockReason() { return tr("common.mode_locked"); }
-    protected Screen parentScreen() { return null; }
-    protected int backgroundIcon() { return titleIcon(); }
-    protected String backgroundMode() { return "world"; }
-    protected int addHeaderTools(int nextX) { return nextX; }
-    private int headerContentRight, headerContentLeft;
-    private static final java.util.Map<String, ResourceLocation> BACKDROPS = new java.util.HashMap<>();
+   protected void onHeaderClose() {
+      this.closePanels();
+   }
 
-    /** 屏幕浮层安全区（用于下拉菜单、右键菜单、悬浮预览的边界夹紧）。 */
-    protected UiRect safeViewport() {
-        return UiRect.of(UiMetrics.OVERLAY_MARGIN, UiMetrics.OVERLAY_MARGIN,
-                Math.max(0, this.width - 2 * UiMetrics.OVERLAY_MARGIN),
-                Math.max(0, this.height - 2 * UiMetrics.OVERLAY_MARGIN));
-    }
+   protected void drawOverlay(GuiGraphics var1, int var2, int var3) {
+   }
 
-    /** Repeat at native resolution so short and wide dialogs have the same line weight. */
-    protected void drawModeBackground(GuiGraphics gg) {
-        if (!drawBackdrop()) return;
-        if (UiStyle.orbit()) {
-            UiStyle.grid(gg,left+4,top+23,panelW-8,panelH-27);
-            return;
-        }
-        ResourceLocation backdrop = BACKDROPS.computeIfAbsent(backgroundMode(),
-                key -> new ResourceLocation("bustling", "textures/gui/background_" + key + ".png"));
-        gg.setColor(1, 1, 1, 1);
-        int w = panelW - 8, h = panelH - 27;
-        for (int y = 0; y < h; y += FRAME_H) {
-            for (int x = 0; x < w; x += FRAME_W) {
-                gg.blit(backdrop, left + 4 + x, top + 23 + y, 0f, 0f,
-                        Math.min(FRAME_W, w - x), Math.min(FRAME_H, h - y), FRAME_W, FRAME_H);
+   protected void resetDefaults() {
+   }
+
+   protected String resetTip() {
+      return Texts.tr("common.reset");
+   }
+
+   protected boolean showReset() {
+      return true;
+   }
+
+   protected boolean canReset() {
+      return true;
+   }
+
+   protected String resetLockReason() {
+      return Texts.tr("common.mode_locked");
+   }
+
+   protected Screen parentScreen() {
+      return null;
+   }
+
+   protected int backgroundIcon() {
+      return this.titleIcon();
+   }
+
+   protected String backgroundMode() {
+      return "world";
+   }
+
+   protected int addHeaderTools(int var1) {
+      return var1;
+   }
+
+   protected UiRect safeViewport() {
+      return UiRect.of(4, 4, Math.max(0, this.width - 8), Math.max(0, this.height - 8));
+   }
+
+   protected void drawModeBackground(GuiGraphics var1) {
+      PanelSkin.background(var1, this);
+   }
+
+   protected void init() {
+      UiTheme.reloadIfChanged();
+      this.accent = this.accentColor();
+      UiStyle.load();
+      this.panelRect = UiRect.fitCentered(
+         this.nominalWidth(),
+         this.nominalHeight(),
+         this.width,
+         this.height,
+         this.outerMarginLeft(),
+         this.outerMarginTop(),
+         this.outerMarginRight(),
+         this.outerMarginBottom()
+      );
+      this.left = this.panelRect.x();
+      this.top = this.panelRect.y();
+      this.panelW = this.panelRect.w();
+      this.panelH = this.panelRect.h();
+      int var1 = this.bannerInset();
+      this.headerRect = UiRect.of(this.left + var1, this.top + var1, Math.max(0, this.panelW - 2 * var1), 18);
+      int var2 = var1 + 18 + 1;
+      UiRect var3 = UiRect.of(this.left, this.top + var2, this.panelW, Math.max(0, this.panelH - var2));
+      int var4 = this.bodyPad();
+      this.bodyRect = var3.inset(var4, Math.min(var4, 6), var4, var4);
+      this.buildWidgets();
+      int var5 = this.left + this.panelW - 6 - 14;
+      byte var6 = 18;
+      this.addHeaderButton(var5, 19, this.headerCloseTip(), this::onHeaderClose);
+      int var8 = var5 - var6;
+      this.headerReset = null;
+      if (this.showReset()) {
+         this.headerReset = this.addHeaderButton(var8, 17, this.resetTip(), this::requestReset);
+         this.headerReset.lock(!this.canReset(), this.resetLockReason());
+         var8 -= var6;
+      }
+
+      if (this.hasSettingsShortcut()) {
+         this.addHeaderButton(var8, 30, Texts.tr("common.settings"), () -> {
+            this.cancelFocusedValue();
+            WorldScreen.open();
+         });
+         var8 -= var6;
+      }
+
+      var8 = this.addHeaderTools(var8);
+      if (this.showHeaderBack()) {
+         this.addHeaderButton(var8, 22, Texts.tr("common.back"), this::returnToParent);
+         var8 -= var6;
+      }
+
+      this.headerContentRight = var8 + 14 - 2;
+      this.headerContentLeft = this.left + var1 + 3;
+      int var11 = UiMetrics.styleWidth(this.headerContentRight - this.headerContentLeft);
+      if (var11 > 0) {
+         this.addRenderableWidget(new UiButton(this.headerContentLeft, this.top + 5, var11, 14, "", -1, UiButton.Style.THEME, UiStyle::toggle));
+         this.headerContentLeft += var11 + 5;
+      }
+   }
+
+   protected boolean hasSettingsShortcut() {
+      return !(this instanceof WorldScreen);
+   }
+
+   protected final UiButton addHeaderButton(int var1, int var2, String var3, UiButton.Press var4) {
+      return (UiButton)this.addRenderableWidget(
+         new UiButton(var1, this.top + 5, 14, 14, "", var2, UiButton.Style.BUTTON, true, false, var4).accent(this.accent).tip(var3)
+      );
+   }
+
+   private void requestReset() {
+      if (this.canReset()) {
+         this.confirmAction(this.resetTip(), () -> {
+            if (this.canReset()) {
+               this.resetDefaults();
             }
-        }
-    }
+         });
+      }
+   }
 
-    // —— 生命周期 ——
+   protected final void confirmAction(String var1, Runnable var2) {
+      this.cancelFocusedValue();
+      Minecraft.getInstance().setScreen(new ResetConfirmationScreen(this, var1, var2));
+   }
 
-    @Override
-    protected void init() {
-        UiTheme.reloadIfChanged();
-        this.accent = accentColor();
-        UiStyle.load();
-        this.panelRect = UiRect.fitCentered(nominalWidth(), nominalHeight(), this.width, this.height,
-                outerMarginLeft(), outerMarginTop(), outerMarginRight(), outerMarginBottom());
-        this.left = panelRect.x();
-        this.top = panelRect.y();
-        this.panelW = panelRect.w();
-        this.panelH = panelRect.h();
+   public boolean isPauseScreen() {
+      return false;
+   }
 
-        int inset = bannerInset();
-        this.headerRect = UiRect.of(left + inset, top + inset,
-                Math.max(0, panelW - 2 * inset), UiMetrics.BANNER_H);
-        int bodyTopOffset = inset + UiMetrics.BANNER_H + 1;
-        UiRect innerBody = UiRect.of(left, top + bodyTopOffset, panelW, Math.max(0, panelH - bodyTopOffset));
-        int pad = bodyPad();
-        this.bodyRect = innerBody.inset(pad, Math.min(pad, 6), pad, pad);
+   public void render(GuiGraphics var1, int var2, int var3, float var4) {
+      UiTheme.reloadIfChanged();
+      UiStyle.begin();
 
-        this.buildWidgets();
+      try {
+         this.renderPanel(var1, var2, var3, var4);
+      } finally {
+         UiStyle.end();
+      }
+   }
 
-        int closeX = left + panelW - 6 - HEADER_BUTTON_W;
-        int headerStep = HEADER_BUTTON_W + HEADER_GAP;
-        addHeaderButton(closeX, UiIcons.ACT_CLOSE, headerCloseTip(), this::onHeaderClose);
-        int nextX = closeX - headerStep;
-        headerReset = null;
-        if (showReset()) {
-            headerReset = addHeaderButton(nextX, UiIcons.ACT_RESET, resetTip(), this::requestReset);
-            headerReset.lock(!canReset(), resetLockReason());
-            nextX -= headerStep;
-        }
-        if (hasSettingsShortcut()) {
-            addHeaderButton(nextX, UiIcons.WORLD_PANEL, tr("common.settings"), () -> {
-                cancelFocusedValue();
-                WorldScreen.open();
-            });
-            nextX -= headerStep;
-        }
-        nextX = addHeaderTools(nextX);
-        if (showHeaderBack()) {
-            addHeaderButton(nextX, UiIcons.NAV_LEFT, tr("common.back"), this::returnToParent);
-            nextX -= headerStep;
-        }
-        headerContentRight = nextX + HEADER_BUTTON_W - 2;
-        headerContentLeft = left + inset + 3;
-        int toggleWidth = UiMetrics.styleWidth(headerContentRight - headerContentLeft);
-        if (toggleWidth > 0) {
-            addRenderableWidget(new UiButton(headerContentLeft, top + 5, toggleWidth, HEADER_BUTTON_H,
-                    "", -1, UiButton.Style.THEME, UiStyle::toggle));
-            headerContentLeft += toggleWidth + 5;
-        }
-    }
+   private void renderPanel(GuiGraphics var1, int var2, int var3, float var4) {
+      this.accent = UiStyle.accent(this.accentColor());
 
-    protected boolean hasSettingsShortcut() {
-        return !(this instanceof WorldScreen);
-    }
+      for (Renderable var5 : this.renderables) {
+         if (var5 instanceof UiButton var7) {
+            var7.accent(this.accent);
+         }
+      }
 
-    protected final UiButton addHeaderButton(int x, int icon, String tip, UiButton.Press action) {
-        return addRenderableWidget(new UiButton(x, top + 5, HEADER_BUTTON_W, HEADER_BUTTON_H, "", icon,
-                UiButton.Style.BUTTON, true, false, action).accent(accent).tip(tip));
-    }
+      if (this.headerReset != null) {
+         this.headerReset.lock(!this.canReset(), this.resetLockReason());
+      }
 
-    private void requestReset() {
-        if (!canReset()) return;
-        confirmAction(resetTip(), () -> {
-            if (canReset()) resetDefaults();
-        });
-    }
+      this.renderBackground(var1);
+      UiKit.panel(var1, this.left, this.top, this.panelW, this.panelH);
+      this.drawModeBackground(var1);
+      int var8 = this.bannerInset();
+      UiKit.banner(var1, this.left + var8, this.top + var8, this.panelW - 2 * var8, this.accent);
+      this.drawTitleBar(var1);
+      this.drawContent(var1, var2, var3, var4);
 
-    protected final void confirmAction(String action, Runnable confirmed) {
-        cancelFocusedValue();
-        Minecraft.getInstance().setScreen(new ResetConfirmationScreen(this, action, confirmed));
-    }
+      for (Renderable var9 : this.renderables) {
+         var9.render(var1, var2, var3, var4);
+      }
 
-    @Override
-    public boolean isPauseScreen() {
-        return false;
-    }
+      this.drawOverlay(var1, var2, var3);
+      PresetPreviewPopup.onScreenRenderPost(this, var1, var2, var3);
+      this.drawTooltips(var1, var2, var3);
+   }
 
-    @Override
-    public void render(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
-        UiTheme.reloadIfChanged();
-        UiStyle.begin();
-        try {
-            renderPanel(gg,mouseX,mouseY,partialTick);
-        } finally {
-            UiStyle.end();
-        }
-    }
+   protected void drawTitleBar(GuiGraphics var1) {
+      PanelSkin.title(var1, this, this.headerContentLeft, this.headerContentRight);
+   }
 
-    private void renderPanel(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
-        this.accent = UiStyle.accent(accentColor());
-        for (Renderable renderable : this.renderables) {
-            if (renderable instanceof UiButton button) {
-                button.accent(this.accent);
+   protected void drawTooltips(GuiGraphics var1, int var2, int var3) {
+      for (Renderable var4 : this.renderables) {
+         if (var4 instanceof AbstractWidget var6
+            && var6.visible
+            && var2 >= var6.getX()
+            && var2 < var6.getX() + var6.getWidth()
+            && var3 >= var6.getY()
+            && var3 < var6.getY() + var6.getHeight()) {
+            String var7 = null;
+            if (var6 instanceof UiButton var8) {
+               var7 = var8.tip();
+            } else if (var6 instanceof UiValue var9) {
+               var7 = var9.tip();
             }
-        }
-        if (headerReset != null) headerReset.lock(!canReset(), resetLockReason());
-        // 背景（模糊）只做一次：不能调用 super.render()，否则它会再次执行
-        // renderBackground 的模糊 pass，把我们刚画好的面板糊掉。
-        this.renderBackground(gg);
-        UiKit.panel(gg, left, top, panelW, panelH);
-        drawModeBackground(gg);
-        int inset = bannerInset();
-        UiKit.banner(gg, left + inset, top + inset, panelW - 2 * inset, accent);
-        drawTitleBar(gg);
-        drawContent(gg, mouseX, mouseY, partialTick);
-        for (Renderable renderable : this.renderables) {
-            renderable.render(gg, mouseX, mouseY, partialTick);
-        }
-        drawOverlay(gg, mouseX, mouseY);
-        drawTooltips(gg, mouseX, mouseY);
-    }
 
-    protected void drawTitleBar(GuiGraphics gg) {
-        int inset = bannerInset();
-        int icon = titleIcon();
-        int room = Math.max(0,headerContentRight-headerContentLeft);
-        int iconWidth = icon >= 0 && room >= 60 ? 16 : 0;
-        String title = UiKit.ellipsis(font,titleText(),room-iconWidth);
-        int span = font.width(title) + iconWidth;
-        int x = Math.max(headerContentLeft,Math.min(left+(panelW-span)/2,headerContentRight-span));
-        if (iconWidth != 0) UiKit.icon(gg,icon,x,top+inset+3,accent);
-        UiKit.text(gg,title,x+iconWidth,top+inset+(UiMetrics.BANNER_H-UiKit.FONT_H)/2,UiTheme.text);
-    }
-
-    protected void drawTooltips(GuiGraphics gg, int mouseX, int mouseY) {
-        for (Renderable renderable : this.renderables) {
-            if (!(renderable instanceof AbstractWidget widget)) {
-                continue;
+            if (var7 != null && !var7.isEmpty()) {
+               var1.flush();
+               UiKit.tooltip(var1, var7, var2, var3);
+               return;
             }
-            if (!widget.visible || mouseX < widget.getX() || mouseX >= widget.getX() + widget.getWidth()
-                    || mouseY < widget.getY() || mouseY >= widget.getY() + widget.getHeight()) {
-                continue;
+         }
+      }
+   }
+
+   public boolean mouseClicked(double var1, double var3, int var5) {
+      if (super.mouseClicked(var1, var3, var5)) {
+         return true;
+      } else {
+         if (var5 == 0) {
+            this.setFocused(null);
+         }
+
+         return false;
+      }
+   }
+
+   public boolean keyPressed(int var1, int var2, int var3) {
+      label34: {
+         if (this instanceof ToolScreen && ToolConfig.mode == ToolConfig.Mode.PATH && PathContinuation.shortcut(var1, var3)) {
+            GuiEventListener var5;
+            if (!((var5 = this.getFocused()) instanceof UiValue)) {
+               break label34;
             }
-            String tip = null;
-            if (widget instanceof UiButton button) {
-                tip = button.tip();
-            } else if (widget instanceof UiValue value) {
-                tip = value.tip();
+
+            UiValue var4 = (UiValue)var5;
+            if (!var4.editing()) {
+               break label34;
             }
-            if (tip != null && !tip.isEmpty()) {
-                // GUI 顶点缓冲按 RenderType 排序 flush：不先 flush 的话，
-                // 提示框背景会排在此前文字之后被覆盖（被下层文字"穿透"）。
-                gg.flush();
-                UiKit.tooltip(gg, tip, mouseX, mouseY);
-                return;
+         }
+
+         GuiEventListener var7;
+         if (var1 == 256 && (var7 = this.getFocused()) instanceof UiValue) {
+            UiValue var6 = (UiValue)var7;
+            if (var6.keyPressed(var1, var2, var3)) {
+               return true;
             }
-        }
-    }
+         }
 
-    @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (super.mouseClicked(mouseX, mouseY, button)) {
-            return true;
-        }
-        // 点击空白处取消数值输入焦点
-        if (button == 0) setFocused(null);
-        return false;
-    }
+         return super.keyPressed(var1, var2, var3);
+      }
 
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (this instanceof ToolScreen && ToolConfig.mode == ToolConfig.Mode.PATH && PathContinuation.shortcut(keyCode, modifiers)
-                && !(getFocused() instanceof UiValue value && value.editing())) {
-            PathContinuation.step(keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_Y);
-            return true;
-        }
-        // Vanilla Screen handles Escape before dispatching to its focused child.
-        if (keyCode == 256 && getFocused() instanceof UiValue value
-                && value.keyPressed(keyCode, scanCode, modifiers)) return true;
-        return super.keyPressed(keyCode, scanCode, modifiers);
-    }
+      PathContinuation.step(var1 == 89);
+      return true;
+   }
 
-    protected final void cancelFocusedValue() {
-        if (getFocused() instanceof UiValue value) {
-            value.cancelEdit();
-            setFocused(null);
-        }
-    }
+   protected final void cancelFocusedValue() {
+      GuiEventListener var2;
+      if ((var2 = this.getFocused()) instanceof UiValue) {
+         UiValue var1 = (UiValue)var2;
+         var1.cancelEdit();
+         this.setFocused(null);
+      }
+   }
 
-    @Override
-    protected void removeWidget(GuiEventListener widget) {
-        if (widget == getFocused()) cancelFocusedValue();
-        super.removeWidget(widget);
-    }
+   protected void removeWidget(GuiEventListener var1) {
+      if (var1 == this.getFocused()) {
+         this.cancelFocusedValue();
+      }
 
-    @Override
-    public void removed() {
-        cancelFocusedValue();
-        super.removed();
-    }
+      super.removeWidget(var1);
+   }
 
-    @Override
-    public void onClose() {
-        if (parentScreen() == null) closePanels();
-        else returnToParent();
-    }
+   public void removed() {
+      this.cancelFocusedValue();
+      super.removed();
+   }
 
-    private void returnToParent() {
-        cancelFocusedValue();
-        Minecraft.getInstance().setScreen(parentScreen());
-    }
+   public void onClose() {
+      if (this.parentScreen() == null) {
+         this.closePanels();
+      } else {
+         this.returnToParent();
+      }
+   }
 
-    protected final void closePanels() {
-        cancelFocusedValue();
-        setFocused(null);
-        super.onClose();
-    }
+   private void returnToParent() {
+      this.cancelFocusedValue();
+      Minecraft.getInstance().setScreen(this.parentScreen());
+   }
 
-    /** 面板内的相对坐标。 */
-    protected int px(int x) {
-        return left + x;
-    }
+   protected final void closePanels() {
+      this.cancelFocusedValue();
+      this.setFocused(null);
+      super.onClose();
+   }
 
-    protected int py(int y) {
-        return top + y;
-    }
+   protected int px(int var1) {
+      return this.left + var1;
+   }
+
+   protected int py(int var1) {
+      return this.top + var1;
+   }
+
+   final void attach(AbstractWidget var1) {
+      this.addRenderableWidget(var1);
+   }
 }

@@ -8,6 +8,8 @@
   "client": [
     "CrowdCameraRangeMixin",
     "IrisShadowRendererMixin",
+    "DynamicLightLevelRendererMixin",
+    "DynamicLightEntityRendererMixin",
     "CustomNpcOverlayMixin",
     "ToolItemModelMixin",
     "BakedRegistryAccessor",
@@ -18,14 +20,22 @@
     "NodeAttackMixin",
     "EditorMouseMixin",
     "EditorKeyboardMixin",
+    "VoxyOpaqueDepthMixin",
+    "ClientExplosionMixin",
     "CrowdUmbrellaPoseMixin",
     "DynamicTextureUploadMixin",
-    "VoxyOpaqueDepthMixin",
-    "ClientExplosionMixin"
+    "RenderTypeAccessor",
+    "BlockOverlayMixin",
+    "PlayerShapeAccessor",
+    "VehicleAccessor",
+    "ShadowFlagAccessor",
+    "WalkStateAccessor",
+    "HorsePoseAccessor",
+    "DeviceParticleMixin",
+    "SodiumDeviceContextMixin",
+    "IrisHeldLightMixin",
+    "PostShaderOverlayMixin"
   ],
-  "injectors": {
-    "defaultRequire": 0
-  },
   "mixins": [
     "ToolStackMixin",
     "DevicePlacementMixin",
@@ -33,11 +43,22 @@
     "DeviceLifecycleMixin",
     "DeviceSpawnerMixin",
     "DeviceRedstoneMixin",
+    "DeviceShapeMixin",
+    "DeviceViewBlockMixin",
     "StructureBlockLayoutsMixin",
     "StructureTemplateIdMixin",
     "StructureTemplatePlacementMixin",
     "StructureStartLayoutsMixin",
+    "ExplosionAccessor",
     "ServerExplosionMixin",
-    "CrowdProjectileImpactMixin"
-  ]
+    "ProjectileImpactMixin",
+    "NaturalSpawnBlockMixin",
+    "MobSpawnReasonMixin",
+    "FreshSpawnMixin",
+    "SpawnerSpawnMixin",
+    "StructureMobMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
 }

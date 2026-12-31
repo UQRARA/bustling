@@ -4,37 +4,35 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import net.minecraft.client.gui.GuiGraphics;
 
-/**
- * Nested scissor stack that intersects child clip rects with the active parent clip rect,
- * preventing inner controls from accidentally cancelling outer panel/scroll clipping.
- */
 public final class UiScissor {
-    private static final Deque<UiRect> STACK = new ArrayDeque<>();
+   private static final Deque<UiRect> STACK = new ArrayDeque<>();
 
-    private UiScissor() {}
+   private UiScissor() {
+   }
 
-    public interface Scope extends AutoCloseable {
-        @Override void close();
-    }
+   public static UiScissor.Scope push(GuiGraphics var0, UiRect var1) {
+      UiRect var2 = STACK.isEmpty() ? var1 : STACK.peek().intersect(var1);
+      STACK.push(var2);
+      var0.enableScissor(var2.x(), var2.y(), var2.right(), var2.bottom());
+      return () -> {
+         if (!STACK.isEmpty()) {
+            STACK.pop();
+         }
 
-    /** Pushes a clip rectangle intersected with the current top of stack (if any). */
-    public static Scope push(GuiGraphics gg, UiRect rect) {
-        UiRect effective = STACK.isEmpty() ? rect : STACK.peek().intersect(rect);
-        STACK.push(effective);
-        gg.enableScissor(effective.x(), effective.y(), effective.right(), effective.bottom());
-        return () -> {
-            if (!STACK.isEmpty()) STACK.pop();
-            gg.disableScissor();
-        };
-    }
+         var0.disableScissor();
+      };
+   }
 
-    /** Convenience overload for raw bounds. */
-    public static Scope push(GuiGraphics gg, int x, int y, int w, int h) {
-        return push(gg, UiRect.of(x, y, w, h));
-    }
+   public static UiScissor.Scope push(GuiGraphics var0, int var1, int var2, int var3, int var4) {
+      return push(var0, UiRect.of(var1, var2, var3, var4));
+   }
 
-    /** Returns the active clip rectangle, or {@code null} when no scissor is active. */
-    public static UiRect current() {
-        return STACK.peek();
-    }
+   public static UiRect current() {
+      return STACK.peek();
+   }
+
+   public interface Scope extends AutoCloseable {
+      @Override
+      void close();
+   }
 }

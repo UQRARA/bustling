@@ -1,4 +1,5 @@
 package dev.bustling;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -8,185 +9,231 @@ import java.util.List;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.MultiBufferSource.BufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import org.joml.Matrix4f;
 
 public final class PasteEffects {
-    private static final ResourceLocation FONT = new ResourceLocation("textures/font/ascii_sga.png");
-    private static final int MAX_BURSTS = 3;
-    private static final int GLYPHS = 15;
-    private static final String LETTERS = "SYNCPFLOWBR";
-    private static final double GLYPH_DELAY = .025;
-    private static final long FLASH_HOLD = 90_000_000L;
-    private static final long FLASH_END = 280_000_000L;
-    private static final Deque<Burst> bursts = new ArrayDeque<>(MAX_BURSTS);
-    private static ClientLevel level;
-    private static Burst latest;
+   private static final ResourceLocation FONT = Compat1201.mcRl("textures/font/ascii_sga.png");
+   private static final int MAX_BURSTS = 3;
+   private static final int GLYPHS = 15;
+   private static final String LETTERS = "SYNCPFLOWBR";
+   private static final double GLYPH_DELAY = 0.025;
+   private static final long FLASH_HOLD = 90000000L;
+   private static final long FLASH_END = 280000000L;
+   private static final Deque<PasteEffects.Burst> bursts = new ArrayDeque<>(3);
+   private static ClientLevel level;
+   private static PasteEffects.Burst latest;
 
-    private PasteEffects() {}
+   private PasteEffects() {
+   }
 
-    /** Triggered only after the clipboard settings have been saved on the selected group. */
-    public static void committed(Player player, Vec3 hit, CrowdData.Emitter emitter) {
-        Minecraft mc = Minecraft.getInstance();
-        if (player != mc.player || mc.level == null) return;
-        if (level != mc.level) clear();
-        level = mc.level;
-
-        Vec3 destination = landingPoint(emitter, hit).add(0, .2, 0);
-        Vec3 origin = bookOrigin(mc, player, destination);
-        if (bursts.size() == MAX_BURSTS) bursts.removeFirst();
-        latest = new Burst(origin, destination);
-        bursts.addLast(latest);
-    }
-
-    static void clear() {
-        bursts.clear();
-        latest = null;
-        level = null;
-    }
-
-    static float whiteFlash() {
-        if (latest == null || Minecraft.getInstance().level != level) return 0;
-        if (latest.firstFrame == 0) return 1;
-        long age = System.nanoTime() - latest.firstFrame;
-        if (age <= FLASH_HOLD) return 1;
-        if (age >= FLASH_END) return 0;
-        float remaining = (float) (FLASH_END - age) / (FLASH_END - FLASH_HOLD);
-        return remaining * remaining;
-    }
-
-    static void draw(WorldRenderContext event) {
-        if (bursts.isEmpty()) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level != level) {
+   public static void committed(Player var0, Vec3 var1, CrowdData.Emitter var2) {
+      Minecraft var3 = Minecraft.getInstance();
+      if (var0 == var3.player && var3.level != null) {
+         if (level != var3.level) {
             clear();
-            return;
-        }
-        if (!RenderPolicy.allowToolRender()) return;
-        long now = System.nanoTime();
-        bursts.removeIf(burst -> burst.expired(now));
-        if (bursts.isEmpty()) {
+         }
+
+         level = var3.level;
+         Vec3 var4 = landingPoint(var2, var1).add(0.0, 0.2, 0.0);
+         Vec3 var5 = bookOrigin(var3, var0, var4);
+         if (bursts.size() == 3) {
+            Compat1201.removeFirst(bursts);
+         }
+
+         latest = new PasteEffects.Burst(var5, var4);
+         bursts.addLast(latest);
+      }
+   }
+
+   static void clear() {
+      bursts.clear();
+      latest = null;
+      level = null;
+   }
+
+   static float whiteFlash() {
+      if (latest == null || Minecraft.getInstance().level != level) {
+         return 0.0F;
+      } else if (latest.firstFrame == 0L) {
+         return 1.0F;
+      } else {
+         long var0 = System.nanoTime() - latest.firstFrame;
+         if (var0 <= 90000000L) {
+            return 1.0F;
+         } else if (var0 >= 280000000L) {
+            return 0.0F;
+         } else {
+            float var2 = (float)(280000000L - var0) / 1.9E8F;
+            return var2 * var2;
+         }
+      }
+   }
+
+   static void draw(WorldRenderContext var0) {
+      if (!bursts.isEmpty() ) {
+         Minecraft var1 = Minecraft.getInstance();
+         if (var1.level != level) {
             clear();
-            return;
-        }
-        RenderType type = RenderType.entityTranslucentEmissive(FONT);
-        var buffers = mc.renderBuffers().bufferSource();
-        VertexConsumer vertices = buffers.getBuffer(type);
-        for (Burst burst : bursts) burst.draw(event, vertices, now);
-        buffers.endBatch(type);
-    }
+         } else if (RenderPolicy.allowToolRender()) {
+            long var2 = System.nanoTime();
+            bursts.removeIf(var2x -> var2x.expired(var2));
+            if (bursts.isEmpty()) {
+               clear();
+            } else {
+               RenderType var4 = RenderType.entityTranslucentEmissive(FONT);
+               BufferSource var5 = var1.renderBuffers().bufferSource();
+               VertexConsumer var6 = var5.getBuffer(var4);
 
-    private static Vec3 bookOrigin(Minecraft mc, Player player, Vec3 destination) {
-        Camera camera = mc.gameRenderer.getMainCamera();
-        Vec3 look = player.getLookAngle();
-        double yaw = Math.toRadians(player.getYRot());
-        Vec3 right = new Vec3(-Math.cos(yaw), 0, -Math.sin(yaw));
-        Vec3 up = right.cross(look);
-        double sign = player.getMainArm() == HumanoidArm.LEFT ? -1 : 1;
-        if (camera.isDetached()) {
-            return player.getEyePosition().add(look.scale(.38)).add(right.scale(sign * .35)).add(up.scale(-.64));
-        }
-        double reach = Java17.clamp(camera.getPosition().distanceTo(destination) / 1.4, .34, 1);
-        double fov = Math.tan(Math.toRadians(mc.options.fov().get() * .5)) / Math.tan(Math.toRadians(35));
-        return camera.getPosition().add(look.scale(.98 * reach))
-                .add(right.scale(sign * .39 * reach * fov)).add(up.scale(-.31 * reach * fov));
-    }
+               for (PasteEffects.Burst var7 : bursts) {
+                  var7.draw(var0, var6, var2);
+               }
 
-    private static Vec3 landingPoint(CrowdData.Emitter emitter, Vec3 hit) {
-        if (DiffuserData.isDiffuser(emitter)) return point(emitter.a);
-        if (emitter.isLine()) return closestEdge(NodeGeometry.path(emitter), hit, false);
-        if (CrowdBounds.inside(emitter, hit.x, hit.z, 0)) return hit;
-        if (CrowdBounds.polygon(emitter)) return closestEdge(NodeGeometry.polygon(emitter), hit, true);
-        return new Vec3(Java17.clamp(hit.x, Math.min(emitter.a[0], emitter.b[0]), Math.max(emitter.a[0], emitter.b[0])),
-                Math.min(emitter.a[1], emitter.b[1]),
-                Java17.clamp(hit.z, Math.min(emitter.a[2], emitter.b[2]), Math.max(emitter.a[2], emitter.b[2])));
-    }
-
-    private static Vec3 closestEdge(List<double[]> points, Vec3 hit, boolean closed) {
-        if (points == null || points.isEmpty()) return hit;
-        Vec3 closest = point(points.get(0));
-        double best = closest.distanceToSqr(hit);
-        for (int i = 0, segments = closed ? points.size() : points.size() - 1; i < segments; i++) {
-            Vec3 a = point(points.get(i));
-            Vec3 b = point(points.get((i + 1) % points.size()));
-            Vec3 segment = b.subtract(a);
-            double length = segment.lengthSqr();
-            if (length < 1.0e-8) continue;
-            double fraction = Java17.clamp(hit.subtract(a).dot(segment) / length, 0, 1);
-            Vec3 candidate = a.lerp(b, fraction);
-            double distance = candidate.distanceToSqr(hit);
-            if (distance < best) {
-                closest = candidate;
-                best = distance;
+               var5.endBatch(var4);
             }
-        }
-        return closest;
-    }
+         }
+      }
+   }
 
-    private static Vec3 point(double[] location) {
-        return new Vec3(location[0], location[1], location[2]);
-    }
+   private static Vec3 bookOrigin(Minecraft var0, Player var1, Vec3 var2) {
+      Camera var3 = var0.gameRenderer.getMainCamera();
+      Vec3 var4 = var1.getLookAngle();
+      double var5 = Math.toRadians(var1.getYRot());
+      Vec3 var7 = new Vec3(-Math.cos(var5), 0.0, -Math.sin(var5));
+      Vec3 var8 = var7.cross(var4);
+      double var9 = var1.getMainArm() == HumanoidArm.LEFT ? -1 : 1;
+      if (var3.isDetached()) {
+         return var1.getEyePosition().add(var4.scale(0.38)).add(var7.scale(var9 * 0.35)).add(var8.scale(-0.64));
+      } else {
+         double var11 = Compat1201.clamp(var3.getPosition().distanceTo(var2) / 1.4, 0.34, 1.0);
+         double var13 = Math.tan(Math.toRadians(((Integer)var0.options.fov().get()).intValue() * 0.5)) / Math.tan(Math.toRadians(35.0));
+         return var3.getPosition().add(var4.scale(0.98 * var11)).add(var7.scale(var9 * 0.39 * var11 * var13)).add(var8.scale(-0.31 * var11 * var13));
+      }
+   }
 
-    private static final class Burst {
-        private final Vec3 origin, target, side;
-        private final double duration, height;
-        private long firstFrame;
+   private static Vec3 landingPoint(CrowdData.Emitter var0, Vec3 var1) {
+      if (DiffuserData.isDiffuser(var0)) {
+         return point(var0.a);
+      } else if (var0.isLine()) {
+         return closestEdge(NodeGeometry.path(var0), var1, false);
+      } else if (CrowdBounds.inside(var0, var1.x, var1.z, 0.0)) {
+         return var1;
+      } else {
+         return CrowdBounds.polygon(var0)
+            ? closestEdge(NodeGeometry.polygon(var0), var1, true)
+            : new Vec3(
+               Compat1201.clamp(var1.x, Math.min(var0.a[0], var0.b[0]), Math.max(var0.a[0], var0.b[0])),
+               Math.min(var0.a[1], var0.b[1]),
+               Compat1201.clamp(var1.z, Math.min(var0.a[2], var0.b[2]), Math.max(var0.a[2], var0.b[2]))
+            );
+      }
+   }
 
-        private Burst(Vec3 origin, Vec3 target) {
-            this.origin = origin;
-            this.target = target;
-            this.side = target.subtract(origin).cross(new Vec3(0, 1, 0)).normalize();
-            double distance = target.distanceTo(origin);
-            this.duration = Java17.clamp(.46 + distance * .012, .48, 1.15);
-            this.height = Java17.clamp(distance * .065, .16, .9);
-        }
+   private static Vec3 closestEdge(List<double[]> var0, Vec3 var1, boolean var2) {
+      if (var0 != null && !var0.isEmpty()) {
+         Vec3 var3 = point((double[])Compat1201.first(var0));
+         double var4 = var3.distanceToSqr(var1);
+         int var6 = 0;
 
-        private boolean expired(long now) {
-            return firstFrame != 0 && (now - firstFrame) / 1.0e9 > duration + GLYPHS * GLYPH_DELAY;
-        }
-
-        private void draw(WorldRenderContext event, VertexConsumer vertices, long now) {
-            if (firstFrame == 0) firstFrame = now;
-            double age = (now - firstFrame) / 1.0e9;
-            PoseStack pose = event.matrixStack();
-            Camera camera = event.camera();
-            Vec3 cameraPosition = camera.getPosition();
-            for (int i = 0; i < GLYPHS; i++) {
-                double travel = (age - i * GLYPH_DELAY) / duration;
-                if (travel < 0 || travel >= 1) continue;
-                double arc = Math.sin(travel * Math.PI);
-                double wave = Math.sin(travel * 8 + i * 2.39);
-                Vec3 p = origin.lerp(target, travel)
-                        .add(side.scale(arc * wave * (.14 + height * .21)))
-                        .add(0, arc * height * (.8 + (i % 4) * .14), 0);
-                pose.pushPose();
-                pose.translate(p.x - cameraPosition.x, p.y - cameraPosition.y, p.z - cameraPosition.z);
-                pose.mulPose(camera.rotation());
-                float size = (float) (.048 + height * .045 + arc * .016);
-                float violet = (float) Java17.clamp(travel * 1.8, 0, 1);
-                float alpha = (float) Math.min(1, (1 - travel) * 5);
-                int glyph = LETTERS.charAt(i % LETTERS.length());
-                float u = (glyph % 16) / 16f, v = (glyph / 16) / 16f;
-                var matrix = pose.last().pose();
-                add(vertices, matrix, -size, -size, u, v + .0625f, violet, alpha);
-                add(vertices, matrix, size, -size, u + .0625f, v + .0625f, violet, alpha);
-                add(vertices, matrix, size, size, u + .0625f, v, violet, alpha);
-                add(vertices, matrix, -size, size, u, v, violet, alpha);
-                pose.popPose();
+         for (int var7 = var2 ? var0.size() : var0.size() - 1; var6 < var7; var6++) {
+            Vec3 var8 = point((double[])var0.get(var6));
+            Vec3 var9 = point((double[])var0.get((var6 + 1) % var0.size()));
+            Vec3 var10 = var9.subtract(var8);
+            double var11 = var10.lengthSqr();
+            if (!(var11 < 1.0E-8)) {
+               double var13 = Compat1201.clamp(var1.subtract(var8).dot(var10) / var11, 0.0, 1.0);
+               Vec3 var15 = var8.lerp(var9, var13);
+               double var16 = var15.distanceToSqr(var1);
+               if (var16 < var4) {
+                  var3 = var15;
+                  var4 = var16;
+               }
             }
-        }
+         }
 
-        private static void add(VertexConsumer vertices, org.joml.Matrix4f matrix, float x, float y,
-                                float u, float v, float violet, float alpha) {
-            vertices.vertex(matrix, x, y, 0).color(1 - .24f * violet, 1 - .51f * violet, 1, alpha)
-                    .uv(u, v).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(LightTexture.FULL_BRIGHT)
-                    .normal(0, 0, 1).endVertex();
-        }
-    }
+         return var3;
+      } else {
+         return var1;
+      }
+   }
+
+   private static Vec3 point(double[] var0) {
+      return new Vec3(var0[0], var0[1], var0[2]);
+   }
+
+   private static final class Burst {
+      private final Vec3 origin;
+      private final Vec3 target;
+      private final Vec3 side;
+      private final double duration;
+      private final double height;
+      private long firstFrame;
+
+      private Burst(Vec3 var1, Vec3 var2) {
+         this.origin = var1;
+         this.target = var2;
+         this.side = var2.subtract(var1).cross(new Vec3(0.0, 1.0, 0.0)).normalize();
+         double var3 = var2.distanceTo(var1);
+         this.duration = Compat1201.clamp(0.46 + var3 * 0.012, 0.48, 1.15);
+         this.height = Compat1201.clamp(var3 * 0.065, 0.16, 0.9);
+      }
+
+      private boolean expired(long var1) {
+         return this.firstFrame != 0L && (var1 - this.firstFrame) / 1.0E9 > this.duration + 0.375;
+      }
+
+      private void draw(WorldRenderContext var1, VertexConsumer var2, long var3) {
+         if (this.firstFrame == 0L) {
+            this.firstFrame = var3;
+         }
+
+         double var5 = (var3 - this.firstFrame) / 1.0E9;
+         PoseStack var7 = var1.matrixStack();
+         Camera var8 = var1.camera();
+         Vec3 var9 = var8.getPosition();
+
+         for (int var10 = 0; var10 < 15; var10++) {
+            double var11 = (var5 - var10 * 0.025) / this.duration;
+            if (!(var11 < 0.0) && !(var11 >= 1.0)) {
+               double var13 = Math.sin(var11 * Math.PI);
+               double var15 = Math.sin(var11 * 8.0 + var10 * 2.39);
+               Vec3 var17 = this.origin
+                  .lerp(this.target, var11)
+                  .add(this.side.scale(var13 * var15 * (0.14 + this.height * 0.21)))
+                  .add(0.0, var13 * this.height * (0.8 + var10 % 4 * 0.14), 0.0);
+               var7.pushPose();
+               var7.translate(var17.x - var9.x, var17.y - var9.y, var17.z - var9.z);
+               var7.mulPose(var8.rotation());
+               float var18 = (float)(0.048 + this.height * 0.045 + var13 * 0.016);
+               float var19 = (float)Compat1201.clamp(var11 * 1.8, 0.0, 1.0);
+               float var20 = (float)Math.min(1.0, (1.0 - var11) * 5.0);
+               char var21 = "SYNCPFLOWBR".charAt(var10 % "SYNCPFLOWBR".length());
+               float var22 = var21 % 16 / 16.0F;
+               float var23 = var21 / 16 / 16.0F;
+               Matrix4f var24 = var7.last().pose();
+               add(var2, var24, -var18, -var18, var22, var23 + 0.0625F, var19, var20);
+               add(var2, var24, var18, -var18, var22 + 0.0625F, var23 + 0.0625F, var19, var20);
+               add(var2, var24, var18, var18, var22 + 0.0625F, var23, var19, var20);
+               add(var2, var24, -var18, var18, var22, var23, var19, var20);
+               var7.popPose();
+            }
+         }
+      }
+
+      private static void add(VertexConsumer var0, Matrix4f var1, float var2, float var3, float var4, float var5, float var6, float var7) {
+         var0.vertex(var1, var2, var3, 0.0F)
+            .color(1.0F - 0.24F * var6, 1.0F - 0.51F * var6, 1.0F, var7)
+            .uv(var4, var5)
+            .overlayCoords(OverlayTexture.NO_OVERLAY)
+            .uv2(15728880)
+            .normal(0.0F, 0.0F, 1.0F)
+            .endVertex();
+      }
+   }
 }

@@ -19,8 +19,6 @@ public final class AutoTest {
    }
 
    public static void onTick() {
-
-
       if (enabled()) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.level != null && var1.player != null) {

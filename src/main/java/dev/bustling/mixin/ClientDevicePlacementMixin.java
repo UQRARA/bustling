@@ -9,10 +9,14 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(ClientLevel.class)
+@Mixin({ClientLevel.class})
 public abstract class ClientDevicePlacementMixin {
-    @Inject(method = "setServerVerifiedBlockState", at = @At("RETURN"), require = 1)
-    private void bustling$readConfirmedCarrier(BlockPos pos, BlockState state, int flags, CallbackInfo callback) {
-        ClientDevicePlacements.confirmed((ClientLevel) (Object) this, pos, state);
-    }
+   @Inject(
+      method = {"setServerVerifiedBlockState"},
+      at = {@At("RETURN")},
+      require = 1
+   )
+   private void bustling$readConfirmedCarrier(BlockPos var1, BlockState var2, int var3, CallbackInfo var4) {
+      ClientDevicePlacements.confirmed((ClientLevel)(Object)this, var1, var2);
+   }
 }

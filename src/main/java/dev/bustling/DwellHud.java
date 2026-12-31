@@ -1,55 +1,77 @@
 package dev.bustling;
 
-import net.minecraft.client.gui.GuiGraphics;
-
 import java.util.Arrays;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 
 final class DwellHud {
-    private static final int SIZE = 7;
-    private static final int SAMPLE_GRID = 4;
-    private static final int SAMPLES = SAMPLE_GRID * SAMPLE_GRID;
-    private static final double[][] CIRCLE = circle();
+   private static final int SIZE = 7;
+   private static final int SAMPLE_GRID = 4;
+   private static final int SAMPLES = 16;
+   private static final double[][] CIRCLE = circle();
 
-    private DwellHud() {}
+   private DwellHud() {
+   }
 
-    static void render(GuiGraphics graphics) {
-        var mc = Minecraft.getInstance();
-        if (mc.screen != null || mc.options.hideGui) return;
-        double progress = CrowdNavigation.dwellProgress(mc);
-        if (progress < 0) return;
-        var g = graphics;
-        int left = (g.guiWidth() - SIZE) / 2, top = 8;
-        int fill = WorldSystem.playerRadius < 0 ? 0xF8FAFC : 0xFF5D62;
-        for (int i = 0; i < CIRCLE.length; i++) {
-            var angles = CIRCLE[i];
-            if (angles.length == 0) continue;
-            int x = left + i % SIZE, y = top + i / SIZE;
-            int filled = 0;
-            for (double angle : angles) if (angle < progress) filled++;
-            if (filled < angles.length) {
-                int background = (96 * angles.length / SAMPLES << 24) | 0x353C46;
-                g.fill(x, y, x + 1, y + 1, background);
+   static void render(GuiGraphics var0) {
+      Minecraft var1 = Minecraft.getInstance();
+      if (var1.screen == null && !var1.options.hideGui) {
+         GuiGraphics var2 = var0;
+         JurisdictionClient.renderBanner(var2);
+         JurisdictionClient.renderInfoBox(var2);
+         double var3 = CrowdNavigation.dwellProgress(var1);
+         if (!(var3 < 0.0)) {
+            int var5 = (var2.guiWidth() - 7) / 2;
+            byte var6 = 8;
+            int var7 = WorldSystem.playerRadius < 0 ? 16317180 : 16735586;
+
+            for (int var8 = 0; var8 < CIRCLE.length; var8++) {
+               double[] var9 = CIRCLE[var8];
+               if (var9.length != 0) {
+                  int var10 = var5 + var8 % 7;
+                  int var11 = var6 + var8 / 7;
+                  int var12 = 0;
+
+                  for (double var16 : var9) {
+                     if (var16 < var3) {
+                        var12++;
+                     }
+                  }
+
+                  if (var12 < var9.length) {
+                     int var18 = 96 * var9.length / 16 << 24 | 3488838;
+                     var2.fill(var10, var11, var10 + 1, var11 + 1, var18);
+                  }
+
+                  if (var12 != 0) {
+                     var2.fill(var10, var11, var10 + 1, var11 + 1, 255 * var12 / 16 << 24 | var7);
+                  }
+               }
             }
-            if (filled != 0) g.fill(x, y, x + 1, y + 1, (255 * filled / SAMPLES << 24) | fill);
-        }
-    }
+         }
+      }
+   }
 
-    private static double[][] circle() {
-        var pixels = new double[SIZE * SIZE][];
-        double radius = SIZE / 2.0;
-        for (int i = 0; i < pixels.length; i++) {
-            double[] angles = new double[SAMPLES];
-            int covered = 0;
-            for (int sample = 0; sample < SAMPLES; sample++) {
-                double x = i % SIZE - radius + (sample % SAMPLE_GRID + .5) / SAMPLE_GRID;
-                double y = i / SIZE - radius + (sample / SAMPLE_GRID + .5) / SAMPLE_GRID;
-                if (x * x + y * y > radius * radius) continue;
-                double turn = Math.atan2(x, -y) / (Math.PI * 2);
-                angles[covered++] = turn < 0 ? turn + 1 : turn;
+   private static double[][] circle() {
+      double[][] var0 = new double[49][];
+      double var1 = 3.5;
+
+      for (int var3 = 0; var3 < var0.length; var3++) {
+         double[] var4 = new double[16];
+         int var5 = 0;
+
+         for (int var6 = 0; var6 < 16; var6++) {
+            double var7 = var3 % 7 - var1 + (var6 % 4 + 0.5) / 4.0;
+            double var9 = var3 / 7 - var1 + (var6 / 4 + 0.5) / 4.0;
+            if (!(var7 * var7 + var9 * var9 > var1 * var1)) {
+               double var11 = Math.atan2(var7, -var9) / (Math.PI * 2);
+               var4[var5++] = var11 < 0.0 ? var11 + 1.0 : var11;
             }
-            pixels[i] = Arrays.copyOf(angles, covered);
-        }
-        return pixels;
-    }
+         }
+
+         var0[var3] = Arrays.copyOf(var4, var5);
+      }
+
+      return var0;
+   }
 }

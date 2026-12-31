@@ -3,79 +3,106 @@ package dev.bustling;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.ClipContext.Block;
+import net.minecraft.world.level.ClipContext.Fluid;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
-/** Only the simulation owner chooses cover. Viewers interpolate the supplied pose. */
 final class CrowdPanic {
-    static final float CROUCH = -5;
-    private static final double COVER_REACH = 1.65;
-    private static final double DANGER_DISTANCE = 3;
-    boolean active, crouching;
-    private boolean covered;
-    private long nextProbe = Long.MIN_VALUE, fleeUntil = Long.MIN_VALUE;
-    private double threatX, threatZ, shelteredX, shelteredZ, probeX, probeY, probeZ;
+   static final float CROUCH = -5.0F;
+   private static final double COVER_REACH = 1.65;
+   private static final double DANGER_DISTANCE = 3.0;
+   boolean active;
+   boolean crouching;
+   private boolean covered;
+   private long nextProbe = Long.MIN_VALUE;
+   private long fleeUntil = Long.MIN_VALUE;
+   private double threatX;
+   private double threatZ;
+   private double shelteredX;
+   private double shelteredZ;
+   private double probeX;
+   private double probeY;
+   private double probeZ;
 
-    void reset() {
-        active = crouching = covered = false;
-        nextProbe = fleeUntil = Long.MIN_VALUE;
-    }
+   void reset() {
+      this.active = this.crouching = this.covered = false;
+      this.nextProbe = this.fleeUntil = Long.MIN_VALUE;
+   }
 
-    boolean fleeing(long tick) { return tick < fleeUntil; }
+   boolean fleeing(long var1) {
+      return var1 < this.fleeUntil;
+   }
 
-    double facing(double x, double z, double fallback) {
-        // Running and waiting in the open both retain the navigation heading.
-        if (!active || !crouching) return fallback;
-        double dx = threatX - x, dz = threatZ - z;
-        return dx*dx + dz*dz < 1e-6 ? fallback : Math.atan2(dx,dz);
-    }
+   double facing(double var1, double var3, double var5) {
+      if (this.active && this.crouching) {
+         double var7 = this.threatX - var1;
+         double var9 = this.threatZ - var3;
+         return var7 * var7 + var9 * var9 < 1.0E-6 ? var5 : Math.atan2(var7, var9);
+      } else {
+         return var5;
+      }
+   }
 
-    boolean hide(Level level, long tick, int index, double x, double y, double z,
-                 double sourceX, double sourceY, double sourceZ, boolean grounded) {
-        active = true;
-        threatX = sourceX;
-        threatZ = sourceZ;
-        double dx = x - sourceX, dz = z - sourceZ;
-        double distance = Math.hypot(dx,dz);
-        // Compare the source's two positions against the same walker. Shuffling
-        // behind cover must not count as the threat approaching.
-        if (covered && distance + .20 < Math.hypot(x-shelteredX,z-shelteredZ))
-            fleeUntil = tick + 24;
-        if (!grounded || distance < DANGER_DISTANCE || tick < fleeUntil) {
-            if (distance < DANGER_DISTANCE) fleeUntil = tick + 24;
-            nextProbe = Long.MIN_VALUE;
-            return crouching = covered = false;
-        }
-        if (tick >= nextProbe || covered && (Math.abs(probeY-y) > .1
-                || Math.abs(probeX-x) + Math.abs(probeZ-z) > .20
-                || Math.abs(sourceX-shelteredX) + Math.abs(sourceZ-shelteredZ) > .5)) {
-            nextProbe = tick + 5 + (index & 1);
-            probeX = x; probeY = y; probeZ = z;
-            Vec3 eyes = new Vec3(x, y + 1.23, z);
-            // Only a nearby obstacle between the walker and source provides cover.
-            // A distant wall, unloaded chunk or the ground at the source cannot hide us.
-            double t = Math.min(1, COVER_REACH / distance);
-            Vec3 toward = new Vec3(x-dx*t, eyes.y + (sourceY-eyes.y)*t, z-dz*t);
-            boolean wasCovered = covered;
-            covered = blocked(level, eyes, toward);
-            if (!covered) {
-                Vec3 waist = eyes.add(0, -.42, 0);
-                covered = (blocked(level, waist, waist.add(.92,0,0)) || blocked(level, waist, waist.add(-.92,0,0)))
-                        && (blocked(level, waist, waist.add(0,0,.92)) || blocked(level, waist, waist.add(0,0,-.92)));
+   boolean hide(Level var1, long var2, int var4, double var5, double var7, double var9, double var11, double var13, double var15, boolean var17) {
+      this.active = true;
+      this.threatX = var11;
+      this.threatZ = var15;
+      double var18 = var5 - var11;
+      double var20 = var9 - var15;
+      double var22 = Math.hypot(var18, var20);
+      if (this.covered && var22 + 0.2 < Math.hypot(var5 - this.shelteredX, var9 - this.shelteredZ)) {
+         this.fleeUntil = var2 + 24L;
+      }
+
+      if (var17 && !(var22 < 3.0) && var2 >= this.fleeUntil) {
+         if (var2 >= this.nextProbe
+            || this.covered
+               && (
+                  Math.abs(this.probeY - var7) > 0.1
+                     || Math.abs(this.probeX - var5) + Math.abs(this.probeZ - var9) > 0.2
+                     || Math.abs(var11 - this.shelteredX) + Math.abs(var15 - this.shelteredZ) > 0.5
+               )) {
+            this.nextProbe = var2 + 5L + (var4 & 1);
+            this.probeX = var5;
+            this.probeY = var7;
+            this.probeZ = var9;
+            Vec3 var24 = new Vec3(var5, var7 + 1.23, var9);
+            double var25 = Math.min(1.0, 1.65 / var22);
+            Vec3 var27 = new Vec3(var5 - var18 * var25, var24.y + (var13 - var24.y) * var25, var9 - var20 * var25);
+            boolean var28 = this.covered;
+            this.covered = blocked(var1, var24, var27);
+            if (!this.covered) {
+               Vec3 var29 = var24.add(0.0, -0.42, 0.0);
+               this.covered = (blocked(var1, var29, var29.add(0.92, 0.0, 0.0)) || blocked(var1, var29, var29.add(-0.92, 0.0, 0.0)))
+                  && (blocked(var1, var29, var29.add(0.0, 0.0, 0.92)) || blocked(var1, var29, var29.add(0.0, 0.0, -0.92)));
             }
-            if (covered && !wasCovered) {
-                shelteredX = sourceX;
-                shelteredZ = sourceZ;
-            }
-        }
-        return crouching = covered;
-    }
 
-    private static boolean blocked(Level level, Vec3 from, Vec3 to) {
-        if (!level.hasChunksAt(BlockPos.containing(from),BlockPos.containing(to))) return false;
-        var hit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, (net.minecraft.world.entity.Entity) null));
-        return hit.getType() == HitResult.Type.BLOCK && hit.getDirection().getAxis().isHorizontal();
-    }
+            if (this.covered && !var28) {
+               this.shelteredX = var11;
+               this.shelteredZ = var15;
+            }
+         }
+
+         return this.crouching = this.covered;
+      } else {
+         if (var22 < 3.0) {
+            this.fleeUntil = var2 + 24L;
+         }
+
+         this.nextProbe = Long.MIN_VALUE;
+         return this.crouching = this.covered = false;
+      }
+   }
+
+   private static boolean blocked(Level var0, Vec3 var1, Vec3 var2) {
+      if (!var0.hasChunksAt(BlockPos.containing(var1), BlockPos.containing(var2))) {
+         return false;
+      } else {
+         BlockHitResult var3 = var0.clip(new ClipContext(var1, var2, Block.COLLIDER, Fluid.NONE, (net.minecraft.world.entity.Entity)null));
+         return var3.getType() == Type.BLOCK && var3.getDirection().getAxis().isHorizontal();
+      }
+   }
 }

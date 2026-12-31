@@ -7,83 +7,109 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.function.Consumer;
 import java.util.zip.CRC32;
-import static java.nio.file.StandardOpenOption.CREATE;
-import static java.nio.file.StandardOpenOption.READ;
-import static java.nio.file.StandardOpenOption.WRITE;
 
-/** Each server edit is recorded before it is acknowledged. Checkpoints compact older records. */
 final class LayoutJournal {
-    private static final int HEADER_BYTES = 8;
+   private static final int HEADER_BYTES = 8;
 
-    private LayoutJournal() {}
+   private LayoutJournal() {
+   }
 
-    static long append(Path path, String json) throws IOException {
-        byte[] data = json.getBytes(StandardCharsets.UTF_8);
-        if (data.length == 0 || data.length > LayoutTransfer.SYNC_BYTES) throw new IOException("Layout change exceeds the journal limit");
-        var header = ByteBuffer.allocate(HEADER_BYTES).putInt(data.length).putInt(checksum(data)).flip();
-        try (var file = FileChannel.open(path, CREATE, WRITE)) {
-            long from = file.size();
-            file.position(from);
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   static long append(Path var0, String var1) throws IOException {
+      byte[] var2 = var1.getBytes(StandardCharsets.UTF_8);
+      if (var2.length != 0 && var2.length <= 33554432) {
+         ByteBuffer var3 = ByteBuffer.allocate(8).putInt(var2.length).putInt(checksum(var2)).flip();
+         try (FileChannel var6 = FileChannel.open(var0, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            long var7 = var6.size();
+            var6.position(var7);
+
             try {
-                write(file, header);
-                write(file, ByteBuffer.wrap(data));
-                file.force(false);
-                return file.position();
-            } catch (IOException error) {
-                try {
-                    file.truncate(from);
-                    file.force(false);
-                } catch (IOException couldNotRollback) {
-                    error.addSuppressed(couldNotRollback);
-                }
-                throw error;
+               write(var6, var3);
+               write(var6, ByteBuffer.wrap(var2));
+               var6.force(false);
+               return var6.position();
+            } catch (IOException var20) {
+               try {
+                  var6.truncate(var7);
+                  var6.force(false);
+               } catch (IOException var19) {
+                  var20.addSuppressed(var19);
+               }
+
+               throw var20;
             }
-        }
-    }
+         }
+      } else {
+         throw new IOException("Layout change exceeds the journal limit");
+      }
+   }
 
-    static long replay(Path path, Consumer<String> apply) throws IOException {
-        if (Files.notExists(path)) return 0;
-        long validEnd = 0;
-        long size;
-        try (var file = FileChannel.open(path, READ)) {
-            size = file.size();
-            var header = ByteBuffer.allocate(HEADER_BYTES);
-            while (size - validEnd >= HEADER_BYTES) {
-                read(file, header.clear());
-                header.flip();
-                int length = header.getInt(), checksum = header.getInt();
-                if (length <= 0 || length > LayoutTransfer.SYNC_BYTES) throw new IOException("Invalid layout journal length");
-                if (length > size - file.position()) break;
-                byte[] data = new byte[length];
-                read(file, ByteBuffer.wrap(data));
-                if (checksum != checksum(data)) throw new IOException("Invalid layout journal checksum");
-                apply.accept(new String(data, StandardCharsets.UTF_8));
-                validEnd = file.position();
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   static long replay(Path var0, Consumer<String> var1) throws IOException {
+      if (Files.notExists(var0)) {
+         return 0L;
+      } else {
+         long var2 = 0L;
+         long var4;
+         try (FileChannel var8 = FileChannel.open(var0, StandardOpenOption.READ)) {
+            var4 = var8.size();
+
+            for (ByteBuffer var9 = ByteBuffer.allocate(8); var4 - var2 >= 8L; var2 = var8.position()) {
+               read(var8, var9.clear());
+               var9.flip();
+               int var10 = var9.getInt();
+               int var11 = var9.getInt();
+               if (var10 <= 0 || var10 > 33554432) {
+                  throw new IOException("Invalid layout journal length");
+               }
+
+               if (var10 > var4 - var8.position()) {
+                  break;
+               }
+
+               byte[] var12 = new byte[var10];
+               read(var8, ByteBuffer.wrap(var12));
+               if (var11 != checksum(var12)) {
+                  throw new IOException("Invalid layout journal checksum");
+               }
+
+               var1.accept(new String(var12, StandardCharsets.UTF_8));
             }
-        }
-        if (validEnd < size) {
-            // An interrupted append may leave an incomplete last entry only.
-            try (var file = FileChannel.open(path, WRITE)) {
-                file.truncate(validEnd);
-                file.force(false);
+         }
+
+         if (var2 < var4) {
+            try (FileChannel var35 = FileChannel.open(var0, StandardOpenOption.WRITE)) {
+               var35.truncate(var2);
+               var35.force(false);
             }
-        }
-        return validEnd;
-    }
+         }
 
-    private static int checksum(byte[] data) {
-        var crc = new CRC32();
-        crc.update(data);
-        return (int)crc.getValue();
-    }
+         return var2;
+      }
+   }
 
-    private static void read(FileChannel file, ByteBuffer data) throws IOException {
-        while (data.hasRemaining()) if (file.read(data) < 0) throw new EOFException();
-    }
+   private static int checksum(byte[] var0) {
+      CRC32 var1 = new CRC32();
+      var1.update(var0);
+      return (int)var1.getValue();
+   }
 
-    private static void write(FileChannel file, ByteBuffer data) throws IOException {
-        while (data.hasRemaining()) file.write(data);
-    }
+   private static void read(FileChannel var0, ByteBuffer var1) throws IOException {
+      while (var1.hasRemaining()) {
+         if (var0.read(var1) < 0) {
+            throw new EOFException();
+         }
+      }
+   }
+
+   private static void write(FileChannel var0, ByteBuffer var1) throws IOException {
+      while (var1.hasRemaining()) {
+         var0.write(var1);
+      }
+   }
 }

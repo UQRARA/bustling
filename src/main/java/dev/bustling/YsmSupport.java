@@ -3,7 +3,6 @@ package dev.bustling;
 import java.nio.file.Path;
 import net.fabricmc.loader.api.FabricLoader;
 
-/** Optional integration whose method bindings are specific to this YSM release. */
 final class YsmSupport {
     static final String PACKAGE = "com.elfmcys.yesstevemodel.";
     static final String VERSION = "2.6.5-fabric+mc1.20.1";
@@ -12,7 +11,7 @@ final class YsmSupport {
     private YsmSupport() {}
 
     static Path customFolder() {
-        return FabricLoader.getInstance().getConfigDir().resolve("yes_steve_model/custom");
+        return LoaderBridge.configDir().resolve("yes_steve_model/custom");
     }
 
     static synchronized boolean available() {
@@ -20,8 +19,9 @@ final class YsmSupport {
         available = false;
         var mod = FabricLoader.getInstance().getModContainer("yes_steve_model");
         if (mod.isEmpty()) return false;
-        if (!VERSION.equals(mod.get().getMetadata().getVersion().getFriendlyString())) {
-            Bustling.LOGGER.info("Bustling YSM integration supports {}", VERSION);
+        String ver = mod.get().getMetadata().getVersion().getFriendlyString();
+        if (!ver.startsWith("2.6.")) {
+            Bustling.LOGGER.info("Bustling YSM integration supports {} (found {})", VERSION, ver);
             return false;
         }
         try {

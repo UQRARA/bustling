@@ -33,9 +33,11 @@ final class CrowdMountScreen extends UiScreen {
     private static final int GEAR_SLOT_STRIDE = 19;
     private static final int QUICK_STRIDE = 16;
 
-    private final EditScreen parent;
+    private final net.minecraft.client.gui.screens.Screen parent;
     private final CrowdEdits.Key key;
     private final CrowdTeams.Team target;
+    private final String presetId;
+    private final Runnable onPresetChanged;
     private Tab tab = Tab.GEAR;
     private long revision = Long.MIN_VALUE;
     private CrowdData.Emitter layout;
@@ -46,21 +48,40 @@ final class CrowdMountScreen extends UiScreen {
     private List<EntityEntry> filtered = List.of();
 
     private EditBox searchBox;
-    private UiButton tabGear, tabInventory, tabAll, gearClearBtn, clearBtn, backBtn;
+    private UiButton tabGear, tabInventory, tabAll, gearClearBtn, clearBtn;
     private UiValue offsetField;
     private int leftW, sideX, sideW, sideY, presetX, presetY, presetStride;
     private int inventoryStride, gearInventoryStride, gearSlotsY, quickY, gearInvY;
     private int listX, listY, listW, listH;
 
-    CrowdMountScreen(EditScreen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
+    CrowdMountScreen(net.minecraft.client.gui.screens.Screen parent, CrowdData.Emitter layout, CrowdTeams.Team team, String scope) {
         super(tr("mount.title", scope));
         this.parent = parent;
         this.key = CrowdEdits.key(layout);
         this.target = team;
+        this.presetId = null;
+        this.onPresetChanged = null;
         this.tab = team != null && team.mount() != null ? Tab.GEAR : Tab.INVENTORY;
     }
 
-    @Override protected EditScreen parentScreen() { return parent; }
+    private CrowdMountScreen(net.minecraft.client.gui.screens.Screen parent, String presetId, String scope, Runnable onChanged) {
+        super(tr("mount.title", scope));
+        this.parent = parent;
+        this.key = null;
+        this.target = null;
+        this.presetId = presetId;
+        this.onPresetChanged = onChanged;
+        SquadPresets.Preset p = SquadPresets.findById(presetId);
+        this.tab = p != null && p.mount() != null ? Tab.GEAR : Tab.INVENTORY;
+    }
+
+    static CrowdMountScreen forPreset(net.minecraft.client.gui.screens.Screen parent, String presetId, String scope, Runnable onChanged) {
+        return new CrowdMountScreen(parent, presetId, scope, onChanged);
+    }
+
+    private boolean isPresetMode() { return presetId != null; }
+
+    @Override protected net.minecraft.client.gui.screens.Screen parentScreen() { return parent; }
     @Override protected int nominalWidth() { return 384; }
     @Override protected boolean hasSettingsShortcut() { return false; }
     @Override protected boolean showReset() { return false; }
@@ -69,60 +90,61 @@ final class CrowdMountScreen extends UiScreen {
     @Override protected String backgroundMode() { return "edit"; }
 
     @Override protected void buildWidgets() {
-        leftW = Java17.clamp(panelW * 42 / 100, 146, 174);
-        sideX = leftW + 14;
-        sideW = panelW - sideX - 9;
-        sideY = 28;
-        presetX = 11;
-        // Dynamically compute presetStride and presetY so presets NEVER collide with offset row at panelH - 47
-        int availPresetH = Math.max(24, (panelH - 52) - 104);
+        leftW = Compat1201.clamp(panelW * 42 / 100, 146, 174);
+        sideX = UiMetrics.PAD + leftW + UiMetrics.GAP;
+        sideW = panelW - sideX - UiMetrics.PAD;
+        sideY = UiMetrics.HEADER_H + UiMetrics.PAD;
+        presetX = UiMetrics.PAD + 2;
+        int clearY = panelH - UiMetrics.PAD - UiMetrics.ROW_H_COMPACT;
+        int offsetY = clearY - UiMetrics.ROW_H_COMPACT - UiMetrics.GAP_TIGHT;
+        int presetMinY = sideY + 64 + 16; // 6px gap + 8px label + 2px margin below 64px preview card
+        int availPresetH = Math.max(24, (offsetY - UiMetrics.GAP) - presetMinY);
         int presetRows = Math.max(1, (CrowdMounts.PRESETS.size() + PRESET_COLUMNS - 1) / PRESET_COLUMNS);
-        presetStride = Java17.clamp(Math.min((leftW - 4) / PRESET_COLUMNS, availPresetH / presetRows), 14, 25);
-        presetY = Math.min(109, Math.max(96, (panelH - 50) - presetRows * presetStride));
+        presetStride = Compat1201.clamp(Math.min((leftW - 4) / PRESET_COLUMNS, availPresetH / presetRows), 14, 25);
+        presetY = Math.max(presetMinY, (offsetY - UiMetrics.GAP) - presetRows * presetStride);
 
-        int inventoryWidth = (sideW - 14) / INVENTORY_COLUMNS;
+        int inventoryWidth = (sideW - UiMetrics.PAD_COMPACT * 2) / INVENTORY_COLUMNS;
         int inventoryHeight = (panelH - inventoryY() - 32) / 4;
-        inventoryStride = Java17.clamp(Math.min(inventoryWidth, inventoryHeight), 10, 18);
+        inventoryStride = Compat1201.clamp(Math.min(inventoryWidth, inventoryHeight), 10, 18);
 
-        listX = sideX + 7;
+        listX = sideX + UiMetrics.PAD_COMPACT;
         listY = sideY + 46;
-        listW = sideW - 14;
-        listH = panelH - 16 - listY;
+        listW = sideW - UiMetrics.PAD_COMPACT * 2;
+        listH = panelH - UiMetrics.PAD - UiMetrics.PAD_COMPACT - listY;
 
         gearSlotsY = sideY + 34;
         quickY = gearSlotsY + 21;
-        gearInvY = quickY + 29;
-        int gearHeight = (panelH - 14 - gearInvY - 6) / 4;
-        gearInventoryStride = Java17.clamp(Math.min(inventoryWidth, gearHeight), 9, 17);
+        gearInvY = quickY + 43;
+        int gearHeight = (panelH - UiMetrics.PAD - UiMetrics.PAD_COMPACT - gearInvY - UiMetrics.GAP) / 4;
+        gearInventoryStride = Compat1201.clamp(Math.min(inventoryWidth, gearHeight), 9, 17);
 
         searchBox = null;
         gearClearBtn = null;
-        int tabW = (sideW - 14 - 4) / 3;
-        int tabStep = tabW + 2;
-        tabGear = addRenderableWidget(new UiButton(px(sideX + 7), py(sideY + 5), tabW, 16,
+        int tabW = (listW - UiMetrics.GAP_TIGHT * 2) / 3;
+        int tabStep = tabW + UiMetrics.GAP_TIGHT;
+        int tabY = py(sideY + UiMetrics.PAD_COMPACT);
+        tabGear = addRenderableWidget(new UiButton(px(listX), tabY, tabW, UiMetrics.TAB_H,
                 tr("mount.tab_gear"), UiIcons.EQUIPMENT, UiButton.Style.TAB, () -> switchTab(Tab.GEAR))
                 .accent(accent));
-        tabInventory = addRenderableWidget(new UiButton(px(sideX + 7 + tabStep), py(sideY + 5), tabW, 16,
+        tabInventory = addRenderableWidget(new UiButton(px(listX + tabStep), tabY, tabW, UiMetrics.TAB_H,
                 tr("mount.tab_inventory"), UiIcons.LAYERS, UiButton.Style.TAB, () -> switchTab(Tab.INVENTORY))
                 .accent(accent));
-        tabAll = addRenderableWidget(new UiButton(px(sideX + 7 + tabStep * 2), py(sideY + 5), sideW - 14 - tabStep * 2, 16,
+        tabAll = addRenderableWidget(new UiButton(px(listX + tabStep * 2), tabY, listW - tabStep * 2, UiMetrics.TAB_H,
                 tr("mount.tab_all"), UiIcons.ACT_PICK, UiButton.Style.TAB, () -> switchTab(Tab.ALL_MOBS))
                 .accent(accent));
 
-        clearBtn = addRenderableWidget(new UiButton(px(11), py(panelH - 25), Math.max(46, (leftW - 10) / 2), 16,
+        // E2: Remove duplicate bottom-left Back button (top-left Back / ESC returns)
+        clearBtn = addRenderableWidget(new UiButton(px(UiMetrics.PAD), py(clearY), leftW, UiMetrics.ROW_H_COMPACT,
                 tr("mount.clear"), UiIcons.ACT_CLOSE, UiButton.Style.BUTTON, () -> applyMount(null))
                 .accent(accent));
-        backBtn = addRenderableWidget(new UiButton(px(11 + Math.max(46, (leftW - 10) / 2) + 6), py(panelH - 25),
-                Math.max(46, (leftW - 10) / 2), 16, tr("common.back"), UiIcons.NAV_LEFT,
-                UiButton.Style.BUTTON, this::onClose));
-        offsetField = addRenderableWidget(new UiValue(px(leftW - 50), py(panelH - 47), 57, 15,
+        offsetField = addRenderableWidget(new UiValue(px(UiMetrics.PAD + leftW - 57), py(offsetY), 57, UiMetrics.ROW_H_COMPACT,
                 -2.0, 2.0, 0.05, this::currentOffset, this::setOffset, 2, true)
                 .tip(tr("mount.offset_tip")));
 
         if (tab == Tab.GEAR) {
-            int clearX = listX + GEAR_SLOT_COUNT * GEAR_SLOT_STRIDE + 4;
+            int clearX = listX + GEAR_SLOT_COUNT * GEAR_SLOT_STRIDE + UiMetrics.GAP_TIGHT;
             gearClearBtn = addRenderableWidget(new UiButton(px(clearX), py(gearSlotsY),
-                    Math.max(36, listX + listW - clearX), 16, tr("mount.gear_clear"), UiIcons.ACT_CLEAR,
+                    Math.max(36, listX + listW - clearX), UiMetrics.ROW_H_COMPACT, tr("mount.gear_clear"), UiIcons.ACT_CLEAR,
                     UiButton.Style.BUTTON, this::clearGear).accent(accent).tip(tr("mount.gear_clear_tip")));
         } else if (tab == Tab.ALL_MOBS) {
             searchBox = addRenderableWidget(new EditBox(font, px(listX + 4), py(sideY + 29),
@@ -150,6 +172,7 @@ final class CrowdMountScreen extends UiScreen {
     }
 
     private void refresh() {
+        if (isPresetMode()) return;
         long current = WorldSystem.allocationRevision();
         if (revision == current) return;
         revision = current;
@@ -169,18 +192,23 @@ final class CrowdMountScreen extends UiScreen {
     }
 
     private boolean ready() {
+        if (isPresetMode()) return SquadPresets.findById(presetId) != null;
         refresh();
         return layout != null && group != null && ClientCrowdStore.planningReady();
     }
 
     private CrowdTeams.Mount currentMount() {
+        if (isPresetMode()) {
+            SquadPresets.Preset p = SquadPresets.findById(presetId);
+            return p == null ? null : p.mount();
+        }
         refresh();
         return group == null ? null : group.mount();
     }
 
     private Entity currentPreview() {
         var mount = currentMount();
-        return mount == null ? null : CrowdMounts.entity(layout, 0, mount);
+        return mount == null ? null : CrowdMounts.entity(isPresetMode() ? null : layout, 0, mount);
     }
 
     private double currentOffset() {
@@ -207,13 +235,21 @@ final class CrowdMountScreen extends UiScreen {
         if (chosen == null || !ready()) return;
         var current = currentMount();
         CrowdTeams.Mount combined = chosen.withGearFrom(current);
-        Entity preview = CrowdMounts.entity(layout, 0, combined);
+        Entity preview = CrowdMounts.entity(isPresetMode() ? null : layout, 0, combined);
         applyMount(CrowdMounts.sanitizeGear(combined, preview));
     }
 
     private void applyMount(CrowdTeams.Mount next) {
         if (!ready()) return;
         if (next != null && !next.valid()) return;
+        if (isPresetMode()) {
+            SquadPresets.Preset p = SquadPresets.findById(presetId);
+            if (p == null || java.util.Objects.equals(p.mount(), next)) return;
+            SquadPresets.saveEdited(new SquadPresets.Preset(p.id(), p.name(), p.mode(), p.copies(), p.size(), p.spacing(), p.mobs(), p.equipment(), next));
+            if (onPresetChanged != null) onPresetChanged.run();
+            syncState();
+            return;
+        }
         var current = group.mount();
         if (java.util.Objects.equals(current, next)) return;
         var teams = new ArrayList<>(CrowdTeams.of(layout));
@@ -222,6 +258,7 @@ final class CrowdMountScreen extends UiScreen {
         teams.set(index, group.withMount(next));
         layout.teams = List.copyOf(teams);
         CrowdData.save();
+        CrowdPresence.markInteractiveEdit();
         refresh();
         syncState();
     }
@@ -475,7 +512,7 @@ final class CrowdMountScreen extends UiScreen {
             int lx = px(listX), ly = py(listY);
             if (x >= lx && x <= lx + listW && y >= ly && y <= ly + listH) {
                 int max = Math.max(0, filtered.size() - visibleListRows());
-                scroll = Java17.clamp(scroll - (int)Math.signum(scrollY), 0, max);
+                scroll = Compat1201.clamp(scroll - (int)Math.signum(scrollY), 0, max);
                 return true;
             }
         }
@@ -487,6 +524,15 @@ final class CrowdMountScreen extends UiScreen {
             setFocused(null);
             return true;
         }
+        if (key == GLFW.GLFW_KEY_DELETE
+                && !(getFocused() instanceof EditBox box && box.isFocused())
+                && !(getFocused() instanceof UiValue val && val.editing())) {
+            if (currentMount() != null) {
+                applyMount(null);
+                ToolSounds.deleted();
+                return true;
+            }
+        }
         return super.keyPressed(key, scan, modifiers);
     }
 
@@ -495,18 +541,18 @@ final class CrowdMountScreen extends UiScreen {
         boolean editable = ready();
         var mount = currentMount();
 
-        UiKit.listBox(gg, px(9), py(28), leftW, 64);
-        int previewBoxW = 58, previewBoxX = px(9 + leftW - previewBoxW - 3), previewBoxY = py(31);
+        UiKit.listBox(gg, px(UiMetrics.PAD), py(sideY), leftW, 64);
+        int previewBoxW = 58, previewBoxX = px(UiMetrics.PAD + leftW - previewBoxW - 3), previewBoxY = py(sideY + 3);
         UiKit.field(gg, previewBoxX, previewBoxY, previewBoxW, 58, UiTheme.field);
-        UiKit.text(gg, tr("mount.current"), px(15), py(34), UiTheme.muted);
+        UiKit.text(gg, tr("mount.current"), px(UiMetrics.PAD + UiMetrics.PAD_COMPACT), py(sideY + UiMetrics.PAD_COMPACT), UiTheme.muted);
         String name = CrowdMounts.displayName(mount);
         int nameColor = mount == null ? UiTheme.dim : accent;
         int infoW = leftW - previewBoxW - 18;
         if (mount != null) {
-            renderItemIcon(gg, CrowdMounts.icon(mount), px(15), py(47), 16, accent);
-            UiKit.text(gg, UiKit.ellipsis(font, name, infoW - 20), px(34), py(51), nameColor);
-            UiKit.text(gg, UiKit.ellipsis(font, mount.id(), infoW), px(15), py(71), UiTheme.dim);
-            Entity preview = CrowdMounts.entity(layout, 0, mount);
+            renderItemIcon(gg, CrowdMounts.icon(mount), px(UiMetrics.PAD + UiMetrics.PAD_COMPACT), py(sideY + 19), 16, accent);
+            UiKit.text(gg, UiKit.ellipsis(font, name, infoW - 20), px(UiMetrics.PAD + UiMetrics.PAD_COMPACT + 19), py(sideY + 23), nameColor);
+            UiKit.text(gg, UiKit.ellipsis(font, mount.id(), infoW), px(UiMetrics.PAD + UiMetrics.PAD_COMPACT), py(sideY + 43), UiTheme.dim);
+            Entity preview = CrowdMounts.entity(isPresetMode() ? null : layout, 0, mount);
             if (preview != null) {
                 long now = System.currentTimeMillis();
                 float spin = (now % 5000L) * (360f / 5000f);
@@ -515,11 +561,11 @@ final class CrowdMountScreen extends UiScreen {
                 }
             }
         } else {
-            UiKit.text(gg, UiKit.ellipsis(font, name, infoW), px(15), py(51), nameColor);
+            UiKit.text(gg, UiKit.ellipsis(font, name, infoW), px(UiMetrics.PAD + UiMetrics.PAD_COMPACT), py(sideY + 23), nameColor);
             UiKit.textCenter(gg, "—", previewBoxX + previewBoxW / 2, previewBoxY + 25, UiTheme.dim);
         }
 
-        UiKit.text(gg, tr("mount.presets"), px(11), py(97), UiTheme.muted);
+        UiKit.text(gg, tr("mount.presets"), px(presetX), py(presetY - 11), UiTheme.muted);
         int hoveredPreset = presetAt(mouseX, mouseY);
         for (int i = 0; i < CrowdMounts.PRESETS.size(); i++) {
             var preset = CrowdMounts.PRESETS.get(i);
@@ -536,9 +582,10 @@ final class CrowdMountScreen extends UiScreen {
             }
         }
 
-        UiKit.text(gg, UiKit.ellipsis(font, tr("mount.offset"), Math.max(0, leftW - 64)), px(11), py(panelH - 43), UiTheme.muted);
+        int offsetLabelY = offsetField != null ? offsetField.getY() + 4 : py(panelH - 40);
+        UiKit.text(gg, UiKit.ellipsis(font, tr("mount.offset"), Math.max(0, leftW - 64)), px(UiMetrics.PAD), offsetLabelY, UiTheme.muted);
 
-        UiKit.listBox(gg, px(sideX), py(sideY), sideW, panelH - sideY - 9);
+        UiKit.listBox(gg, px(sideX), py(sideY), sideW, panelH - sideY - UiMetrics.PAD);
         if (!editable) {
             UiKit.text(gg, tr("equipment.unavailable"), px(sideX + 8), py(sideY + 34), UiTheme.muted);
             return;
@@ -649,7 +696,11 @@ final class CrowdMountScreen extends UiScreen {
     }
 
     private void drawAllMobs(GuiGraphics gg, int mouseX, int mouseY) {
-        UiKit.listBox(gg, px(listX), py(sideY + 25), listW, 17);
+        UiKit.listBox(gg, px(listX), py(sideY + UiMetrics.PAD_COMPACT + UiMetrics.TAB_H + UiMetrics.GAP_TIGHT), listW, UiMetrics.ROW_H_COMPACT);
+        if (searchBox != null && !searchBox.isFocused() && searchBox.getValue().isEmpty()) {
+            UiKit.text(gg, UiKit.ellipsis(font, tr("mount.search"), Math.max(16, listW - 10)),
+                    searchBox.getX(), searchBox.getY(), UiTheme.dim);
+        }
         int lx = px(listX), ly = py(listY);
         UiKit.listBox(gg, lx, ly, listW, listH);
         int visible = visibleListRows();
@@ -688,7 +739,7 @@ final class CrowdMountScreen extends UiScreen {
             UiKit.textCenter(gg, "?", x + size / 2, y + (size - 8) / 2, tint);
             return;
         }
-        int available = Java17.clamp(size - 2, 8, 16);
+        int available = Compat1201.clamp(size - 2, 8, 16);
         gg.pose().pushPose();
         gg.pose().translate(x + (size - available) / 2f, y + (size - available) / 2f, 0);
         gg.pose().scale(available / 16f, available / 16f, 1);

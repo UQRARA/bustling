@@ -2,7 +2,6 @@ package dev.bustling;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 
@@ -26,43 +25,6 @@ public final class AppearanceModes {
       return var0 != null && ("bustling:steve".equals(var0.id) || "bustling:alex".equals(var0.id));
    }
 
-   public static void reset(CrowdData.Emitter var0) {
-      if (var0 != null) {
-         var0.appearance = "white";
-         if (var0.mobs != null) {
-            var0.mobs.clear();
-         }
-
-         if (var0.skins != null) {
-            var0.skins.clear();
-         }
-
-         var0.groundBlocks = null;
-         var0.groundMode = 0;
-         EditTool.selectMode = false;
-         EditTool.groundMode = false;
-         EditTool.pickTargetId = null;
-         MobMotion.dropGroup(var0.id);
-         CrowdData.save();
-      }
-   }
-
-   public static void set(CrowdData.Emitter var0, String var1) {
-      if (var0 != null) {
-         String var2 = "white".equalsIgnoreCase(var1) ? "white" : "entity";
-         if (!var2.equals(var0.appearance)) {
-            var0.appearance = var2;
-            if (isWhite(var0)) {
-               EditTool.selectMode = false;
-               EditTool.pickTargetId = null;
-            }
-
-            MobMotion.dropGroup(var0.id);
-            CrowdData.save();
-         }
-      }
-   }
-
    public static List<CrowdData.Emitter.MobWeight> rows(CrowdData.Emitter var0) {
       if (var0 == null) {
          return List.of();
@@ -78,12 +40,6 @@ public final class AppearanceModes {
 
          return (List<CrowdData.Emitter.MobWeight>)(var1.isEmpty() && !isWhite(var0) ? DEFAULTS : var1);
       }
-   }
-
-   public static Entity preview(CrowdData.Emitter.MobWeight var0) {
-      return var0 != null && !isDefault(var0) && Minecraft.getInstance().level != null
-         ? MobMotion.instance("ui-preview", (var0.id + "|" + var0.nbt).hashCode(), var0.id, var0.nbt)
-         : null;
    }
 
    public static CrowdData.Emitter.MobWeight pickMob(CrowdData.Emitter var0, int var1) {
@@ -122,18 +78,69 @@ public final class AppearanceModes {
       }
    }
 
-   public static boolean blockPick(Player var0, boolean var1) {
-      if (!isWhite(EditTool.selected())) {
-         return false;
-      } else {
-         EditTool.selectMode = false;
-         EditTool.pickTargetId = null;
-         ToolHud.notify("白模模式：实体编辑已锁定");
-         return true;
-      }
-   }
-
    public static void addMob(CrowdData.Emitter var0, String var1, String var2, String var3) {
       ObjectEntries.addMob(var0, var1, var2, var3);
+   }
+
+   public static void reset(CrowdData.Emitter var0) {
+      ClientOps.reset(var0);
+   }
+
+   public static void set(CrowdData.Emitter var0, String var1) {
+      ClientOps.set(var0, var1);
+   }
+
+   public static Entity preview(CrowdData.Emitter.MobWeight var0) {
+      return ClientOps.preview(var0);
+   }
+
+   public static boolean blockPick(Player var0, boolean var1) {
+      return ClientOps.blockPick(var0, var1);
+   }
+
+   static final class ClientOps {
+      public static void reset(CrowdData.Emitter var0) {
+         if (var0 != null) {
+            var0.appearance = "white";
+            if (var0.mobs != null) var0.mobs.clear();
+            if (var0.skins != null) var0.skins.clear();
+            var0.groundBlocks = null;
+            var0.groundMode = 0;
+            EditTool.selectMode = false;
+            EditTool.groundMode = false;
+            EditTool.pickTargetId = null;
+            MobMotion.dropGroup(var0.id);
+            CrowdData.save();
+         }
+      }
+      public static void set(CrowdData.Emitter var0, String var1) {
+         if (var0 != null) {
+            String var2 = "white".equalsIgnoreCase(var1) ? "white" : "entity";
+            if (!var2.equals(var0.appearance)) {
+               var0.appearance = var2;
+               if (AppearanceModes.isWhite(var0)) {
+                  EditTool.selectMode = false;
+                  EditTool.pickTargetId = null;
+               }
+               MobMotion.dropGroup(var0.id);
+               CrowdData.save();
+            }
+         }
+      }
+      public static Entity preview(CrowdData.Emitter.MobWeight var0) {
+         return var0 != null && !AppearanceModes.isDefault(var0) && net.minecraft.client.Minecraft.getInstance().level != null
+            ? MobMotion.instance("ui-preview", (var0.id + "|" + var0.nbt).hashCode(), var0.id, var0.nbt)
+            : null;
+      }
+      public static boolean blockPick(Player var0, boolean var1) {
+         if (!AppearanceModes.isWhite(EditTool.selected())) {
+            return false;
+         } else {
+            EditTool.selectMode = false;
+            EditTool.pickTargetId = null;
+            ToolHud.notify("白模模式：实体编辑已锁定");
+            return true;
+         }
+      }
    }
 }

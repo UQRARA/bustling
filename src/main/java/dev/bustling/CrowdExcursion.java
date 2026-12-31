@@ -1,34 +1,52 @@
 package dev.bustling;
 
-/** One temporary departure from the authored layout. Preserve the original road/branch cursor. */
 final class CrowdExcursion {
-    boolean active, returning;
-    double x, z;
-    long unseenSince = -1;
-    int observed = -1;
+   boolean active;
+   boolean returning;
+   double x;
+   double z;
+   long unseenSince = -1L;
+   int observed = -1;
+   int returnStuckTicks;
 
-    boolean start(double px, double pz) {
-        if (active && !returning) return false;
-        if (!active) { x = px; z = pz; }
-        active = true;
-        returning = false;
-        return true;
-    }
+   boolean start(double var1, double var3) {
+      if (this.active && !this.returning) {
+         return false;
+      } else {
+         if (!this.active) {
+            this.x = var1;
+            this.z = var3;
+         }
 
-    boolean back(CrowdData.Emitter layout, double px, double pz, double radius) {
-        return Math.hypot(px-x,pz-z) < .55 && PathBranches.insideTravelArea(layout,px,pz,radius);
-    }
+         this.active = true;
+         this.returning = false;
+         this.returnStuckTicks = 0;
+         return true;
+      }
+   }
 
-    boolean lost(int target, long now, boolean visible) {
-        if (target != observed || visible) unseenSince = -1;
-        observed = target;
-        if (!visible && unseenSince < 0) unseenSince = now;
-        return unseenSince >= 0 && now - unseenSince >= 60;
-    }
+   boolean back(CrowdData.Emitter var1, double var2, double var4, double var6) {
+      return PathBranches.inside(var1, var2, var4, var6)
+         || Math.hypot(var2 - this.x, var4 - this.z) < 0.55 && PathBranches.insideTravelArea(var1, var2, var4, var6);
+   }
 
-    void clear() {
-        active = returning = false;
-        unseenSince = -1;
-        observed = -1;
-    }
+   boolean lost(int var1, long var2, boolean var4) {
+      if (var1 != this.observed || var4) {
+         this.unseenSince = -1L;
+      }
+
+      this.observed = var1;
+      if (!var4 && this.unseenSince < 0L) {
+         this.unseenSince = var2;
+      }
+
+      return this.unseenSince >= 0L && var2 - this.unseenSince >= 60L;
+   }
+
+   void clear() {
+      this.active = this.returning = false;
+      this.unseenSince = -1L;
+      this.observed = -1;
+      this.returnStuckTicks = 0;
+   }
 }

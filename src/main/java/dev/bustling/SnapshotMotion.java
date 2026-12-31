@@ -1,43 +1,40 @@
 package dev.bustling;
 
-/** Playback clock for one actor. Other actors' delta packets must not restart this clock. */
 final class SnapshotMotion {
-    static final double GRACE = .15;
-    private double mean;
-    double vx, vz;
+   static final double GRACE = 0.15;
+   private double mean;
+   double vx;
+   double vz;
 
-    void reset() { mean = vx = vz = 0; }
+   void reset() {
+      this.mean = this.vx = this.vz = 0.0;
+   }
 
-    double update(double elapsed, double dx, double dz, double speed, double oldSpeed, double remaining) {
-        double distance = Math.hypot(dx, dz);
-        if (speed <= 0) {
-            reset();
-            return .05;
-        }
-        // Measure the interval in the same game clock that consumes the track. In particular
-        // a 400 ms arrival gap at /tick rate 10 represents only 200 ms of playback.
-        double observed = elapsed;
-        if (oldSpeed <= 0 || observed <= 0 || observed > .65) {
-            mean = 0;
-            observed = distance / speed;
-        }
-        observed = Java17.clamp(observed, .05, .6);
-        mean = mean == 0 ? observed : mean + .25 * (observed - mean);
+   double update(double var1, double var3, double var5, double var7, double var9, double var11) {
+      double var13 = Math.hypot(var3, var5);
+      if (var7 <= 0.0) {
+         this.reset();
+         return 0.05;
+      } else {
+         double var15 = var1;
+         if (var9 <= 0.0 || var1 <= 0.0 || var1 > 0.65) {
+            this.mean = 0.0;
+            var15 = var13 / var7;
+         }
 
-        // A packet arriving early still has part of the previous segment to play. A late
-        // packet may already have been partially predicted. Correct the lag gradually
-        // instead of covering either residual in exactly one packet interval.
-        double travel = remaining / speed;
-        double duration = Java17.clamp(travel + .2 * (mean - travel), mean * .55, mean * 1.8);
-        double velocity = distance < 1e-6 ? 0 : Math.min(speed, remaining / duration) / distance;
-        vx = dx * velocity;
-        vz = dz * velocity;
-        return duration;
-    }
+         var15 = Compat1201.clamp(var15, 0.05, 0.6);
+         this.mean = this.mean == 0.0 ? var15 : this.mean + 0.25 * (var15 - this.mean);
+         double var17 = var11 / var7;
+         double var19 = Compat1201.clamp(var17 + 0.2 * (this.mean - var17), this.mean * 0.55, this.mean * 1.8);
+         double var21 = var13 < 1.0E-6 ? 0.0 : Math.min(var7, var11 / var19) / var13;
+         this.vx = var3 * var21;
+         this.vz = var5 * var21;
+         return var19;
+      }
+   }
 
-    // Match the segment's terminal velocity, then brake to zero. No drift during prolonged packet loss.
-    static double predictionTime(double late) {
-        double t = Java17.clamp(late, 0, GRACE);
-        return t * (1 - .5 * t / GRACE);
-    }
+   static double predictionTime(double var0) {
+      double var2 = Compat1201.clamp(var0, 0.0, 0.15);
+      return var2 * (1.0 - 0.5 * var2 / 0.15);
+   }
 }

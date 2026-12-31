@@ -59,7 +59,10 @@ public final class DiffuserScreen extends UiScreen {
             DiffuserData.reset(e);
             if (ClientCrowdStore.supportsDevicePower() && Boolean.TRUE.equals(e.redstoneControlled)) {
                 e.redstoneControlled = false;
+                e.enabled = true;
+                e.redstonePower = 0;
             }
+            CrowdPresence.markInteractiveEdit();
             CrowdData.save();
         }
     }
@@ -68,24 +71,30 @@ public final class DiffuserScreen extends UiScreen {
         fields.clear();
         UiRect area = bodyRect;
         footerRect = area.bottomSlice(13);
-        area = area.trimBottom(13, 4);
+        area = area.trimBottom(13, UiMetrics.GAP_TIGHT);
         footerRule = area.bottomSlice(2);
-        area = area.trimBottom(2, 5);
+        area = area.trimBottom(2, UiMetrics.GAP_TIGHT);
+
+        // Clean full-width bottom bar for redstone control (auto-scales by signal strength 1..15, OFF when unpowered)
+        int redBarH = UiMetrics.ROW_H;
+        UiRect redBar = area.bottomSlice(redBarH);
+        area = area.trimBottom(redBarH, UiMetrics.GAP);
 
         UiRect[] cols = area.columns(2, UiMetrics.GAP);
         leftCard = cols[0];
         rightCard = cols[1];
 
-        UiRect leftInner = leftCard.inset(5, 5);
-        UiRect rightInner = rightCard.inset(5, 5);
-        int rowGap = leftInner.h() >= 96 ? 6 : 3;
-        leftRows = leftInner.rows(4, rowGap);
-        rightRows = rightInner.rows(4, rowGap);
-        valueWidth = Java17.clamp(leftInner.w() - 52, 46, 68);
+        UiRect leftInner = leftCard.inset(UiMetrics.PAD_COMPACT);
+        UiRect rightInner = rightCard.inset(UiMetrics.PAD_COMPACT);
+        int rowGap = leftInner.h() >= 76 ? UiMetrics.GAP : UiMetrics.GAP_TIGHT;
+        leftRows = leftInner.rows(3, rowGap);
+        rightRows = rightInner.rows(3, rowGap);
+        valueWidth = Compat1201.clamp(leftInner.w() - 52, 46, 68);
 
         addField(leftRows[0], DiffuserData.MIN_RADIUS, DiffuserData.MAX_RADIUS, 1, 1,
                 e -> e.diffuserRadius, (e, v) -> e.diffuserRadius = v, tr("device.radius_tip"));
-        addField(rightRows[0], 0, 200, 1, 0, e -> e.density, (e, v) -> e.density = (int) v, tr("device.density_tip"));
+        addField(rightRows[0], 0, 200, 1, 0,
+                DensityMath::effective, DensityMath::set, tr("device.density_tip")).fractional();
         addField(leftRows[1], 0, DiffuserData.MAX_TOTAL, 1, 0,
                 e -> e.diffuserLimit, (e, v) -> e.diffuserLimit = (int) v, tr("common.population_limit"));
         addField(rightRows[1], 0, 2, .1, 1, e -> e.stepHeight, (e, v) -> e.stepHeight = v, tr("common.step_tip"));
@@ -97,16 +106,16 @@ public final class DiffuserScreen extends UiScreen {
                 tr("common.editor"), UiIcons.MODE_WALK, UiButton.Style.BUTTON, this::openWalk).tip(tr("device.edit_tip"));
         addRenderableWidget(walk);
 
-        UiRect redRow = leftRows[3];
-        redstone = new UiButton(redRow.x(), redRow.y() + (redRow.h() - btnH) / 2, redRow.w(), btnH,
+        redstone = new UiButton(redBar.x(), redBar.y(), redBar.w(), redBar.h(),
                 tr("device.redstone"), UiIcons.WORLD_POWER, UiButton.Style.ROW, false, true, this::toggleRedstone)
-                .tip(tr("device.redstone_tip"));
+                .accent(accent).tip(tr("device.redstone_auto_tip"));
         addRenderableWidget(redstone);
+
         syncControls();
     }
 
-    private void addField(UiRect row, double min, double max, double step, int decimals,
-                          ToDoubleFunction<CrowdData.Emitter> get, ObjDoubleConsumer<CrowdData.Emitter> set, String tip) {
+    private UiValue addField(UiRect row, double min, double max, double step, int decimals,
+                             ToDoubleFunction<CrowdData.Emitter> get, ObjDoubleConsumer<CrowdData.Emitter> set, String tip) {
         int h = Math.min(UiMetrics.ROW_H, Math.max(13, row.h()));
         int y = row.y() + (row.h() - h) / 2;
         UiValue field = new UiValue(row.right() - valueWidth, y, valueWidth, h, min, max, step,
@@ -119,10 +128,12 @@ public final class DiffuserScreen extends UiScreen {
                     if (e == null || displayed != e) return;
                     set.accept(e, v);
                     DiffuserData.refresh(e);
+                    CrowdPresence.markInteractiveEdit();
                     CrowdData.save();
                 }, decimals, valueWidth < 58).tip(tip);
         fields.add(field);
         addRenderableWidget(field);
+        return field;
     }
 
     private void openWalk() {
@@ -138,7 +149,18 @@ public final class DiffuserScreen extends UiScreen {
     private void toggleRedstone() {
         CrowdData.Emitter e = emitter();
         if (e == null || !ClientCrowdStore.supportsDevicePower()) return;
-        e.redstoneControlled = !Boolean.TRUE.equals(e.redstoneControlled);
+        boolean next = !Boolean.TRUE.equals(e.redstoneControlled);
+        e.redstoneControlled = next;
+        e.redstoneTiered = null;
+        if (next) {
+            // Default OFF until powered; server immediately reads live signal strength
+            e.enabled = false;
+            e.redstonePower = 0;
+        } else {
+            e.enabled = true;
+            e.redstonePower = 0;
+        }
+        CrowdPresence.markInteractiveEdit();
         CrowdData.save();
     }
 
@@ -148,7 +170,8 @@ public final class DiffuserScreen extends UiScreen {
         displayed = e;
         for (UiValue field : fields) field.lock(e == null, tr("device.sync_wait"));
         walk.lock(e == null, tr("device.sync_wait"));
-        redstone.setSelected(e != null && Boolean.TRUE.equals(e.redstoneControlled));
+        boolean redOn = e != null && Boolean.TRUE.equals(e.redstoneControlled);
+        redstone.setSelected(redOn);
         redstone.lock(e == null || !ClientCrowdStore.supportsDevicePower(),
                 e == null ? tr("device.sync_wait") : tr("device.redstone_unavailable"));
     }
@@ -168,12 +191,17 @@ public final class DiffuserScreen extends UiScreen {
         int fy = footerRect.y() + (footerRect.h() - UiKit.FONT_H) / 2;
         int rightReserve = 0;
         if (displayed != null && Boolean.TRUE.equals(displayed.redstoneControlled)) {
-            String pwr = displayed.enabled ? tr("device.powered") : tr("device.await_power");
-            int badgeColor = UiStyle.orbit() ? (displayed.enabled ? 0x12695f : 0x9f431b)
-                    : (displayed.enabled ? 0x75f3a2 : 0xe8a962);
+            int p = Compat1201.clamp(displayed.redstonePower, 0, 15);
+            boolean on = displayed.enabled && p > 0;
+            String pwr = on
+                    ? tr("device.signal_tier", p, DiffuserData.signalPercent(p))
+                    : tr("device.await_power");
+            int badgeColor = UiStyle.orbit() ? (on ? 0x12695f : 0x9f431b)
+                    : (on ? 0x75f3a2 : 0xe8a962);
             rightReserve = UiKit.badge(gg, font, footerRect.right(), footerRect.y() + 1, pwr, badgeColor) + UiMetrics.GAP;
         }
-        String state = displayed == null ? tr("device.sync_wait") : tr("common.planned", displayed.enabled ? displayed.count : 0);
+        int planned = displayed == null ? 0 : DiffuserData.effectiveCount(displayed);
+        String state = displayed == null ? tr("device.sync_wait") : tr("common.planned", planned);
         UiKit.text(gg, UiKit.ellipsis(font, state, Math.max(0, footerRect.w() - rightReserve)),
                 footerRect.x(), fy, UiTheme.muted);
     }

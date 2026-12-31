@@ -39,7 +39,7 @@ public final class MobLibrary {
 
    public static EntityType<?> byId(String var0) {
       try {
-         return (EntityType<?>)BuiltInRegistries.ENTITY_TYPE.getOptional(new ResourceLocation(var0)).orElse(null);
+         return (EntityType<?>)BuiltInRegistries.ENTITY_TYPE.getOptional(Compat1201.parseRl(var0)).orElse(null);
       } catch (Exception var2) {
          return null;
       }

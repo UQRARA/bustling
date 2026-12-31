@@ -11,14 +11,18 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(StructureTemplate.class)
+@Mixin({StructureTemplate.class})
 abstract class StructureTemplatePlacementMixin {
-    @Inject(method = "placeInWorld", at = @At("RETURN"), require = 1)
-    private void bustling$placeLayouts(ServerLevelAccessor level, BlockPos origin, BlockPos reference,
-                                        StructurePlaceSettings settings, RandomSource random, int flags,
-                                        CallbackInfoReturnable<Boolean> callback) {
-        if (callback.getReturnValueZ()) {
-            CrowdStructureLayouts.templatePlaced((StructureTemplate)(Object)this, level, origin, settings);
-        }
-    }
+   @Inject(
+      method = {"placeInWorld"},
+      at = {@At("RETURN")},
+      require = 1
+   )
+   private void bustling$placeLayouts(
+      ServerLevelAccessor var1, BlockPos var2, BlockPos var3, StructurePlaceSettings var4, RandomSource var5, int var6, CallbackInfoReturnable<Boolean> var7
+   ) {
+      if (var7.getReturnValueZ()) {
+         CrowdStructureLayouts.templatePlaced((StructureTemplate)(Object)this, var1, var2, var4);
+      }
+   }
 }

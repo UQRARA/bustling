@@ -35,8 +35,6 @@ public final class DebugGive {
    }
 
    public static void onTick() {
-
-
       if (ENABLED && !done) {
          Minecraft var1 = Minecraft.getInstance();
          if (var1.player != null && var1.level != null) {

@@ -1,57 +1,82 @@
 package dev.bustling;
 
-/** Encoded custom payload including the UTF channel ID, before Minecraft framing/compression. */
+import io.netty.buffer.ByteBufUtil;
+
 final class CrowdWireSize {
-    private CrowdWireSize() {}
-    private static final int SYNC_CHANNEL = utfBytes(LayoutPayloads.CrowdComputeSync.TYPE.id().toString());
-    private static final int HIT_CHANNEL = utfBytes(LayoutPayloads.CrowdHitBroadcast.TYPE.id().toString());
-    private static final int FX_CHANNEL = utfBytes(LayoutPayloads.CrowdGunFxBroadcast.TYPE.id().toString());
-    static int varIntSize(int value) {
-        int v = value;
-        for (int i = 1; i < 5; i++) {
-            if ((v & ~0x7F) == 0) return i;
-            v >>>= 7;
-        }
-        return 5;
-    }
+   private static final int SYNC_CHANNEL = utfBytes(LayoutPayloads.CrowdComputeSync.TYPE.id().toString());
+   private static final int HIT_CHANNEL = utfBytes(LayoutPayloads.CrowdHitBroadcast.TYPE.id().toString());
+   private static final int FX_CHANNEL = utfBytes(LayoutPayloads.CrowdGunFxBroadcast.TYPE.id().toString());
 
-    private static int varLongSize(long value) {
-        long v = value;
-        for (int i = 1; i < 10; i++) {
-            if ((v & ~0x7FL) == 0L) return i;
-            v >>>= 7;
-        }
-        return 10;
-    }
+   private CrowdWireSize() {
+   }
 
-    private static int utfBytes(String s) {
-        int utfLen = io.netty.buffer.ByteBufUtil.utf8Bytes(s);
-        return varIntSize(utfLen) + utfLen;
-    }
+   static int varIntSize(int var0) {
+      int var1 = var0;
 
-    static int behaviorWireBytes(LayoutPayloads.BehaviorState state) {
-        return utfBytes(state.type().id().toString()) + 1 + utfBytes(state.rules());
-    }
+      for (int var2 = 1; var2 < 5; var2++) {
+         if ((var1 & -128) == 0) {
+            return var2;
+         }
 
-    static int syncPacketWireBytes(LayoutPayloads.CrowdComputeSync pkt) {
-        int size = SYNC_CHANNEL + utfBytes(pkt.dim()) + utfBytes(pkt.emitterId())
-                + varIntSize(pkt.totalCount()) + varLongSize(pkt.worldDay())
-                + varIntSize(pkt.actors().size()) + varIntSize(pkt.deaths().size());
-        size += 1 + CrowdSyncCodec.actorSectionBytes(pkt.actors());
-        for (LayoutPayloads.SyncDeath d : pkt.deaths()) {
-            size += varIntSize(d.index()) + 24;
-        }
-        return size;
-    }
+         var1 >>>= 7;
+      }
 
-    static int hitBroadcastWireBytes(LayoutPayloads.CrowdHitBroadcast b) {
-        return HIT_CHANNEL + utfBytes(b.dim()) + utfBytes(b.emitterId())
-                + varIntSize(b.actorIndex()) + varIntSize(b.attackerEntityId()) + varIntSize(b.partOrdinal())
-                + 12 + 2 + 36;
-    }
+      return 5;
+   }
 
-    static int gunFxBroadcastWireBytes(LayoutPayloads.CrowdGunFxBroadcast b) {
-        return FX_CHANNEL + utfBytes(b.dim()) + utfBytes(b.emitterId()) + varIntSize(b.actorIndex()) + 24 + 1 + 8 + 1;
-    }
+   private static int varLongSize(long var0) {
+      long var2 = var0;
 
+      for (int var4 = 1; var4 < 10; var4++) {
+         if ((var2 & -128L) == 0L) {
+            return var4;
+         }
+
+         var2 >>>= 7;
+      }
+
+      return 10;
+   }
+
+   private static int utfBytes(String var0) {
+      int var1 = ByteBufUtil.utf8Bytes(var0);
+      return varIntSize(var1) + var1;
+   }
+
+   static int behaviorWireBytes(LayoutPayloads.BehaviorState var0) {
+      return utfBytes(var0.type().id().toString()) + 1 + utfBytes(var0.rules());
+   }
+
+   static int syncPacketWireBytes(LayoutPayloads.CrowdComputeSync var0) {
+      int var1 = SYNC_CHANNEL
+         + utfBytes(var0.dim())
+         + utfBytes(var0.emitterId())
+         + varIntSize(var0.totalCount())
+         + varLongSize(var0.worldDay())
+         + varIntSize(var0.actors().size())
+         + varIntSize(var0.deaths().size());
+      var1 += 1 + CrowdSyncCodec.actorSectionBytes(var0.actors());
+
+      for (LayoutPayloads.SyncDeath var2 : var0.deaths()) {
+         var1 += varIntSize(var2.index()) + 24;
+      }
+
+      return var1;
+   }
+
+   static int hitBroadcastWireBytes(LayoutPayloads.CrowdHitBroadcast var0) {
+      return HIT_CHANNEL
+         + utfBytes(var0.dim())
+         + utfBytes(var0.emitterId())
+         + varIntSize(var0.actorIndex())
+         + varIntSize(var0.attackerEntityId())
+         + varIntSize(var0.partOrdinal())
+         + 12
+         + 2
+         + 36;
+   }
+
+   static int gunFxBroadcastWireBytes(LayoutPayloads.CrowdGunFxBroadcast var0) {
+      return FX_CHANNEL + utfBytes(var0.dim()) + utfBytes(var0.emitterId()) + varIntSize(var0.actorIndex()) + 24 + 1 + 8 + 1;
+   }
 }

@@ -6,7 +6,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 /** Read-only target for the crosshair preview. Committed selections belong to the edit panel. */
 public final class ToolAim {
@@ -24,6 +23,7 @@ public final class ToolAim {
     static void beginFrame() {
         preview = null;
         NodeTool.resetAim();
+        RenderPolicy.beginFrame();
     }
 
     static Preview current(Minecraft mc) {
@@ -37,6 +37,9 @@ public final class ToolAim {
             CrowdData.Emitter diffuser = targetsDiffuser
                     ? DiffuserClient.target(dimension, player.getEyePosition(), player.getViewVector(1), solid)
                     : null;
+            if (diffuser == null && deleting) {
+                diffuser = SoundDeviceClient.target(dimension, player.getEyePosition(), player.getViewVector(1), solid);
+            }
             Vec3 hit = deleting && diffuser != null ? solid : layoutRay(player, REACH);
             CrowdData.Emitter shape = diffuser == null ? shapeAt(dimension, hit, deleting) : null;
             preview = new Preview(hit, diffuser, shape);
@@ -44,8 +47,9 @@ public final class ToolAim {
         return preview;
     }
 
-    public static boolean previewEnabled(WorldRenderContext event) {
-                return (WorldSystem.enabled || holdingTool()) && RenderPolicy.allowToolRender();
+    public static boolean previewEnabled(net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext event) {
+        if (event == null) return false;
+        return (WorldSystem.enabled || holdingTool()) && RenderPolicy.allowToolRender();
     }
 
     public static boolean holdingTool() {
@@ -80,8 +84,13 @@ public final class ToolAim {
         if (player == null || mc.level == null || ToolConfig.mode == ToolConfig.Mode.NODES) return null;
         if (ToolConfig.mode == ToolConfig.Mode.DELETE) {
             Vec3 solid = ClientOnly.raycast(player, reach);
-            if (solid != null && DiffuserClient.target(mc.level.dimension().location().toString(),
-                    player.getEyePosition(), player.getViewVector(1), solid) != null) return solid;
+            if (solid != null) {
+                String dim = mc.level.dimension().location().toString();
+                if (DiffuserClient.target(dim, player.getEyePosition(), player.getViewVector(1), solid) != null
+                        || SoundDeviceClient.target(dim, player.getEyePosition(), player.getViewVector(1), solid) != null) {
+                    return solid;
+                }
+            }
         }
         Vec3 hit = layoutRay(player, reach);
         if (hit != null && ToolConfig.mode == ToolConfig.Mode.AREA && SablePlots.reserved(mc.level, hit.x, hit.z)) {
@@ -161,8 +170,8 @@ public final class ToolAim {
         CrowdData.Emitter closest = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         for (CrowdData.Emitter emitter : CrowdData.EMITTERS) {
-            if (!dimension.equals(emitter.dim) || DiffuserData.isDiffuser(emitter) || !LayoutFilter.shows(emitter)) continue;
-            if (InfoPoints.isPoint(emitter)) continue;
+            if (!dimension.equals(emitter.dim) || SoundDeviceData.isAnyDevice(emitter) || !LayoutFilter.shows(emitter)) continue;
+            if (InfoPoints.isPoint(emitter) || JurisdictionZones.isJurisdiction(emitter)) continue;
             if (emitter.subLevel != null ? !emitter.subLevel.equals(plot)
                     : plot != null && !SablePlots.validSpace(level, emitter, plot)) continue;
             if (!nearby && (!emitter.enabled || !CrowdBounds.inside(emitter, point.x, point.z, 0))) continue;

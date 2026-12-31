@@ -5,11 +5,11 @@ import com.google.gson.GsonBuilder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import net.fabricmc.loader.api.FabricLoader;
 
 public final class ToolConfig {
     public static Mode mode = Mode.AREA;
     public static int density = 10;
+    public static double densityExact = 10.0;
     public static double width = 3.0;
     public static double size = 1.875;
     public static double speed = 1.0;
@@ -26,11 +26,23 @@ public final class ToolConfig {
     public static int slowLevel = 0;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-    private ToolConfig() {
-    }
+    private ToolConfig() {}
 
     public static Path file() {
-        return FabricLoader.getInstance().getConfigDir().resolve("bustling-tool.json");
+        return LoaderBridge.configDir().resolve("bustling-tool.json");
+    }
+
+    public static double effectiveDensity() {
+        if (Double.isFinite(densityExact) && densityExact >= DensityMath.MIN_FRACTION && densityExact < 0.999) {
+            return DensityMath.normalize(densityExact, DensityMath.MIN_FRACTION, DensityMath.MAX_DENSITY);
+        }
+        return Compat1201.clamp(density, 1, 200);
+    }
+
+    public static void setDensity(double value) {
+        double normalized = DensityMath.normalize(value, DensityMath.MIN_FRACTION, DensityMath.MAX_DENSITY);
+        densityExact = normalized;
+        density = normalized < 0.999 ? 1 : Compat1201.clamp((int) Math.round(normalized), 1, 200);
     }
 
     public static void load() {
@@ -41,24 +53,28 @@ public final class ToolConfig {
                 return;
             }
             Root root = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), Root.class);
-            if (root == null) {
-                return;
+            if (root == null) return;
+            if (root.mode != null) mode = root.mode;
+            int loadedInt = (int) ToolConfig.clamp(root.count, 1.0, 200.0, 10.0);
+            if (root.densityExact != null && Double.isFinite(root.densityExact)
+                    && root.densityExact >= DensityMath.MIN_FRACTION && root.densityExact <= DensityMath.MAX_DENSITY) {
+                setDensity(root.densityExact);
+            } else {
+                setDensity(loadedInt);
             }
-            if (root.mode != null) {
-                mode = root.mode;
-            }
-            density = (int)ToolConfig.clamp(root.count, 1.0, 200.0, 10.0);
             width = ToolConfig.clamp(root.width, 1.0, 20.0, 3.0);
             pushEnabled = root.pushEnabled;
             pushRadius = ToolConfig.clamp(root.pushRadius, 3.0, 30.0, 6.0);
-            slowLevel = (int)ToolConfig.clamp(root.slowLevel, 0.0, 3.0, 0.0);
+            slowLevel = (int) ToolConfig.clamp(root.slowLevel, 0.0, 3.0, 0.0);
             size = ToolConfig.clamp(root.size, 0.5, 4.0, 1.875);
             speed = ToolConfig.clamp(root.speed, 0.1, 6.0, 1.0);
             if (root.speedMin != null && root.speedMax != null) {
                 speedMin = CrowdSpeed.bound(root.speedMin);
                 speedMax = Math.max(speedMin, CrowdSpeed.bound(root.speedMax));
                 speed = (speedMin + speedMax) * .5;
-            } else speedMin = speedMax = null;
+            } else {
+                speedMin = speedMax = null;
+            }
             spacing = ToolConfig.clamp(root.spacing, 0.2, 5.0, 0.9);
             ground = root.ground;
             laneCount = root.laneCount;
@@ -66,8 +82,7 @@ public final class ToolConfig {
             groundMax = root.groundMax;
             avoid = root.avoid;
             invertedArea = root.invertedArea;
-        }
-        catch (Exception exception) {
+        } catch (Exception exception) {
             Bustling.LOGGER.error("[Bustling] Could not load tool settings: {}", exception.toString());
         }
     }
@@ -79,6 +94,7 @@ public final class ToolConfig {
             Root root = new Root();
             root.mode = mode;
             root.count = density;
+            root.densityExact = effectiveDensity() < 0.999 ? effectiveDensity() : null;
             root.width = width;
             root.pushEnabled = pushEnabled;
             root.pushRadius = pushRadius;
@@ -95,8 +111,7 @@ public final class ToolConfig {
             root.avoid = avoid;
             root.invertedArea = invertedArea;
             Files.writeString(path, GSON.toJson(root), StandardCharsets.UTF_8);
-        }
-        catch (Exception exception) {
+        } catch (Exception exception) {
             Bustling.LOGGER.error("[Bustling] Could not save tool settings: {}", exception.toString());
         }
     }
@@ -108,6 +123,7 @@ public final class ToolConfig {
     public static final class Root {
         public Mode mode = Mode.AREA;
         public int count = 200;
+        public Double densityExact;
         public double size = 1.875;
         public double speed = 1.0;
         public Double speedMin, speedMax;
@@ -125,12 +141,26 @@ public final class ToolConfig {
     }
 
     static void readSpeed(CrowdData.Emitter row) {
+        if (row != null) {
+            setDensity(Math.max(DensityMath.MIN_FRACTION, DensityMath.effective(row)));
+        }
         speed = row.speed;
         speedMin = row.speedMin;
         speedMax = row.speedMax;
     }
 
+    /** Called by SelectionTool.applyToolSettings and EditTool.applyTo: applies both speed and exact density. */
     static void applySpeed(CrowdData.Emitter row) {
+        if (row != null && !NodeGeometry.inverted(row)) {
+            DensityMath.set(row, effectiveDensity());
+            row.applyDensity();
+        }
+        applySpeedOnly(row);
+    }
+
+    /** Applies only speed fields without touching density (used by ToolScreen speed inputs). */
+    static void applySpeedOnly(CrowdData.Emitter row) {
+        if (row == null) return;
         row.speed = speed;
         row.speedMin = speedMin;
         row.speedMax = speedMax;

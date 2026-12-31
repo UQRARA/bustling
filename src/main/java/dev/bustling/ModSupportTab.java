@@ -1,164 +1,185 @@
 package dev.bustling;
 
-import static dev.bustling.Texts.tr;
-
+import dev.bustling.UiScissor.Scope;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
-import net.fabricmc.loader.api.FabricLoader;
 
-/** Embedded compatibility cards. The host retains its toolbar and keyboard focus. */
 final class ModSupportTab {
-    private static final int COLS = 2;
-    private static final int CARD_H = 33, ROW_GAP = 5;
+   private static final int COLS = 2;
+   private int cardH;
+   private static final int ROW_GAP = 3;
+   static final List<ModSupportTab.ModEntry> COMPAT_MODS = List.of(
+      new ModSupportTab.ModEntry(NativeAnimLayer.COMPAT_ID, "anim_layer", 5, 8116367),
+      new ModSupportTab.ModEntry("yes_steve_model", "ysm", 5, 5170872),
+      new ModSupportTab.ModEntry("realisticcruelty", "realisticcruelty", 2, 14703965),
+      new ModSupportTab.ModEntry("customnpcs", "customnpcs", 24, 6862847),
+      new ModSupportTab.ModEntry("sable", "sable", 0, 8177896),
+      new ModSupportTab.ModEntry("create", "create", 41, 15122780),
+      new ModSupportTab.ModEntry("voxy", "voxy", 33, 9295484),
+      new ModSupportTab.ModEntry("xaeroworldmap", "xaeroworldmap", 43, 7328930)
+   );
+   private final UiScrollArea scrollArea = new UiScrollArea(19);
+   private UiRect summaryRect = UiRect.EMPTY;
+   private UiRect gridViewport = UiRect.EMPTY;
+   private ModSupportTab.ModEntry hovered;
 
-    record ModEntry(String modId, String key, int icon, int color) {}
+   private static boolean isInstalled(ModSupportTab.ModEntry var1) {
+      return NativeAnimLayer.COMPAT_ID.equals(var1.modId())
+         ? NativeAnimLayer.isAvailable()
+         : LoaderBridge.isModLoaded(var1.modId());
+   }
 
-    static final List<ModEntry> COMPAT_MODS = List.of(
-            new ModEntry("yes_steve_model", "ysm", UiIcons.APPEARANCE_SKIN, 0x4ee6b8),
-            new ModEntry("realisticcruelty", "realisticcruelty", UiIcons.MODE_DELETE, 0xe05d5d),
-            new ModEntry("customnpcs", "customnpcs", UiIcons.STAT_PEOPLE, 0x68b7ff),
-            new ModEntry("tacz", "tacz", UiIcons.EQUIPMENT, 0xf2a65a),
-            new ModEntry("sable", "sable", UiIcons.MODE_AREA, 0x7cc8e8),
-            new ModEntry("create", "create", UiIcons.WORLD_CPU, 0xe6c15c),
-            new ModEntry("voxy", "voxy", UiIcons.WORLD_ACTIVE, 0x8dd67c),
-            new ModEntry("xaeroworldmap", "xaeroworldmap", UiIcons.LAYERS, 0x6fd4a2)
-    );
+   static int loadedCount() {
+      int var0 = 0;
 
-    private final UiScrollArea scrollArea = new UiScrollArea(19);
-    private UiRect summaryRect = UiRect.EMPTY;
-    private UiRect gridViewport = UiRect.EMPTY;
-    private ModEntry hovered;
+      for (ModSupportTab.ModEntry var3 : COMPAT_MODS) {
+         if (isInstalled(var3) && active(var3.modId())) {
+            var0++;
+         }
+      }
 
-    static int loadedCount() {
-        int n = 0;
-        FabricLoader list = FabricLoader.getInstance();
-        for (ModEntry entry : COMPAT_MODS) {
-            if (list.isModLoaded(entry.modId()) && !WorldSystem.isCompatDisabled(entry.modId())) n++;
-        }
-        return n;
-    }
+      return var0;
+   }
 
-    void layout(UiRect area) {
-        summaryRect = area.topSlice(13);
-        gridViewport = area.trimTop(13, 4);
-        int rows = (COMPAT_MODS.size() + COLS - 1) / COLS;
-        int contentH = rows * CARD_H + Math.max(0, rows - 1) * ROW_GAP;
-        scrollArea.configure(gridViewport, contentH);
-    }
+   private static boolean active(String id){
+      return !WorldSystem.isCompatDisabled(id);
+   }
 
-    private UiRect cardRect(int index) {
-        UiRect content = scrollArea.contentRect();
-        UiRect[] cols = content.columns(COLS, UiMetrics.GAP);
-        int col = index % COLS;
-        int row = index / COLS;
-        int y = content.y() + row * (CARD_H + ROW_GAP) - scrollArea.scroll();
-        return UiRect.of(cols[col].x(), y, cols[col].w(), CARD_H);
-    }
+   void layout(UiRect area) {
+      int rows = (COMPAT_MODS.size()+COLS-1)/COLS;
+      summaryRect = area.topSlice(13);
+      gridViewport = area.trimTop(13, 4);
+      int gaps = (rows-1)*ROW_GAP;
+      cardH = Math.max(16, (gridViewport.h()-gaps)/rows);
+      scrollArea.configure(gridViewport, rows*cardH+gaps);
+   }
 
-    boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-        return scrollArea.mouseScrolled(mouseX, mouseY, scrollY);
-    }
+   private UiRect cardRect(int index) {
+      UiRect body = scrollArea.contentRect();
+      UiRect col = body.columns(COLS, 5)[index%COLS];
+      int y = body.y() + index/COLS*(cardH+ROW_GAP) - scrollArea.scroll();
+      return UiRect.of(col.x(), y, col.w(), cardH);
+   }
 
-    boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0 && gridViewport.contains(mouseX, mouseY)) {
-            FabricLoader modList = FabricLoader.getInstance();
-            for (int i = 0; i < COMPAT_MODS.size(); i++) {
-                ModEntry entry = COMPAT_MODS.get(i);
-                if (cardRect(i).contains(mouseX, mouseY)) {
-                    if (!modList.isModLoaded(entry.modId())) return true;
-                    boolean next = WorldSystem.toggleCompat(entry.modId());
-                    ToolSounds.step(next);
-                    if ("sable".equals(entry.modId()) && !next) SableObstacles.CLIENT.clear();
-                    if ("create".equals(entry.modId()) && !next) CreateObstacles.CLIENT.clear();
-                    if ("yes_steve_model".equals(entry.modId()) && !next) YsmClientModels.clearProxies();
-                    return true;
-                }
+   boolean mouseScrolled(double var1, double var3, double var5, double var7) {
+      return this.scrollArea.mouseScrolled(var1, var3, var7);
+   }
+
+   boolean mouseClicked(double var1, double var3, int var5) {
+      if (var5 == 0 && this.gridViewport.contains(var1, var3)) {
+         for (int var7 = 0; var7 < COMPAT_MODS.size(); var7++) {
+            ModSupportTab.ModEntry var8 = COMPAT_MODS.get(var7);
+            if (this.cardRect(var7).contains(var1, var3)) {
+               if (!isInstalled(var8)) {
+                  return true;
+               }
+
+               boolean var9 = WorldSystem.toggleCompat(var8.modId());
+               if (NativeAnimLayer.COMPAT_ID.equals(var8.modId())) {
+                  if (var9) {
+                     NativeAnimLayer.resetFailure();
+                  } else {
+                     NativeAnimLayer.clearProxies();
+                  }
+               }
+               ToolSounds.step(var9);
+               if ("sable".equals(var8.modId()) && !var9) {
+                  SableObstacles.CLIENT.clear();
+               }
+
+               if ("create".equals(var8.modId()) && !var9) {
+                  CreateObstacles.CLIENT.clear();
+               }
+
+               if ("yes_steve_model".equals(var8.modId()) && !var9) {
+                  YsmClientModels.clearProxies();
+               }
+
+               return true;
             }
-        }
-        return false;
-    }
+         }
+      }
 
-    void drawContent(GuiGraphics gg, int mouseX, int mouseY, int accent) {
-        hovered = null;
-        Font font = Minecraft.getInstance().font;
-        int activeCount = loadedCount();
-        String hoverHint = tr("world.support_hover_hint");
-        int hintW = font.width(hoverHint);
-        String summary = tr("world.support_summary", activeCount, COMPAT_MODS.size());
-        UiKit.text(gg, UiKit.ellipsis(font, summary, Math.max(0, summaryRect.w() - hintW - 8)),
-                summaryRect.x(), summaryRect.y() + 2, UiTheme.muted);
-        if (summaryRect.w() >= hintW + 40) {
-            UiKit.textRight(gg, hoverHint, summaryRect.right(), summaryRect.y() + 2, UiTheme.dim);
-        }
+      return false;
+   }
 
-        FabricLoader modList = FabricLoader.getInstance();
-        boolean inViewport = gridViewport.contains(mouseX, mouseY);
+   void drawContent(GuiGraphics g,int mx,int my,int accent) {
+      hovered = null;
+      Font font = Minecraft.getInstance().font;
+      String hint = Texts.tr("world.support_hover_hint");
+      String title = Texts.tr("world.support_summary", loadedCount(), COMPAT_MODS.size());
+      UiKit.text(g,UiKit.ellipsis(font,title,summaryRect.w()),summaryRect.x(),summaryRect.y()+2,UiTheme.muted);
+      if(font.width(hint)+font.width(title)+8<=summaryRect.w())
+         UiKit.textRight(g,hint,summaryRect.right(),summaryRect.y()+2,UiTheme.dim);
+      boolean inside = gridViewport.contains(mx,my);
+      try(Scope ignored = UiScissor.push(g,scrollArea.contentRect())) {
+         for(int i=0; i<COMPAT_MODS.size(); ++i) {
+            ModEntry mod = COMPAT_MODS.get(i);
+            UiRect row = cardRect(i);
+            if(row.bottom()<=gridViewport.y() || row.y()>=gridViewport.bottom()) continue;
+            boolean installed = isInstalled(mod);
+            boolean on = installed && active(mod.modId());
+            boolean hover = inside && row.contains(mx,my);
+            if(hover) hovered=mod;
+            int x=row.x(), y=row.y(), w=row.w(), h=row.h(), cy=y+h/2;
+            int color=on ? 0x79BD9E : installed ? 0xDEAC66 : UiTheme.dim;
+            int bg=UiTheme.mix(UiTheme.card,on ? color : UiTheme.field, on ? .15 : .28);
+            UiKit.fillA(g,x,y,w,h,bg,238);
+            UiKit.fillA(g,x+1,y,w-2,1,UiTheme.bevel,112);
+            UiKit.fillA(g,x+1,y+h-1,w-2,1,UiTheme.shade,172);
+            if(installed) UiKit.fillA(g,x+1,y+2,2,h-4,color,220);
+            if(hover) g.renderOutline(x,y,w,h,0xff000000|(installed?accent:UiTheme.muted));
+            String state=Texts.tr(on?"world.support_active":installed?"world.support_disabled":"world.support_missing");
+            int available=w-21-9-font.width(state);
+            String key="world.support."+mod.key();
+            String label=Texts.tr(key+".name");
+            if(font.width(label)>available) label=Texts.tr(key+".compact");
+            UiKit.icon(g,mod.icon(),x+6,cy-6,installed?color:UiTheme.dim);
+            UiKit.text(g,UiKit.ellipsis(font,label,available),x+21,cy-4,installed?UiTheme.text:UiTheme.muted);
+            UiKit.textRight(g,state,row.right()-5,cy-4,installed?UiTheme.mix(color,UiTheme.text,.25):UiTheme.dim);
+         }
+      }
+      scrollArea.drawChrome(g,accent);
+   }
 
-        try (var clip = UiScissor.push(gg, scrollArea.contentRect())) {
-            for (int i = 0; i < COMPAT_MODS.size(); i++) {
-                ModEntry entry = COMPAT_MODS.get(i);
-                UiRect card = cardRect(i);
-                if (card.bottom() <= gridViewport.y() || card.y() >= gridViewport.bottom()) continue;
+   void drawOverlay(GuiGraphics var1, int var2, int var3) {
+      if (this.hovered != null) {
+         boolean var4 = isInstalled(this.hovered);
+         boolean var5 = var4 && active(this.hovered.modId());
+         String var6 = var5 ? "world.support_active" : (var4 ? "world.support_disabled" : "world.support_missing");
+         int var7 = var5 ? 0xFF000000 | this.hovered.color() : (var4 ? -1529502 : UiTheme.dim);
+         String var8 = Texts.tr("world.support." + this.hovered.key() + ".name") + " · " + Texts.tr(var6);
+         String var9 = Texts.tr("world.support." + this.hovered.key() + ".desc");
+         Font var10 = Minecraft.getInstance().font;
+         var var11 = new ArrayList<net.minecraft.util.FormattedCharSequence>();
+         int c1 = !var4 && UiStyle.orbit() ? 13226459 : var7;
+         var11.add(Component.literal(var8).withStyle(s -> s.withColor(c1)).getVisualOrderText());
+         if (NativeAnimLayer.COMPAT_ID.equals(hovered.modId())) {
+            String stats = NativeAnimLayer.isAvailable()
+               ? NativeAnimLayer.detectedSummary()
+               : "EMF · ETF · 3D Skin Layers · Punchy Moves";
+            var11.add(Component.literal(stats).withStyle(s -> s.withColor(UiTheme.muted)).getVisualOrderText());
+         }
+         int c2 = UiStyle.orbit() ? 15987694 : UiTheme.text;
+         var11.addAll(var10.split(Component.literal(var9).withStyle(s -> s.withColor(c2)), 196));
+         if (var4) {
+            int c3 = UiStyle.orbit() ? 12175564 : UiTheme.muted;
+            var11.add(
+               Component.literal(Texts.tr(var5 ? "world.support_click_disable" : "world.support_click_enable"))
+                  .withStyle(s -> s.withColor(c3))
+                  .getVisualOrderText()
+            );
+         }
 
-                int cx = card.x(), cy = card.y(), cardW = card.w();
-                boolean installed = modList.isModLoaded(entry.modId());
-                boolean enabled = installed && !WorldSystem.isCompatDisabled(entry.modId());
-                boolean over = inViewport && card.contains(mouseX, mouseY);
-                if (over) hovered = entry;
+         var1.flush();
+         var1.renderTooltip(var10, var11, var2, var3);
+      }
+   }
 
-                int cardFill = enabled ? entry.color() : (installed ? 0x6f7f91 : UiTheme.card);
-                int fillAlpha = enabled ? (over ? 58 : 36) : (installed ? (over ? 55 : 28) : (over ? 50 : 28));
-                UiKit.fillA(gg, cx, cy, cardW, CARD_H, UiTheme.card, 185);
-                UiKit.fillA(gg, cx, cy, cardW, CARD_H, cardFill, fillAlpha);
-                int borderColor = enabled ? (0xff000000 | entry.color())
-                        : (installed ? (over ? 0xff9fb0c2 : 0xff5a6a7c) : (over ? 0xff556476 : 0xff2f3c4b));
-                gg.renderOutline(cx, cy, cardW, CARD_H, borderColor);
-                if (enabled) {
-                    UiKit.fillA(gg, cx + 1, cy + 1, 2, CARD_H - 2, entry.color(), 230);
-                } else if (installed) {
-                    UiKit.fillA(gg, cx + 1, cy + 1, 2, CARD_H - 2, 0xe8a962, 160);
-                }
-
-                int iconColor = enabled ? entry.color() : (installed ? 0x9aa8b6 : UiTheme.dim);
-                UiKit.icon(gg, entry.icon(), cx + 7, cy + (CARD_H - 12) / 2, iconColor);
-
-                String name = tr("world.support." + entry.key() + ".name");
-                String badge = tr(enabled ? "world.support_active" : (installed ? "world.support_disabled" : "world.support_missing"));
-                int badgeColor = enabled ? entry.color() : (installed ? 0xe8a962 : UiTheme.dim);
-                int badgeW = font.width(badge);
-                int nameMaxW = Math.max(16, cardW - 30 - badgeW - 6);
-                UiKit.text(gg, UiKit.ellipsis(font, name, nameMaxW), cx + 23, cy + 7, installed ? UiTheme.text : UiTheme.dim);
-                UiKit.textRight(gg, badge, cx + cardW - 6, cy + 7, badgeColor);
-
-                String shortDesc = UiKit.ellipsis(font, tr("world.support." + entry.key() + ".desc"), Math.max(0, cardW - 30));
-                UiKit.text(gg, shortDesc, cx + 23, cy + 19, enabled ? UiTheme.muted : UiTheme.dim);
-            }
-        }
-        scrollArea.drawChrome(gg, accent);
-    }
-
-    void drawOverlay(GuiGraphics gg, int mouseX, int mouseY) {
-        if (hovered == null) return;
-        boolean installed = FabricLoader.getInstance().isModLoaded(hovered.modId());
-        boolean enabled = installed && !WorldSystem.isCompatDisabled(hovered.modId());
-        String stateKey = enabled ? "world.support_active" : (installed ? "world.support_disabled" : "world.support_missing");
-        int headerColor = enabled ? (0xff000000 | hovered.color()) : (installed ? 0xffe8a962 : UiTheme.dim);
-        String header = tr("world.support." + hovered.key() + ".name") + " · " + tr(stateKey);
-        String desc = tr("world.support." + hovered.key() + ".desc");
-        Font font = Minecraft.getInstance().font;
-        List<FormattedCharSequence> lines = new ArrayList<>();
-        lines.add(Component.literal(header).withStyle(st -> st.withColor(!installed && UiStyle.orbit() ? 0xc9d1db : headerColor)).getVisualOrderText());
-        lines.addAll(font.split(Component.literal(desc).withStyle(st -> st.withColor(UiStyle.orbit() ? 0xf3f3ee : UiTheme.text)), 196));
-        if (installed) {
-            lines.add(Component.literal(tr(enabled ? "world.support_click_disable" : "world.support_click_enable"))
-                    .withStyle(st -> st.withColor(UiStyle.orbit() ? 0xb9c8cc : UiTheme.muted)).getVisualOrderText());
-        }
-        gg.flush();
-        gg.renderTooltip(font, lines, mouseX, mouseY);
-    }
+   record ModEntry(String modId, String key, int icon, int color) {
+   }
 }

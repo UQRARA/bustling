@@ -5,104 +5,136 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** Resolves the block that actually supports a crowd body, including partial collision shapes. */
 final class CrowdGround {
-    private static final double EPSILON = 1e-5;
-    private record BlockSurface(String id, List<AABB> shapes, boolean movable) {}
-    private static final class Cache {
-        final Map<Long, BlockSurface> blocks = new HashMap<>();
-        Level level;
-        long tick = Long.MIN_VALUE;
-    }
-    private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
-    private static final BlockSurface EMPTY = new BlockSurface("", List.of(), false);
-    private static final String WATER = "minecraft:water";
+   private static final double EPSILON = 1.0E-5;
+   private static final ThreadLocal<CrowdGround.Cache> CACHE = ThreadLocal.withInitial(() -> new CrowdGround.Cache());
+   private static final CrowdGround.BlockSurface EMPTY = new CrowdGround.BlockSurface("", List.of(), false);
+   private static final String WATER = "minecraft:water";
 
-    private CrowdGround() {}
+   private CrowdGround() {
+   }
 
-    static void clear() {
-        Cache c = CACHE.get();
-        c.blocks.clear();
-        c.level = null;
-        c.tick = Long.MIN_VALUE;
-    }
+   static void clear() {
+      CrowdGround.Cache var0 = CACHE.get();
+      var0.blocks.clear();
+      var0.level = null;
+      var0.tick = Long.MIN_VALUE;
+   }
 
-    private static BlockSurface block(Level world, BlockPos pos) {
-        Cache c = CACHE.get();
-        long tick = world.getGameTime();
-        if (c.level != world || c.tick != tick) {
-            c.blocks.clear();
-            c.level = world;
-            c.tick = tick;
-        }
-        return c.blocks.computeIfAbsent(pos.asLong(), ignored -> {
-            if (!world.hasChunkAt(pos)) return EMPTY;
-            var state = world.getBlockState(pos);
-            if (state.isAir()) return EMPTY;
-            var shape = state.getCollisionShape(world, pos);
-            var boxes = shape.isEmpty() ? List.<AABB>of()
-                    : shape.move(pos.getX(), pos.getY(), pos.getZ()).toAabbs();
-            return new BlockSurface(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(), boxes, CrowdDoors.isHandOpenable(state));
-        });
-    }
+   private static CrowdGround.BlockSurface block(Level var0, BlockPos var1) {
+      CrowdGround.Cache var2 = CACHE.get();
+      long var3 = var0.getGameTime();
+      if (var2.level != var0 || var2.tick != var3) {
+         var2.blocks.clear();
+         var2.level = var0;
+         var2.tick = var3;
+      }
 
-    static boolean allowed(Level world, Set<String> filter, boolean exclude,
-                           double x, double y, double z, double radius, boolean swimming) {
-        if (filter == null || filter.isEmpty()) return true;
-        if (swimming) return filter.contains(WATER) != exclude;
-        int top = Mth.floor(y - EPSILON);
-        double nearest = Double.POSITIVE_INFINITY;
-        boolean matched = false;
-        var pos = new BlockPos.MutableBlockPos();
-        for (int ix = Mth.floor(x - radius); ix <= Mth.floor(x + radius); ix++) {
-            for (int iz = Mth.floor(z - radius); iz <= Mth.floor(z + radius); iz++) {
-                for (int iy = top; iy >= top - 1; iy--) {
-                    var block = block(world, pos.set(ix, iy, iz));
-                    for (var shape : block.shapes) {
-                        if (Math.abs(shape.maxY - y) > .026 || shape.minX >= x + radius || shape.maxX <= x - radius
-                                || shape.minZ >= z + radius || shape.maxZ <= z - radius) continue;
-                        double dx = Math.max(0, Math.max(shape.minX - x, x - shape.maxX));
-                        double dz = Math.max(0, Math.max(shape.minZ - z, z - shape.maxZ));
-                        double distance = dx * dx + dz * dz;
-                        if (distance > nearest + EPSILON) continue;
-                        if (distance < nearest - EPSILON) matched = false;
-                        nearest = Math.min(nearest, distance);
-                        matched |= filter.contains(block.id);
-                    }
-                }
+      return var2.blocks.computeIfAbsent(var1.asLong(), var2x -> {
+         if (!var0.hasChunkAt(var1)) {
+            return EMPTY;
+         } else {
+            BlockState var3x = var0.getBlockState(var1);
+            if (var3x.isAir()) {
+               return EMPTY;
+            } else {
+               VoxelShape var4 = var3x.getCollisionShape(var0, var1);
+               List var5 = var4.isEmpty() ? List.of() : var4.move(var1.getX(), var1.getY(), var1.getZ()).toAabbs();
+               return new CrowdGround.BlockSurface(BuiltInRegistries.BLOCK.getKey(var3x.getBlock()).toString(), var5, CrowdDoors.isHandOpenable(var3x));
             }
-        }
-        return Double.isFinite(nearest) && matched != exclude;
-    }
+         }
+      });
+   }
 
-    static void invalidate(BlockPos base) {
-        var blocks = CACHE.get().blocks;
-        blocks.remove(base.asLong());
-        blocks.remove(base.above().asLong());
-    }
+   static boolean allowed(Level var0, Set<String> var1, boolean var2, double var3, double var5, double var7, double var9, boolean var11) {
+      if (var1 != null && !var1.isEmpty()) {
+         if (var11) {
+            return var1.contains("minecraft:water") ^ var2;
+         } else {
+            int var12 = Mth.floor(var5 - 1.0E-5);
+            double var13 = Double.POSITIVE_INFINITY;
+            boolean var15 = false;
+            MutableBlockPos var16 = new MutableBlockPos();
 
-    // Only fixed terrain can retire a filtered actor. Doors still block movement sweeps.
-    static boolean occupied(Level world, AABB body) {
-        var pos = new BlockPos.MutableBlockPos();
-        if (!world.hasChunkAt(BlockPos.containing(body.getCenter()))) return false;
-        // One block below also covers taller collision shapes such as fences and walls.
-        for (int y = Mth.floor(body.minY) - 1; y <= Mth.floor(body.maxY); y++) {
-            for (int x = Mth.floor(body.minX); x <= Mth.floor(body.maxX); x++) {
-                for (int z = Mth.floor(body.minZ); z <= Mth.floor(body.maxZ); z++) {
-                    var block = block(world, pos.set(x, y, z));
-                    if (block.movable) continue;
-                    for (var shape : block.shapes) {
-                        if (shape.intersects(body)) return true;
-                    }
-                }
+            for (int var17 = Mth.floor(var3 - var9); var17 <= Mth.floor(var3 + var9); var17++) {
+               for (int var18 = Mth.floor(var7 - var9); var18 <= Mth.floor(var7 + var9); var18++) {
+                  for (int var19 = var12; var19 >= var12 - 1; var19--) {
+                     CrowdGround.BlockSurface var20 = block(var0, var16.set(var17, var19, var18));
+
+                     for (AABB var21 : var20.shapes) {
+                        if (!(Math.abs(var21.maxY - var5) > 0.026)
+                           && !(var21.minX >= var3 + var9)
+                           && !(var21.maxX <= var3 - var9)
+                           && !(var21.minZ >= var7 + var9)
+                           && !(var21.maxZ <= var7 - var9)) {
+                           double var23 = Math.max(0.0, Math.max(var21.minX - var3, var3 - var21.maxX));
+                           double var25 = Math.max(0.0, Math.max(var21.minZ - var7, var7 - var21.maxZ));
+                           double var27 = var23 * var23 + var25 * var25;
+                           if (!(var27 > var13 + 1.0E-5)) {
+                              if (var27 < var13 - 1.0E-5) {
+                                 var15 = false;
+                              }
+
+                              var13 = Math.min(var13, var27);
+                              var15 |= var1.contains(var20.id);
+                           }
+                        }
+                     }
+                  }
+               }
             }
-        }
-        return false;
-    }
+
+            return Double.isFinite(var13) && var15 != var2;
+         }
+      } else {
+         return true;
+      }
+   }
+
+   static void invalidate(BlockPos var0) {
+      Map var1 = CACHE.get().blocks;
+      var1.remove(var0.asLong());
+      var1.remove(var0.above().asLong());
+   }
+
+   static boolean occupied(Level var0, AABB var1) {
+      MutableBlockPos var2 = new MutableBlockPos();
+      if (!var0.hasChunkAt(BlockPos.containing(var1.getCenter()))) {
+         return false;
+      } else {
+         for (int var3 = Mth.floor(var1.minY) - 1; var3 <= Mth.floor(var1.maxY); var3++) {
+            for (int var4 = Mth.floor(var1.minX); var4 <= Mth.floor(var1.maxX); var4++) {
+               for (int var5 = Mth.floor(var1.minZ); var5 <= Mth.floor(var1.maxZ); var5++) {
+                  CrowdGround.BlockSurface var6 = block(var0, var2.set(var4, var3, var5));
+                  if (!var6.movable) {
+                     for (AABB var7 : var6.shapes) {
+                        if (var7.intersects(var1)) {
+                           return true;
+                        }
+                     }
+                  }
+               }
+            }
+         }
+
+         return false;
+      }
+   }
+
+   private record BlockSurface(String id, List<AABB> shapes, boolean movable) {
+   }
+
+   private static final class Cache {
+      final Map<Long, CrowdGround.BlockSurface> blocks = new HashMap<>();
+      Level level;
+      long tick = Long.MIN_VALUE;
+   }
 }

@@ -17,17 +17,14 @@ public final class ToolNames {
         ItemStack stack = mc.player.getMainHandItem();
         ItemStack item = stack;
         if (!(ToolItems.isRegion(item) || ToolItems.isObject(item) || ToolItems.isCopy(item))) return;
-        Component custom = stack.hasCustomHoverName() ? stack.getHoverName() : null;
-        if (custom == null || custom.getContents() instanceof TranslatableContents translated
-                && translated.getKey().startsWith("item.bustling.")) return;
-        String name = custom.getString();
+        if (!stack.hasCustomHoverName()) return;
+        String name = stack.getHoverName().getString();
         if ((ToolItems.isRegion(item) && ("路径工具".equals(name) || "路径设置器".equals(name)))
                 || (ToolItems.isObject(item) && ("人群编辑器".equals(name) || "散步编辑器".equals(name)))
                 || (ToolItems.isCopy(item) && ("复制工具".equals(name) || "复制魔杖".equals(name)))) {
             stack.resetHoverName();
         }
     }
-
 
     private static final int SUMMARY_COLOR = 0xC9974C;
     private static final int HIGHLIGHT_COLOR = 0xF1DD79;
@@ -36,9 +33,11 @@ public final class ToolNames {
         ToolItems.Kind kind = ToolItems.kind(item);
         if (kind == null) return;
 
-        if (kind == ToolItems.Kind.DEVICE) {
+        String hintPrefix = (kind == ToolItems.Kind.DEVICE || kind == ToolItems.Kind.SOUND_DEVICE)
+                ? "block.minecraft.spawner.desc" : null;
+        if (hintPrefix != null) {
             for (int i = lines.size() - 1; i > 0; i--) {
-                if (!spawnerHint(lines.get(i))) continue;
+                if (!carrierHint(lines.get(i), hintPrefix)) continue;
                 lines.remove(i);
                 if (i > 1 && lines.get(i - 1).getString().isBlank()) lines.remove(--i);
             }
@@ -66,9 +65,11 @@ public final class ToolNames {
             case REGION -> new String[]{"switch", "left", "right", "undo", "nodes"};
             case OBJECT -> new String[]{"right", "pick"};
             case COPY -> new String[]{"left", "right", "undo"};
-            case SETTINGS -> new String[]{"right"};
+            case SETTINGS -> new String[]{"left", "right"};
             case DEVICE -> new String[]{"place", "right"};
-            case POINT -> new String[]{"left", "right"};
+            case SOUND_DEVICE -> new String[]{"place", "right"};
+            case POINT -> new String[]{"switch", "left", "right", "point_move", "point_yaw"};
+            case DISTRICT -> new String[]{"switch", "left", "right", "undo"};
         };
         for (String action : actions) {
             lines.add(index++, Component.translatable("tooltip.bustling.action." + action).withStyle(ChatFormatting.GRAY));
@@ -80,25 +81,26 @@ public final class ToolNames {
         String localized = Component.translatable(key).getString();
         String[] segments = localized.split("_", -1);
         if (segments.length % 2 == 0) {
-            return Component.literal(localized).withStyle(style -> style.withColor(SUMMARY_COLOR));
+            return Component.literal(localized).withStyle(s -> s.withColor(SUMMARY_COLOR));
         }
         MutableComponent description = Component.empty();
         for (int i = 0; i < segments.length; i++) {
             if (!segments[i].isEmpty()) {
-                int color = i % 2 == 0 ? SUMMARY_COLOR : HIGHLIGHT_COLOR;
-                description.append(Component.literal(segments[i]).withStyle(style -> style.withColor(color)));
+                int segCol = i % 2 == 0 ? SUMMARY_COLOR : HIGHLIGHT_COLOR;
+                description.append(Component.literal(segments[i]).withStyle(s -> s.withColor(segCol)));
             }
         }
         return description;
     }
 
-    private static boolean spawnerHint(Component component) {
+    private static boolean carrierHint(Component component, String keyPrefix) {
         return component.getContents() instanceof TranslatableContents translation
-                && translation.getKey().startsWith("block.minecraft.spawner.desc")
-                || component.getSiblings().stream().anyMatch(ToolNames::spawnerHint);
+                && translation.getKey().startsWith(keyPrefix)
+                || component.getSiblings().stream().anyMatch(sibling -> carrierHint(sibling, keyPrefix));
     }
 
     private static int titleColor(ToolItems.Kind kind) {
+        if (kind == null) return 0xFFFFFFFF;
         return switch (kind) {
             case REGION -> switch (ToolConfig.mode) {
                 case AREA -> 0x83CDE2;
@@ -110,7 +112,9 @@ public final class ToolNames {
             case COPY -> 0xE3B681;
             case SETTINGS -> 0x98BBE5;
             case DEVICE -> 0xD49CF1;
+            case SOUND_DEVICE -> 0x45D6C8;
             case POINT -> 0x8BD8A5;
+            case DISTRICT -> DistrictTool.accentColor();
         };
     }
 }

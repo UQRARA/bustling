@@ -11,7 +11,6 @@ import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
-import net.fabricmc.loader.api.FabricLoader;
 
 public final class SkinLibrary {
    private static final List<SkinLibrary.Skin> SKINS = new ArrayList<>();
@@ -61,7 +60,7 @@ public final class SkinLibrary {
          counter = 0;
          addBuiltin(var0, "steve", false);
          addBuiltin(var0, "alex", true);
-         Path var1 = FabricLoader.getInstance().getConfigDir().resolve("bustling").resolve("skins");
+         Path var1 = LoaderBridge.configDir().resolve("bustling").resolve("skins");
 
          try {
             Files.createDirectories(var1);
@@ -90,8 +89,8 @@ public final class SkinLibrary {
 
    private static void addBuiltin(Minecraft var0, String var1, boolean var2) {
       ResourceLocation var3 = var2
-         ? new ResourceLocation("textures/entity/player/slim/alex.png")
-         : new ResourceLocation("textures/entity/player/wide/steve.png");
+         ? Compat1201.mcRl("textures/entity/player/slim/alex.png")
+         : Compat1201.mcRl("textures/entity/player/wide/steve.png");
       SKINS.add(new SkinLibrary.Skin(var1, var3, var2));
    }
 
@@ -99,7 +98,7 @@ public final class SkinLibrary {
       NativeImage var4 = NativeImage.read(var1);
       DynamicTexture var5 = new DynamicTexture(var4);
       String var6 = var2.toLowerCase().replaceAll("[^a-z0-9_.-]", "_");
-      ResourceLocation var7 = new ResourceLocation("bustling", "skins/" + counter++ + "_" + var6);
+      ResourceLocation var7 = Compat1201.rl("bustling", "skins/" + counter++ + "_" + var6);
       var0.getTextureManager().register(var7, var5);
       var5.upload();
       SKINS.add(new SkinLibrary.Skin(var6, var7, var3));

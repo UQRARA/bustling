@@ -1,22 +1,36 @@
 package dev.bustling;
 
 import net.minecraft.network.FriendlyByteBuf;
-import dev.bustling.FabricPackets.Codec;
-import dev.bustling.FabricPackets.Type;
-import dev.bustling.FabricPackets.Payload;
-import net.minecraft.resources.ResourceLocation;
-import dev.bustling.FabricPackets.Registrar;
 
-public record DiffuserPowerPayload(String deviceId, boolean powered) implements Payload {
-    public static final Type<DiffuserPowerPayload> TYPE = new Type<>(DiffuserPowerPayload.class, new ResourceLocation("bustling", "diffuser_power"));
-    public static final Codec<FriendlyByteBuf, DiffuserPowerPayload> CODEC = Codec.of(
-            (buffer, packet) -> { buffer.writeUtf(packet.deviceId()); buffer.writeBoolean(packet.powered()); },
-            buffer -> new DiffuserPowerPayload(buffer.readUtf(), buffer.readBoolean()));
-
-    public static void register(Registrar event) {
-        event.playToClient(TYPE, CODEC, (payload, context) ->
-                context.enqueueWork(() -> ClientCrowdStore.applyDevicePower(payload.deviceId(), payload.powered())));
+public record DiffuserPowerPayload(String deviceId, boolean powered, int power) implements FabricPackets.Payload {
+    public DiffuserPowerPayload(String deviceId, boolean powered) {
+        this(deviceId, powered, powered ? 15 : 0);
     }
 
-    @Override public Type<DiffuserPowerPayload> type() { return TYPE; }
+    public static final FabricPackets.Type<DiffuserPowerPayload> TYPE = new FabricPackets.Type<>(
+            DiffuserPowerPayload.class, Compat1201.rl("bustling", "diffuser_power"));
+
+    public static final FabricPackets.Codec<FriendlyByteBuf, DiffuserPowerPayload> CODEC = FabricPackets.Codec.of(
+            (buffer, packet) -> {
+                buffer.writeUtf(packet.deviceId());
+                buffer.writeBoolean(packet.powered());
+                buffer.writeVarInt(Compat1201.clamp(packet.power(), 0, 15));
+            },
+            buffer -> {
+                String id = buffer.readUtf();
+                boolean powered = buffer.readBoolean();
+                int power = buffer.isReadable() ? Compat1201.clamp(buffer.readVarInt(), 0, 15) : (powered ? 15 : 0);
+                return new DiffuserPowerPayload(id, powered, power);
+            });
+
+    public static void register(FabricPackets.Registrar registrar) {
+        registrar.playToClient(TYPE, CODEC, (payload, context) ->
+                context.enqueueWork(() -> ClientCrowdStore.applyDevicePower(
+                        payload.deviceId(), payload.powered(), payload.power())));
+    }
+
+    @Override
+    public FabricPackets.Type<DiffuserPowerPayload> type() {
+        return TYPE;
+    }
 }

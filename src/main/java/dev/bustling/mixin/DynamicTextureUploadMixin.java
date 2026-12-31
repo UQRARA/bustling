@@ -10,10 +10,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(DynamicTexture.class)
 public abstract class DynamicTextureUploadMixin {
-    @Shadow private NativeImage pixels;
+    @Shadow
+    private NativeImage pixels;
 
     @Inject(method = "upload()V", at = @At("HEAD"), cancellable = true)
     private void bustling$skipDisposedUpload(CallbackInfo callback) {
-        if (this.pixels == null) callback.cancel();
+        if (this.pixels == null) {
+            callback.cancel();
+        }
     }
 }

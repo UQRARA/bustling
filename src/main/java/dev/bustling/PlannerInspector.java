@@ -10,7 +10,8 @@ import net.minecraft.client.gui.GuiGraphics;
 
 final class PlannerInspector {
     private record Field(String label, UiValue value, int y, boolean stripOnly) {}
-    private static final int FIRST_ROW = 20;
+    private static final int ROW_PITCH = UiMetrics.ROW_H_COMPACT + UiMetrics.GAP_TIGHT; // 20px unified pitch
+    private static final int FIRST_ROW = ROW_PITCH;
 
     private final MapPlannerScreen screen;
     private final List<Field> fields = new ArrayList<>();
@@ -25,39 +26,40 @@ final class PlannerInspector {
         this.x = x;
         this.y = y;
         this.width = width;
-        int half = (width - 4) / 2;
+        int half = (width - UiMetrics.GAP_TIGHT) / 2;
         geometry = screen.button(x, y, half, tr("planner.layout_tab"), UiIcons.MODE_AREA, () -> page(false))
                 .tip(tr("common.region_editor"));
-        objects = screen.button(x + half + 4, y, width - half - 4, tr("planner.objects_tab"), UiIcons.MODE_WALK, () -> page(true))
+        objects = screen.button(x + half + UiMetrics.GAP_TIGHT, y, width - half - UiMetrics.GAP_TIGHT, tr("planner.objects_tab"), UiIcons.MODE_WALK, () -> page(true))
                 .tip(tr("common.editor"));
-        int row = y + 55;
+        int row = y + 54;
         device = screen.button(x, y + FIRST_ROW, width, tr("common.device"), UiIcons.DIFFUSER, screen::openDeviceSettings);
-        invertedBtn = screen.toggleButton(x, y + 166, width, tr("common.area_inverted"), UiIcons.MODE_AREA, this::toggleInverted)
+        invertedBtn = screen.toggleButton(x, row + ROW_PITCH * 6, width, tr("common.area_inverted"), UiIcons.MODE_AREA, this::toggleInverted)
                 .tip(tr("tool.inverted_tip"));
         appearance = screen.button(x, y + FIRST_ROW, width, tr("edit.white"), UiIcons.APPEARANCE_SKIN, this::toggleAppearance);
-        entities = screen.button(x, y + 62, width, tr("planner.entity_settings"), UiIcons.MODE_WALK, screen::openObjectSettings);
-        ground = screen.button(x, y + 42, width, tr("edit.include"), UiIcons.GROUND,
+        ground = screen.button(x, y + FIRST_ROW + ROW_PITCH, width, tr("edit.include"), UiIcons.GROUND,
                 () -> screen.updateGroup(e -> e.groundMode ^= 1));
-        previous = screen.button(x, y + 81, 19, "", UiIcons.NAV_LEFT, () -> changeModel(-1));
-        next = screen.button(x + width - 19, y + 81, 19, "", UiIcons.NAV_RIGHT, () -> changeModel(1));
-        weight = new UiValue(x + width / 2, y + 100, width - width / 2, 15, 0, 100, 1,
+        entities = screen.button(x, y + FIRST_ROW + ROW_PITCH * 2, width, tr("planner.entity_settings"), UiIcons.MODE_WALK, screen::openObjectSettings);
+        previous = screen.button(x, y + FIRST_ROW + ROW_PITCH * 3, 19, "", UiIcons.NAV_LEFT, () -> changeModel(-1));
+        next = screen.button(x + width - 19, y + FIRST_ROW + ROW_PITCH * 3, 19, "", UiIcons.NAV_RIGHT, () -> changeModel(1));
+        weight = new UiValue(x + width / 2, y + FIRST_ROW + ROW_PITCH * 4, width - width / 2, UiMetrics.ROW_H_COMPACT, 0, 100, 1,
                 () -> {
                     var model = model();
                     return model == null ? 0 : model.weight * 100;
                 }, this::setWeight, 0, true).tip(tr("edit.object_weight"));
         screen.addOption(weight);
-        add("common.density", "planner.density_tip", row, 0, 200, 1, 0, false, e -> e.density, (e,v) -> e.density = (int)v);
-        add("tool.width", "tool.width_tip", row + 18, 1, 20, .5, 1, true, e -> e.width, (e,v) -> e.width = v);
-        add("tool.speed_min", "tool.speed_min_tip", row + 36, CrowdSpeed.MIN, CrowdSpeed.MAX, .05, 2, false,
+        add("common.density", "planner.density_tip", row, 0, 200, 1, 0, false,
+                DensityMath::effective, DensityMath::set).fractional();
+        add("tool.width", "tool.width_tip", row + ROW_PITCH, 1, 20, .5, 1, true, e -> e.width, (e, v) -> e.width = v);
+        add("tool.speed_min", "tool.speed_min_tip", row + ROW_PITCH * 2, CrowdSpeed.MIN, CrowdSpeed.MAX, .05, 2, false,
                 CrowdSpeed::lower, CrowdSpeed::setLower);
-        add("tool.speed_max", "tool.speed_max_tip", row + 54, CrowdSpeed.MIN, CrowdSpeed.MAX, .05, 2, false,
+        add("tool.speed_max", "tool.speed_max_tip", row + ROW_PITCH * 3, CrowdSpeed.MIN, CrowdSpeed.MAX, .05, 2, false,
                 CrowdSpeed::upper, CrowdSpeed::setUpper);
-        add("tool.spacing", "tool.spacing_tip", row + 72, .2, 5, .1, 1, false, e -> e.spacing, (e,v) -> e.spacing = v);
-        add("common.step", "common.step_tip", row + 90, 0, 2, .25, 2, false, e -> e.stepHeight, (e,v) -> e.stepHeight = v);
+        add("tool.spacing", "tool.spacing_tip", row + ROW_PITCH * 4, .2, 5, .1, 1, false, e -> e.spacing, (e, v) -> e.spacing = v);
+        add("common.step", "common.step_tip", row + ROW_PITCH * 5, 0, 2, .25, 2, false, e -> e.stepHeight, (e, v) -> e.stepHeight = v);
     }
 
-    private void add(String label, String tip, int y, double min, double max, double step, int decimals,
-                     boolean stripOnly, ToDoubleFunction<CrowdData.Emitter> get, ObjDoubleConsumer<CrowdData.Emitter> set) {
+    private UiValue add(String label, String tip, int y, double min, double max, double step, int decimals,
+                        boolean stripOnly, ToDoubleFunction<CrowdData.Emitter> get, ObjDoubleConsumer<CrowdData.Emitter> set) {
         int width = this.width / 2;
         var value = new UiValue(x + this.width - width, y, width, 16, min, max, step, () -> {
             var row = screen.selectedGroup();
@@ -65,6 +67,7 @@ final class PlannerInspector {
         }, number -> screen.updateGroup(e -> set.accept(e, number)), decimals, true).tip(tr(tip));
         screen.addOption(value);
         fields.add(new Field(label, value, y, stripOnly));
+        return value;
     }
 
     private void page(boolean objects) {
@@ -103,7 +106,7 @@ final class PlannerInspector {
 
     private CrowdData.Emitter.MobWeight model() {
         var values = models();
-        return values.isEmpty() ? null : values.get(Java17.clamp(modelIndex, 0, values.size() - 1));
+        return values.isEmpty() ? null : values.get(Compat1201.clamp(modelIndex, 0, values.size() - 1));
     }
 
     private void setWeight(double value) {
@@ -121,32 +124,34 @@ final class PlannerInspector {
 
     void sync(boolean node) {
         var row = screen.selectedGroup();
+        boolean soundDevice = row != null && SoundDeviceData.isSoundDevice(row);
         boolean inverted = row != null && !node && NodeGeometry.inverted(row);
-        boolean canInvert = row != null && !node && !row.isLine() && !DiffuserData.isDiffuser(row) && !NodeGeometry.openBoundary(row);
-        boolean layoutSelected = row != null && !node && !DiffuserData.isDiffuser(row) && !inverted;
-        boolean groupSelected = row != null && !node && !inverted;
+        boolean canInvert = row != null && !node && !row.isLine() && !DiffuserData.isDiffuser(row)
+                && !soundDevice && !NodeGeometry.openBoundary(row);
+        boolean layoutSelected = row != null && !node && !DiffuserData.isDiffuser(row) && !soundDevice && !inverted;
+        boolean groupSelected = row != null && !node && !inverted && !soundDevice;
         boolean objectControls = groupSelected && objectPage;
         boolean ready = ClientCrowdStore.planningReady();
         geometry.visible = objects.visible = groupSelected;
         geometry.setSelected(!objectPage);
         objects.setSelected(objectPage);
         screen.placeSidebarWidget(device, y + FIRST_ROW, groupSelected && !objectPage && DiffuserData.isDiffuser(row));
-        screen.placeSidebarWidget(invertedBtn, inverted ? y + FIRST_ROW : y + 166, canInvert && (inverted || !objectPage));
+        screen.placeSidebarWidget(invertedBtn, inverted ? y + FIRST_ROW : y + 54 + ROW_PITCH * 6, canInvert && (inverted || !objectPage));
         invertedBtn.setSelected(inverted);
         invertedBtn.active = ready;
         screen.placeSidebarWidget(appearance, y + FIRST_ROW, objectControls);
-        screen.placeSidebarWidget(ground, y + 42, objectControls);
-        screen.placeSidebarWidget(entities, y + 62, objectControls);
+        screen.placeSidebarWidget(ground, y + FIRST_ROW + ROW_PITCH, objectControls);
+        screen.placeSidebarWidget(entities, y + FIRST_ROW + ROW_PITCH * 2, objectControls);
         if (objectControls) {
             appearance.setLabel(tr(AppearanceModes.isWhite(row) ? "edit.white" : "edit.entities"));
             ground.setLabel(tr(row.groundMode == 1 ? "edit.exclude" : "edit.include"));
         }
         appearance.active = entities.active = ground.active = device.active = ready;
         var options = objectControls ? models() : List.<CrowdData.Emitter.MobWeight>of();
-        var model = options.isEmpty() ? null : options.get(Java17.clamp(modelIndex, 0, options.size() - 1));
-        screen.placeSidebarWidget(previous, y + 81, model != null);
-        screen.placeSidebarWidget(next, y + 81, model != null);
-        screen.placeSidebarWidget(weight, y + 100, model != null);
+        var model = options.isEmpty() ? null : options.get(Compat1201.clamp(modelIndex, 0, options.size() - 1));
+        screen.placeSidebarWidget(previous, y + FIRST_ROW + ROW_PITCH * 3, model != null);
+        screen.placeSidebarWidget(next, y + FIRST_ROW + ROW_PITCH * 3, model != null);
+        screen.placeSidebarWidget(weight, y + FIRST_ROW + ROW_PITCH * 4, model != null);
         previous.active = next.active = options.size() > 1;
         weight.lock(!previous.active || row.mobs == null || !row.mobs.contains(model) || !ready, tr("edit.object_weight"));
         for (Field field : fields) {

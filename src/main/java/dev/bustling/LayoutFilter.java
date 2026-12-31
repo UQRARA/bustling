@@ -2,39 +2,63 @@ package dev.bustling;
 
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.stream.Collectors;
 
-/** Client-local visibility and selection in editing tools. */
 final class LayoutFilter {
-    enum Kind {
-        PATH("common.path", UiIcons.NODE), AREA("common.area", UiIcons.MODE_AREA),
-        POINT("common.point", UiIcons.POINT), DEVICE("common.device", UiIcons.DIFFUSER);
-        final String label;
-        final int icon;
-        Kind(String label, int icon) {
-            this.label = label;
-            this.icon = icon;
-        }
-    }
+   private static final EnumSet<LayoutFilter.Kind> HIDDEN = EnumSet.noneOf(LayoutFilter.Kind.class);
 
-    private static final EnumSet<Kind> HIDDEN = EnumSet.noneOf(Kind.class);
+   private LayoutFilter() {
+   }
 
-    private LayoutFilter() {}
-    static boolean shows(Kind kind) { return !HIDDEN.contains(kind); }
-    static boolean shows(CrowdData.Emitter row) {
-        if (row == null) return false;
-        return shows(InfoPoints.isPoint(row) ? Kind.POINT : DiffuserData.isDiffuser(row) ? Kind.DEVICE
-                : row.isLine() ? Kind.PATH : Kind.AREA);
-    }
-    static void toggle(Kind kind) {
-        if (!HIDDEN.remove(kind)) HIDDEN.add(kind);
-        WorldSystem.save();
-    }
-    static void reset() { HIDDEN.clear(); }
-    static void load(String disabled) {
-        var names = Arrays.asList(disabled.split(","));
-        HIDDEN.clear();
-        Arrays.stream(Kind.values()).filter(kind -> names.contains(kind.name())).forEach(HIDDEN::add);
-    }
-    static String hidden() { return HIDDEN.stream().map(Enum::name).collect(Collectors.joining(",")); }
+   static boolean shows(LayoutFilter.Kind var0) {
+      return !HIDDEN.contains(var0);
+   }
+
+   static boolean shows(CrowdData.Emitter var0) {
+      return var0 == null
+         ? false
+         : shows(
+            InfoPoints.isPoint(var0)
+               ? LayoutFilter.Kind.POINT
+               : (DiffuserData.isDiffuser(var0) ? LayoutFilter.Kind.DEVICE : (var0.isLine() ? LayoutFilter.Kind.PATH : LayoutFilter.Kind.AREA))
+         );
+   }
+
+   static void toggle(LayoutFilter.Kind var0) {
+      if (!HIDDEN.remove(var0)) {
+         HIDDEN.add(var0);
+      }
+
+      WorldSystem.save();
+   }
+
+   static void reset() {
+      HIDDEN.clear();
+   }
+
+   static void load(String var0) {
+      List var1 = Arrays.asList(var0.split(","));
+      HIDDEN.clear();
+      Arrays.stream(LayoutFilter.Kind.values()).filter(var1x -> var1.contains(var1x.name())).forEach(HIDDEN::add);
+   }
+
+   static String hidden() {
+      return HIDDEN.stream().map(Enum::name).collect(Collectors.joining(","));
+   }
+
+   static enum Kind {
+      PATH("common.path", 46),
+      AREA("common.area", 0),
+      POINT("common.point", 47),
+      DEVICE("common.device", 36);
+
+      final String label;
+      final int icon;
+
+      private Kind(String var3, int var4) {
+         this.label = var3;
+         this.icon = var4;
+      }
+   }
 }

@@ -1,205 +1,206 @@
 package dev.bustling;
 
-/**
- * Immutable integer layout rectangle with deterministic slicing, alignment,
- * safe-area intersection, and popover clamping.
- *
- * <p>Kept free of Minecraft client types so layout geometry can be verified offline.</p>
- */
 public record UiRect(int x, int y, int w, int h) {
-    public static final UiRect EMPTY = new UiRect(0, 0, 0, 0);
+   public static final UiRect EMPTY = new UiRect(0, 0, 0, 0);
 
-    public UiRect {
-        w = Math.max(0, w);
-        h = Math.max(0, h);
-    }
+   public UiRect(int x, int y, int w, int h) {
+      w = Math.max(0, w);
+      h = Math.max(0, h);
+      this.h = h;
+      this.w = w;
+      this.x = x;
+      this.y = y;
+   }
 
-    public static UiRect of(int x, int y, int w, int h) {
-        return new UiRect(x, y, w, h);
-    }
+   public static UiRect of(int var0, int var1, int var2, int var3) {
+      return new UiRect(var0, var1, var2, var3);
+   }
 
-    public static UiRect fromBounds(int x0, int y0, int x1, int y1) {
-        return new UiRect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
-    }
+   public static UiRect fromBounds(int var0, int var1, int var2, int var3) {
+      return new UiRect(var0, var1, Math.max(0, var2 - var0), Math.max(0, var3 - var1));
+   }
 
-    public int right() { return x + w; }
-    public int bottom() { return y + h; }
-    public int centerX() { return x + w / 2; }
-    public int centerY() { return y + h / 2; }
-    public boolean isEmpty() { return w <= 0 || h <= 0; }
+   public int right() {
+      return this.x + this.w;
+   }
 
-    public boolean contains(double mx, double my) {
-        return !isEmpty() && mx >= x && mx < right() && my >= y && my < bottom();
-    }
+   public int bottom() {
+      return this.y + this.h;
+   }
 
-    public UiRect inset(int all) {
-        return inset(all, all, all, all);
-    }
+   public int centerX() {
+      return this.x + this.w / 2;
+   }
 
-    public UiRect inset(int horizontal, int vertical) {
-        return inset(horizontal, vertical, horizontal, vertical);
-    }
+   public int centerY() {
+      return this.y + this.h / 2;
+   }
 
-    public UiRect inset(int left, int top, int right, int bottom) {
-        int nx = x + left;
-        int ny = y + top;
-        int nw = Math.max(0, w - left - right);
-        int nh = Math.max(0, h - top - bottom);
-        return new UiRect(nx, ny, nw, nh);
-    }
+   public boolean isEmpty() {
+      return this.w <= 0 || this.h <= 0;
+   }
 
-    public UiRect translate(int dx, int dy) {
-        return new UiRect(x + dx, y + dy, w, h);
-    }
+   public boolean contains(double var1, double var3) {
+      return !this.isEmpty() && var1 >= this.x && var1 < this.right() && var3 >= this.y && var3 < this.bottom();
+   }
 
-    /** Returns the top band of height {@code height} (clamped to this rect). */
-    public UiRect topSlice(int height) {
-        return new UiRect(x, y, w, Math.min(h, Math.max(0, height)));
-    }
+   public UiRect inset(int var1) {
+      return this.inset(var1, var1, var1, var1);
+   }
 
-    /** Returns the remainder below a top band of height {@code height} plus {@code gap}. */
-    public UiRect trimTop(int height, int gap) {
-        int cut = Math.min(h, Math.max(0, height) + Math.max(0, gap));
-        return new UiRect(x, y + cut, w, h - cut);
-    }
+   public UiRect inset(int var1, int var2) {
+      return this.inset(var1, var2, var1, var2);
+   }
 
-    /** Returns the bottom band of height {@code height} (clamped to this rect). */
-    public UiRect bottomSlice(int height) {
-        int take = Math.min(h, Math.max(0, height));
-        return new UiRect(x, y + h - take, w, take);
-    }
+   public UiRect inset(int var1, int var2, int var3, int var4) {
+      int var5 = this.x + var1;
+      int var6 = this.y + var2;
+      int var7 = Math.max(0, this.w - var1 - var3);
+      int var8 = Math.max(0, this.h - var2 - var4);
+      return new UiRect(var5, var6, var7, var8);
+   }
 
-    /** Returns the remainder above a bottom band of height {@code height} plus {@code gap}. */
-    public UiRect trimBottom(int height, int gap) {
-        int cut = Math.min(h, Math.max(0, height) + Math.max(0, gap));
-        return new UiRect(x, y, w, h - cut);
-    }
+   public UiRect translate(int var1, int var2) {
+      return new UiRect(this.x + var1, this.y + var2, this.w, this.h);
+   }
 
-    /** Returns the left band of width {@code width} (clamped to this rect). */
-    public UiRect leftSlice(int width) {
-        return new UiRect(x, y, Math.min(w, Math.max(0, width)), h);
-    }
+   public UiRect topSlice(int var1) {
+      return new UiRect(this.x, this.y, this.w, Math.min(this.h, Math.max(0, var1)));
+   }
 
-    /** Returns the remainder to the right of a left band of width {@code width} plus {@code gap}. */
-    public UiRect trimLeft(int width, int gap) {
-        int cut = Math.min(w, Math.max(0, width) + Math.max(0, gap));
-        return new UiRect(x + cut, y, w - cut, h);
-    }
+   public UiRect trimTop(int var1, int var2) {
+      int var3 = Math.min(this.h, Math.max(0, var1) + Math.max(0, var2));
+      return new UiRect(this.x, this.y + var3, this.w, this.h - var3);
+   }
 
-    /** Returns the right band of width {@code width} (clamped to this rect). */
-    public UiRect rightSlice(int width) {
-        int take = Math.min(w, Math.max(0, width));
-        return new UiRect(x + w - take, y, take, h);
-    }
+   public UiRect bottomSlice(int var1) {
+      int var2 = Math.min(this.h, Math.max(0, var1));
+      return new UiRect(this.x, this.y + this.h - var2, this.w, var2);
+   }
 
-    /** Returns the remainder to the left of a right band of width {@code width} plus {@code gap}. */
-    public UiRect trimRight(int width, int gap) {
-        int cut = Math.min(w, Math.max(0, width) + Math.max(0, gap));
-        return new UiRect(x, y, w - cut, h);
-    }
+   public UiRect trimBottom(int var1, int var2) {
+      int var3 = Math.min(this.h, Math.max(0, var1) + Math.max(0, var2));
+      return new UiRect(this.x, this.y, this.w, this.h - var3);
+   }
 
-    /** Splits horizontally into {@code count} evenly distributed columns with {@code gap} between them. */
-    public UiRect[] columns(int count, int gap) {
-        if (count <= 0) return new UiRect[0];
-        int safeGap = Math.max(0, gap);
-        int usable = Math.max(0, w - safeGap * (count - 1));
-        int base = usable / count;
-        int rem = usable % count;
-        UiRect[] result = new UiRect[count];
-        int cx = x;
-        for (int i = 0; i < count; i++) {
-            int cw = base + (i < rem ? 1 : 0);
-            result[i] = new UiRect(cx, y, cw, h);
-            cx += cw + safeGap;
-        }
-        return result;
-    }
+   public UiRect leftSlice(int var1) {
+      return new UiRect(this.x, this.y, Math.min(this.w, Math.max(0, var1)), this.h);
+   }
 
-    /** Splits vertically into {@code count} evenly distributed rows with {@code gap} between them. */
-    public UiRect[] rows(int count, int gap) {
-        if (count <= 0) return new UiRect[0];
-        int safeGap = Math.max(0, gap);
-        int usable = Math.max(0, h - safeGap * (count - 1));
-        int base = usable / count;
-        int rem = usable % count;
-        UiRect[] result = new UiRect[count];
-        int cy = y;
-        for (int i = 0; i < count; i++) {
-            int ch = base + (i < rem ? 1 : 0);
-            result[i] = new UiRect(x, cy, w, ch);
-            cy += ch + safeGap;
-        }
-        return result;
-    }
+   public UiRect trimLeft(int var1, int var2) {
+      int var3 = Math.min(this.w, Math.max(0, var1) + Math.max(0, var2));
+      return new UiRect(this.x + var3, this.y, this.w - var3, this.h);
+   }
 
-    /** Centers a child rectangle of size {@code (childW, childH)} inside this rect (clamped to this rect). */
-    public UiRect center(int childW, int childH) {
-        int cw = Math.min(w, Math.max(0, childW));
-        int ch = Math.min(h, Math.max(0, childH));
-        return new UiRect(x + (w - cw) / 2, y + (h - ch) / 2, cw, ch);
-    }
+   public UiRect rightSlice(int var1) {
+      int var2 = Math.min(this.w, Math.max(0, var1));
+      return new UiRect(this.x + this.w - var2, this.y, var2, this.h);
+   }
 
-    /** Exact geometric intersection used for nested scissor safe-areas. */
-    public UiRect intersect(UiRect other) {
-        if (other == null || isEmpty() || other.isEmpty()) return EMPTY;
-        int nx0 = Math.max(x, other.x);
-        int ny0 = Math.max(y, other.y);
-        int nx1 = Math.min(right(), other.right());
-        int ny1 = Math.min(bottom(), other.bottom());
-        return fromBounds(nx0, ny0, nx1, ny1);
-    }
+   public UiRect trimRight(int var1, int var2) {
+      int var3 = Math.min(this.w, Math.max(0, var1) + Math.max(0, var2));
+      return new UiRect(this.x, this.y, this.w - var3, this.h);
+   }
 
-    /** Clamps this rectangle's position (and size if oversized) to stay completely inside {@code bounds}. */
-    public UiRect clampInside(UiRect bounds) {
-        if (bounds == null || bounds.isEmpty()) return EMPTY;
-        int cw = Math.min(w, bounds.w);
-        int ch = Math.min(h, bounds.h);
-        int cx = Java17.clamp(x, bounds.x, bounds.right() - cw);
-        int cy = Java17.clamp(y, bounds.y, bounds.bottom() - ch);
-        return new UiRect(cx, cy, cw, ch);
-    }
+   public UiRect[] columns(int var1, int var2) {
+      if (var1 <= 0) {
+         return new UiRect[0];
+      } else {
+         int var3 = Math.max(0, var2);
+         int var4 = Math.max(0, this.w - var3 * (var1 - 1));
+         int var5 = var4 / var1;
+         int var6 = var4 % var1;
+         UiRect[] var7 = new UiRect[var1];
+         int var8 = this.x;
 
-    /**
-     * Fits a panel of nominal size inside a viewport while respecting asymmetric outer safe margins
-     * (for screens with external chrome such as WorldScreen's side gears and lever).
-     */
-    public static UiRect fitCentered(int nominalW, int nominalH, int viewW, int viewH,
-                                     int marginLeft, int marginTop, int marginRight, int marginBottom) {
-        int maxW = Math.max(0, viewW - marginLeft - marginRight);
-        int maxH = Math.max(0, viewH - marginTop - marginBottom);
-        int pw = Math.min(Math.max(0, nominalW), maxW);
-        int ph = Math.min(Math.max(0, nominalH), maxH);
-        int lx = marginLeft + (maxW - pw) / 2;
-        int ty = marginTop + (maxH - ph) / 2;
-        return new UiRect(lx, ty, pw, ph);
-    }
+         for (int var9 = 0; var9 < var1; var9++) {
+            int var10 = var5 + (var9 < var6 ? 1 : 0);
+            var7[var9] = new UiRect(var8, this.y, var10, this.h);
+            var8 += var10 + var3;
+         }
 
-    /**
-     * Places a floating popover/dropdown near an anchor, preferring below (or right for cursor popups),
-     * automatically flipping when out of space and clamping strictly inside {@code safeViewport}.
-     */
-    public static UiRect placeDropdown(UiRect anchor, int popW, int popH, int gap, UiRect safeViewport) {
-        int cw = Math.min(Math.max(0, popW), safeViewport.w);
-        int ch = Math.min(Math.max(0, popH), safeViewport.h);
-        int belowY = anchor.bottom() + gap;
-        int aboveY = anchor.y() - gap - ch;
-        int y = (belowY + ch <= safeViewport.bottom()) ? belowY
-                : (aboveY >= safeViewport.y() ? aboveY : Java17.clamp(belowY, safeViewport.y(), safeViewport.bottom() - ch));
-        int x = Java17.clamp(anchor.x(), safeViewport.x(), safeViewport.right() - cw);
-        return new UiRect(x, y, cw, ch);
-    }
+         return var7;
+      }
+   }
 
-    /**
-     * Places a cursor-anchored floating box (e.g. model preview tooltip or context menu)
-     * with automatic horizontal/vertical flip inside {@code safeViewport}.
-     */
-    public static UiRect placeNearCursor(int cursorX, int cursorY, int popW, int popH, int gap, UiRect safeViewport) {
-        int cw = Math.min(Math.max(0, popW), safeViewport.w);
-        int ch = Math.min(Math.max(0, popH), safeViewport.h);
-        int x = (cursorX + gap + cw <= safeViewport.right()) ? cursorX + gap : cursorX - gap - cw;
-        int y = (cursorY + gap + ch <= safeViewport.bottom()) ? cursorY + gap : cursorY - gap - ch;
-        x = Java17.clamp(x, safeViewport.x(), safeViewport.right() - cw);
-        y = Java17.clamp(y, safeViewport.y(), safeViewport.bottom() - ch);
-        return new UiRect(x, y, cw, ch);
-    }
+   public UiRect[] rows(int var1, int var2) {
+      if (var1 <= 0) {
+         return new UiRect[0];
+      } else {
+         int var3 = Math.max(0, var2);
+         int var4 = Math.max(0, this.h - var3 * (var1 - 1));
+         int var5 = var4 / var1;
+         int var6 = var4 % var1;
+         UiRect[] var7 = new UiRect[var1];
+         int var8 = this.y;
+
+         for (int var9 = 0; var9 < var1; var9++) {
+            int var10 = var5 + (var9 < var6 ? 1 : 0);
+            var7[var9] = new UiRect(this.x, var8, this.w, var10);
+            var8 += var10 + var3;
+         }
+
+         return var7;
+      }
+   }
+
+   public UiRect center(int var1, int var2) {
+      int var3 = Math.min(this.w, Math.max(0, var1));
+      int var4 = Math.min(this.h, Math.max(0, var2));
+      return new UiRect(this.x + (this.w - var3) / 2, this.y + (this.h - var4) / 2, var3, var4);
+   }
+
+   public UiRect intersect(UiRect var1) {
+      if (var1 != null && !this.isEmpty() && !var1.isEmpty()) {
+         int var2 = Math.max(this.x, var1.x);
+         int var3 = Math.max(this.y, var1.y);
+         int var4 = Math.min(this.right(), var1.right());
+         int var5 = Math.min(this.bottom(), var1.bottom());
+         return fromBounds(var2, var3, var4, var5);
+      } else {
+         return EMPTY;
+      }
+   }
+
+   public UiRect clampInside(UiRect var1) {
+      if (var1 != null && !var1.isEmpty()) {
+         int var2 = Math.min(this.w, var1.w);
+         int var3 = Math.min(this.h, var1.h);
+         int var4 = Compat1201.clamp((long)this.x, var1.x, var1.right() - var2);
+         int var5 = Compat1201.clamp((long)this.y, var1.y, var1.bottom() - var3);
+         return new UiRect(var4, var5, var2, var3);
+      } else {
+         return EMPTY;
+      }
+   }
+
+   public static UiRect fitCentered(int var0, int var1, int var2, int var3, int var4, int var5, int var6, int var7) {
+      int var8 = Math.max(0, var2 - var4 - var6);
+      int var9 = Math.max(0, var3 - var5 - var7);
+      int var10 = Math.min(Math.max(0, var0), var8);
+      int var11 = Math.min(Math.max(0, var1), var9);
+      int var12 = var4 + (var8 - var10) / 2;
+      int var13 = var5 + (var9 - var11) / 2;
+      return new UiRect(var12, var13, var10, var11);
+   }
+
+   public static UiRect placeDropdown(UiRect var0, int var1, int var2, int var3, UiRect var4) {
+      int var5 = Math.min(Math.max(0, var1), var4.w);
+      int var6 = Math.min(Math.max(0, var2), var4.h);
+      int var7 = var0.bottom() + var3;
+      int var8 = var0.y() - var3 - var6;
+      int var9 = var7 + var6 <= var4.bottom() ? var7 : (var8 >= var4.y() ? var8 : Compat1201.clamp((long)var7, var4.y(), var4.bottom() - var6));
+      int var10 = Compat1201.clamp((long)var0.x(), var4.x(), var4.right() - var5);
+      return new UiRect(var10, var9, var5, var6);
+   }
+
+   public static UiRect placeNearCursor(int var0, int var1, int var2, int var3, int var4, UiRect var5) {
+      int var6 = Math.min(Math.max(0, var2), var5.w);
+      int var7 = Math.min(Math.max(0, var3), var5.h);
+      int var8 = var0 + var4 + var6 <= var5.right() ? var0 + var4 : var0 - var4 - var6;
+      int var9 = var1 + var4 + var7 <= var5.bottom() ? var1 + var4 : var1 - var4 - var7;
+      var8 = Compat1201.clamp((long)var8, var5.x(), var5.right() - var6);
+      var9 = Compat1201.clamp((long)var9, var5.y(), var5.bottom() - var7);
+      return new UiRect(var8, var9, var6, var7);
+   }
 }

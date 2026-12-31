@@ -13,11 +13,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(StructureStart.class)
+@Mixin({StructureStart.class})
 abstract class StructureStartLayoutsMixin {
-    @Inject(method = "placeInChunk", at = @At("RETURN"), require = 1)
-    private void bustling$placePreset(WorldGenLevel level, StructureManager manager, ChunkGenerator generator, RandomSource random,
-                                      BoundingBox clip, ChunkPos chunk, CallbackInfo callback) {
-        CrowdStructureLayouts.startPlaced((StructureStart)(Object)this, level, clip);
-    }
+   @Inject(
+      method = {"placeInChunk"},
+      at = {@At("RETURN")},
+      require = 1
+   )
+   private void bustling$placePreset(
+      WorldGenLevel var1, StructureManager var2, ChunkGenerator var3, RandomSource var4, BoundingBox var5, ChunkPos var6, CallbackInfo var7
+   ) {
+      CrowdStructureLayouts.startPlaced((StructureStart)(Object)this, var1, var5);
+   }
 }

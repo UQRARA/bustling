@@ -62,8 +62,8 @@ public final class UiTheme {
             }
 
             Properties var5 = new Properties();
-            try (BufferedReader reader = Files.newBufferedReader(var2, StandardCharsets.UTF_8)) {
-               var5.load(reader);
+            try (BufferedReader var8 = Files.newBufferedReader(var2, StandardCharsets.UTF_8)) {
+               var5.load(var8);
             }
 
             if (var5.getProperty("theme.version") == null

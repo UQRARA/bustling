@@ -129,7 +129,7 @@ public class NumberField extends AbstractWidget {
       }
    }
 
-   public boolean mouseScrolled(double var1, double var3, double var7) {
+   public boolean mouseScrolled(double var1, double var3, double var5, double var7) {
       if (this.active && this.visible) {
          double var9 = Math.signum(var7);
          if (var9 == 0.0) {

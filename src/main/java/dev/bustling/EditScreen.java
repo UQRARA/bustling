@@ -67,12 +67,13 @@ public final class EditScreen extends UiScreen {
     private UiButton includeBtn;
     private UiButton excludeBtn;
     private UiButton plusBtn, removeBtn, resetBtn, packBtn, equipmentBtn;
-    private UiButton saveGroupId, removeGroupMembers, dissolveGroup, mountBtn;
+    private UiButton saveGroupId, removeGroupMembers, dissolveGroup, mountBtn, savePresetBtn, loadPresetBtn;
     private EditBox groupIdField;
     private UiValue groupCopies, groupSize, groupSpacing;
     private final Set<UiValue> fixedWeights = new HashSet<>();
     private String knownGroupId;
     private final List<UiButton> rowModeFields = new ArrayList<>();
+    private final List<UiButton> rowRoleFields = new ArrayList<>();
     private final List<UiValue> rowFields = new ArrayList<>();
     private int listWidth,listHeight,listTop,previewX,previewWidth,footerY,ruleY,buttonWidth,summaryY,optionY;
     private boolean previewVisible;
@@ -151,7 +152,7 @@ public final class EditScreen extends UiScreen {
 
     private static String groundName(String id) {
         try {
-            ResourceLocation rl = new ResourceLocation(id);
+            ResourceLocation rl = Compat1201.parseRl(id);
             Optional<Block> holder = BuiltInRegistries.BLOCK.getOptional(rl);
             if (holder.isPresent()) {
                 Item item = holder.get().asItem();
@@ -256,6 +257,8 @@ public final class EditScreen extends UiScreen {
         groupIdField = null;
         equipmentBtn = null;
         mountBtn = null;
+        savePresetBtn = null;
+        loadPresetBtn = null;
         pageObjectTab = new UiButton(px(PAD), py(tabY), tabW, TAB_H, tr("edit.object_tab"),
                 UiIcons.MODE_WALK, UiButton.Style.TAB, () -> switchPage(0));
         pageGroundTab = new UiButton(px(PAD + tabW + GAP), py(tabY), tabW, TAB_H, tr("edit.ground_tab"),
@@ -274,14 +277,20 @@ public final class EditScreen extends UiScreen {
 
         int optW = tabW;
         if (page == 0) {
-            whiteBtn = new UiButton(px(PAD), py(optionY), optW, TAB_H, tr("edit.white"),
+            int opt3W = (panelW - 2 * PAD - 2 * GAP) / 3;
+            int presetW = panelW - 2 * PAD - 2 * opt3W - 2 * GAP;
+            whiteBtn = new UiButton(px(PAD), py(optionY), opt3W, TAB_H, tr("edit.white"),
                     UiIcons.APPEARANCE_WHITE, UiButton.Style.BUTTON, () -> setAppearance("white"));
-            skinBtn = new UiButton(px(PAD + optW + GAP), py(optionY), optW, TAB_H, tr("edit.entities"),
+            skinBtn = new UiButton(px(PAD + opt3W + GAP), py(optionY), opt3W, TAB_H, tr("edit.entities"),
                     UiIcons.APPEARANCE_SKIN, UiButton.Style.BUTTON, () -> setAppearance("entity"));
+            loadPresetBtn = new UiButton(px(PAD + (opt3W + GAP) * 2), py(optionY), presetW, TAB_H,
+                    tr("preset.open_btn"), UiIcons.EQUIPMENT, UiButton.Style.BUTTON, this::openLoadPresets);
             whiteBtn.accent(this.accent).tip(tr("edit.white_tip"));
             skinBtn.accent(this.accent).tip(tr("edit.entities_tip"));
+            loadPresetBtn.accent(0xF59E0B).tip(tr("preset.open_layout_tip"));
             this.addRenderableWidget(whiteBtn);
             this.addRenderableWidget(skinBtn);
+            this.addRenderableWidget(loadPresetBtn);
         } else {
             includeBtn = new UiButton(px(PAD), py(optionY), optW, TAB_H, tr("edit.include"),
                     UiIcons.GROUND_INCLUDE, UiButton.Style.BUTTON, () -> setGroundMode(0));
@@ -353,6 +362,10 @@ public final class EditScreen extends UiScreen {
                 whiteBtn.lock(!has || inverted, reason);
                 skinBtn.lock(!has || inverted, reason);
                 packBtn.lock(locked, reason);
+                if (loadPresetBtn != null) {
+                    boolean canLoadPreset = has && !inverted && !DiffuserData.isDiffuser(e) && ClientCrowdStore.planningReady();
+                    loadPresetBtn.lock(!canLoadPreset, has && !ClientCrowdStore.planningReady() ? tr("planner.syncing") : reason);
+                }
             } else {
                 includeBtn.lock(!has || inverted, reason);
                 excludeBtn.lock(!has || inverted, reason);
@@ -366,13 +379,20 @@ public final class EditScreen extends UiScreen {
                     has ? tr("planner.syncing") : reason);
             mountBtn.setSelected(group != null && group.mount() != null);
         }
+        if (savePresetBtn != null) {
+            var group = currentGroup();
+            savePresetBtn.lock(!has || group == null || !ClientCrowdStore.planningReady(),
+                    has ? tr("planner.syncing") : reason);
+        }
         for (UiValue field : rowFields) {
             field.lock(locked || fixedWeights.contains(field),
                     locked ? reason : openTeam == null && defaults ? tr(DEFAULT_LOCK) : tr("edit.single_weight"));
         }
-        if (!rowModeFields.isEmpty()) {
+        if (!rowModeFields.isEmpty() || !rowRoleFields.isEmpty()) {
             boolean ready = !locked && ClientCrowdStore.planningReady();
-            for (var mode : rowModeFields) mode.lock(!ready, locked ? reason : tr("planner.syncing"));
+            String msg = locked ? reason : tr("planner.syncing");
+            for (var mode : rowModeFields) mode.lock(!ready, msg);
+            for (var role : rowRoleFields) role.lock(!ready, msg);
         }
     }
 
@@ -389,16 +409,17 @@ public final class EditScreen extends UiScreen {
         groupIdField.setValue(knownGroupId);
         saveGroupId = addRenderableWidget(new UiButton(px(saveX), py(optionY), saveWidth, TAB_H, tr("team.save_id"),
                 -1, UiButton.Style.BUTTON, this::saveId));
-        int third = (panelW - 2 * PAD - 2 * GAP) / 3, countY = optionY + TAB_H + 4;
+        int third = (panelW - 2 * PAD - 2 * GAP) / 3, countY = optionY + TAB_H + UiMetrics.GAP_TIGHT;
         int fieldW = Math.min(48, Math.max(38, third / 2));
-        groupCopies = addRenderableWidget(new UiValue(px(PAD + third - fieldW), py(countY), fieldW, 17, 1, CrowdTeams.MAX_COPIES, 1,
+        groupCopies = addRenderableWidget(new UiValue(px(PAD + third - fieldW), py(countY), fieldW, UiMetrics.ROW_H_COMPACT, 1, CrowdTeams.MAX_COPIES, 1,
                 () -> currentGroup() == null ? 1 : currentGroup().copiesCount(), value -> setPopulation((int)value, null), 0, true));
-        groupSize = addRenderableWidget(new UiValue(px(PAD + 2 * third + GAP - fieldW), py(countY), fieldW, 17, 1, CrowdTeams.MAX_MEMBERS, 1,
+        groupSize = addRenderableWidget(new UiValue(px(PAD + 2 * third + GAP - fieldW), py(countY), fieldW, UiMetrics.ROW_H_COMPACT, 1, CrowdTeams.MAX_MEMBERS, 1,
                 () -> currentGroup() == null ? 1 : currentGroup().sizePerCopy(), value -> setPopulation(null, (int)value), 0, true));
-        groupSpacing = addRenderableWidget(new UiValue(px(panelW - PAD - fieldW), py(countY), fieldW, 17,
+        groupSpacing = addRenderableWidget(new UiValue(px(panelW - PAD - fieldW), py(countY), fieldW, UiMetrics.ROW_H_COMPACT,
                 CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING, 0.05, this::groupSpacingValue, this::setGroupSpacing, 2, true));
         groupSpacing.tip(tr("tool.spacing_tip"));
-        int actionWidth = (panelW - 2 * PAD - 3 * GAP) / 4;
+        int actionWidth = (panelW - 2 * PAD - 4 * GAP) / 5;
+        int lastActionW = panelW - 2 * PAD - 4 * (actionWidth + GAP);
         removeGroupMembers = addRenderableWidget(new UiButton(px(PAD), py(footerY), actionWidth, TAB_H, tr("team.detach"),
                 UiIcons.ACT_CLOSE, UiButton.Style.BUTTON, this::detachGroupMembers));
         dissolveGroup = addRenderableWidget(new UiButton(px(PAD + actionWidth + GAP), py(footerY), actionWidth, TAB_H,
@@ -408,6 +429,9 @@ public final class EditScreen extends UiScreen {
                 .accent(GROUP_LIST_ACCENT).tip(tr("mount.button_tip")));
         equipmentBtn = addRenderableWidget(new UiButton(px(PAD + 3 * (actionWidth + GAP)), py(footerY), actionWidth,
                 TAB_H, tr("equipment.button"), UiIcons.EQUIPMENT, UiButton.Style.BUTTON, this::openEquipment).accent(GROUP_LIST_ACCENT));
+        savePresetBtn = addRenderableWidget(new UiButton(px(PAD + 4 * (actionWidth + GAP)), py(footerY), lastActionW,
+                TAB_H, tr("preset.save_short"), UiIcons.ACT_PLUS, UiButton.Style.BUTTON, () -> openSavePreset(currentGroup()))
+                .accent(0x34D399).tip(tr("preset.save_group_tip")));
     }
 
     private void setPopulation(Integer copies, Integer size) {
@@ -420,7 +444,7 @@ public final class EditScreen extends UiScreen {
     private double groupSpacingValue() {
         var group = currentGroup();
         var row = emitter();
-        double fallback = row == null ? 0.9 : Java17.clamp(row.spacing, CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING);
+        double fallback = row == null ? 0.9 : Compat1201.clamp(row.spacing, CrowdTeams.MIN_SPACING, CrowdTeams.MAX_SPACING);
         return group == null ? fallback : group.effectiveSpacing(fallback);
     }
 
@@ -481,6 +505,19 @@ public final class EditScreen extends UiScreen {
     }
 
     private void showGroup(CrowdTeams.Team group) {
+        if (group != null && emitter() != null && minecraft != null) {
+            var row = emitter();
+            var teams = CrowdTeams.of(row);
+            int idx = teams.indexOf(group);
+            if (idx >= 0) {
+                setFocused(null);
+                clearObjectSelection();
+                lastClickedGroup = null;
+                ToolSounds.gear();
+                minecraft.setScreen(SquadCardScreen.forLiveSquad(this, row, idx, this::rebuildRowFields));
+                return;
+            }
+        }
         setFocused(null);
         clearObjectSelection();
         lastClickedGroup = null;
@@ -555,6 +592,8 @@ public final class EditScreen extends UiScreen {
         fixedWeights.clear();
         for (var mode : rowModeFields) removeWidget(mode);
         rowModeFields.clear();
+        for (var role : rowRoleFields) removeWidget(role);
+        rowRoleFields.clear();
         rowEmitter = emitter();
         boundRows = page == 0 && !entityLocked() ? List.copyOf(entityRows(rowEmitter)) : List.of();
         boundKeys = boundRows.stream().map(CrowdTeams.ObjectKey::of).toList();
@@ -590,6 +629,56 @@ public final class EditScreen extends UiScreen {
             if (openTeam != null) field.colors(GROUP_LIST_FIELD);
             rowFields.add(field);
             addRenderableWidget(field);
+            if (team != null && team.byObject() && !entry.keys().isEmpty()) {
+                int unitIdx = team.objects().indexOf(Compat1201.first(entry.keys()));
+                if (unitIdx >= 0) {
+                    CrowdTeams.CombatRole eff = team.effectiveRole(unitIdx, CrowdLoadouts.hasRangedMainhand(team.effectiveUnitEquipment(unitIdx)));
+                    int roleAccent = eff == CrowdTeams.CombatRole.RANGED ? 0x38BDF8
+                            : eff == CrowdTeams.CombatRole.FLEE ? 0xE05252 : 0xF59E0B;
+                    String roleTip = switch (eff) {
+                        case RANGED -> tr("combat_role.ranged_tip");
+                        case MELEE -> tr("combat_role.melee_tip");
+                        case FLEE -> tr("combat_role.flee_tip");
+                    };
+                    UiButton roleBtn = new UiButton(px(LIST_X + listWidth - 78), rowY + 1, 29, 12,
+                            JurisdictionScreen.combatRoleLabel(eff), -1, UiButton.Style.BUTTON,
+                            () -> cycleUnitCombatRole(unitIdx, eff.next()))
+                            .accent(roleAccent).tip(roleTip);
+                    rowRoleFields.add(addRenderableWidget(roleBtn));
+                }
+            }
+        }
+    }
+
+    private static boolean hasRangedEquip(CrowdLoadouts.Profile profile) {
+        if (profile == null || profile.rows() == null || profile.rows().isEmpty()) return false;
+        var mainHand = profile.rows().get(0);
+        if (mainHand == null) return false;
+        for (var choice : mainHand) {
+            if (choice == null || choice.empty() || choice.percent() <= 0) continue;
+            String id = choice.item();
+            if (choice.gun() != null || id.startsWith("tacz:")
+                    || "minecraft:bow".equals(id) || "minecraft:crossbow".equals(id) || "minecraft:trident".equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cycleUnitCombatRole(int unitIdx, CrowdTeams.CombatRole nextRole) {
+        var row = emitter();
+        var group = currentGroup();
+        if (row == null || group == null || entityLocked() || !ClientCrowdStore.planningReady()) return;
+        var old = CrowdTeams.of(row);
+        int gIdx = old.indexOf(group);
+        if (gIdx < 0) return;
+        var updatedTeam = group.withRole(unitIdx, nextRole);
+        var next = new ArrayList<>(old);
+        next.set(gIdx, updatedTeam);
+        if (saveGroups(row, old, List.copyOf(next))) {
+            openTeam = updatedTeam;
+            ToolSounds.step(true);
+            rebuildRowFields();
         }
     }
 
@@ -607,7 +696,7 @@ public final class EditScreen extends UiScreen {
     }
 
     private static double weight(ObjectRow row, CrowdTeams.Team team) {
-        return Math.max(0, team == null ? row.object().weight : team.share(team.objects().indexOf(row.keys().get(0)), row.object().weight));
+        return Math.max(0, team == null ? row.object().weight : team.share(team.objects().indexOf(Compat1201.first(row.keys())), row.object().weight));
     }
 
     private static double relativeShare(List<ObjectRow> scope, ObjectRow target, CrowdTeams.Team team) {
@@ -622,18 +711,18 @@ public final class EditScreen extends UiScreen {
         var shares = team == null ? null : new ArrayList<Double>();
         if (team != null) for (int i = 0; i < team.objects().size(); i++) {
             int index = boundKeys.indexOf(team.objects().get(i));
-            shares.add(Java17.clamp(team.share(i, index < 0 ? 0 : boundRows.get(index).weight), 0, 1));
+            shares.add(Compat1201.clamp(team.share(i, index < 0 ? 0 : boundRows.get(index).weight), 0, 1));
         }
         for (var row : scope) {
             double ratio = row == target ? fraction : (1 - fraction) * (others > 0 ? weight(row, team) / others : 1d / (scope.size() - 1));
             if (shares == null) row.object().weight = ratio;
-            else shares.set(team.objects().indexOf(row.keys().get(0)), Java17.clamp(ratio, 0, 1));
+            else shares.set(team.objects().indexOf(Compat1201.first(row.keys())), Compat1201.clamp(ratio, 0, 1));
         }
         if (team == null) CrowdData.save();
         else updateTeam(team, team.withShares(shares));
     }
 
-    private int modeFieldWidth() { return Java17.clamp(listWidth / 3, 42, 72); }
+    private int modeFieldWidth() { return Compat1201.clamp(listWidth / 3, 42, 72); }
 
     private int modeFieldX() { return px(LIST_X + listWidth - 6 - modeFieldWidth()); }
 
@@ -757,6 +846,7 @@ public final class EditScreen extends UiScreen {
             selectedGround.clear();
         }
         CrowdData.save();
+        CrowdPresence.markInteractiveEdit();
         ToolSounds.remove();
         rebuildRowFields();
     }
@@ -801,6 +891,7 @@ public final class EditScreen extends UiScreen {
         if (!sameLayout(row, current) || entityLocked() || !ClientCrowdStore.planningReady()
                 || !expected.equals(CrowdTeams.of(current)) || groups.equals(expected) || !CrowdTeams.valid(groups)) return false;
         setGroups(current, groups);
+        CrowdPresence.markInteractiveEdit();
         CrowdData.save();
         return true;
     }
@@ -813,38 +904,73 @@ public final class EditScreen extends UiScreen {
         return tr("team." + mode.name().toLowerCase(Locale.ROOT));
     }
 
+    private void openLoadPresets() {
+        var row = emitter();
+        if (row == null || NodeGeometry.inverted(row) || DiffuserData.isDiffuser(row)
+                || !ClientCrowdStore.planningReady() || minecraft == null) return;
+        ToolSounds.gear();
+        minecraft.setScreen(SquadPresetScreen.openLoad(this, row, () -> {
+            clearObjectSelection();
+            rebuildRowFields();
+            syncControls();
+        }));
+    }
+
+    private void openSavePreset(CrowdTeams.Team group) {
+        var row = emitter();
+        if (row == null || group == null || !ClientCrowdStore.planningReady() || minecraft == null) return;
+        String label = groupId(CrowdTeams.of(row), group);
+        ToolSounds.gear();
+        minecraft.setScreen(SquadPresetScreen.openSave(this, row, group, label, null));
+    }
+
     private void openGroupMenu(double x, double y) {
         var row = emitter();
-        if (row == null || selectedMobs.isEmpty() || !ClientCrowdStore.planningReady()) return;
+        if (row == null || !ClientCrowdStore.planningReady()) return;
         var groups = CrowdTeams.of(row);
         var selected = new LinkedHashSet<CrowdTeams.ObjectKey>();
         for (var key : boundKeys) if (selectedMobs.contains(key)) selected.add(key);
-        if (selected.isEmpty()) return;
         var actions = new ArrayList<GroupAction>();
-        var group = groups.stream().filter(team -> team.byObject() && team.objects().containsAll(selected)).findFirst().orElse(null);
+        var group = selected.isEmpty() ? null
+                : groups.stream().filter(team -> team.byObject() && team.objects().containsAll(selected)).findFirst().orElse(null);
         if (openTeam != null) {
-            actions.add(new GroupAction(tr("team.detach"), this::detachGroupMembers));
+            if (!selected.isEmpty()) actions.add(new GroupAction(tr("team.detach"), this::detachGroupMembers));
+            var cur = currentGroup();
+            if (cur != null) actions.add(new GroupAction(tr("preset.menu_save"), () -> openSavePreset(cur)));
         } else if (group != null) {
             actions.add(new GroupAction(tr("team.open"), () -> showGroup(group)));
             actions.add(new GroupAction(tr("mount.button"), () -> openMount(group)));
+            actions.add(new GroupAction(tr("preset.menu_save"), () -> openSavePreset(group)));
+            if (!NodeGeometry.inverted(row) && !DiffuserData.isDiffuser(row)) {
+                actions.add(new GroupAction(tr("preset.menu_load"), this::openLoadPresets));
+            }
             actions.add(new GroupAction(tr("team.dissolve"),
                     () -> saveGroups(row, groups, CrowdTeams.detach(groups, Set.copyOf(group.objects())))));
-        } else {
+        } else if (!selected.isEmpty()) {
             var next = CrowdTeams.create(groups, selected);
             if (next.equals(groups)) {
                 actions.add(new GroupAction(tr("team.full"), () -> saveGroups(row, groups, next)));
             } else {
                 actions.add(new GroupAction(tr("team.create"), () -> saveGroups(row, groups, next)));
                 actions.add(new GroupAction(tr("team.create_mount"), () -> {
-                    var created = Java17.last(next);
+                    var created = Compat1201.last(next);
                     if (saveGroups(row, groups, next)) {
                         clearObjectSelection();
-                        openTeam = created;
                         openMount(created);
                     }
                 }));
             }
         }
+        if (openTeam == null && group == null) {
+            if (selected.isEmpty() && !entityLocked()) {
+                actions.add(new GroupAction(tr("squad_card.add_skin_ysm"), this::openPacks));
+                actions.add(new GroupAction(tr("squad_card.pick_world"), this::beginPick));
+            }
+            if (!NodeGeometry.inverted(row) && !DiffuserData.isDiffuser(row)) {
+                actions.add(new GroupAction(tr("preset.menu_load"), this::openLoadPresets));
+            }
+        }
+        if (actions.isEmpty()) return;
         showGroupMenu(actions, (int)x, (int)y);
     }
 
@@ -866,9 +992,9 @@ public final class EditScreen extends UiScreen {
     private int mobRowGrabRight(ObjectRow row) {
         if (row == null || row.object() == null) return px(LIST_X);
         int lx = px(LIST_X);
-        Integer number = duplicateNumbers.get(row.keys().get(0));
+        Integer number = duplicateNumbers.get(Compat1201.first(row.keys()));
         String suffix = number == null ? "" : " #" + number;
-        String label = UiKit.ellipsis(font, mobName(row.object()), listWidth - 74 - font.width(suffix)) + suffix;
+        String label = UiKit.ellipsis(font, mobName(row.object()), listWidth - (openTeam != null ? 106 : 74) - font.width(suffix)) + suffix;
         int labelEnd = lx + 24 + font.width(label) + 14;
         return Math.min(modeFieldX() - 6, Math.max(lx + 72, labelEnd));
     }
@@ -932,6 +1058,8 @@ public final class EditScreen extends UiScreen {
                     selectedMobs.clear();
                     selectedMobs.addAll(keys);
                 }
+            } else {
+                selectedMobs.clear();
             }
             setFocused(null);
             openGroupMenu(mouseX, mouseY);
@@ -1007,11 +1135,11 @@ public final class EditScreen extends UiScreen {
         if (!dragging && Math.hypot(x - dragX, y - dragY) < 3) return true;
         dragging = true;
         lastClickedGroup = null;
-        dragToX = Java17.clamp(x, px(LIST_X) + 1, px(LIST_X + listWidth) - 1);
-        dragToY = Java17.clamp(y, py(listTop) + 1, py(listTop + listHeight) - 1);
+        dragToX = Compat1201.clamp(x, px(LIST_X) + 1, px(LIST_X + listWidth) - 1);
+        dragToY = Compat1201.clamp(y, py(listTop) + 1, py(listTop + listHeight) - 1);
         if (dragOriginUngrouped) {
-            dragToX = Java17.clamp(x, px(PAD), px(panelW - PAD));
-            dragToY = Java17.clamp(y, py(listTop) - 10, py(listTop + listHeight) + 10);
+            dragToX = Compat1201.clamp(x, px(PAD), px(panelW - PAD));
+            dragToY = Compat1201.clamp(y, py(listTop) - 10, py(listTop + listHeight) + 10);
             selectedMobs.clear();
             selectedMobs.addAll(dragMoveKeys);
             if (openTeam == null && overList(x, y)) {
@@ -1069,6 +1197,15 @@ public final class EditScreen extends UiScreen {
             }
             if (groupIdField.isFocused() && (key == org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER || key == org.lwjgl.glfw.GLFW.GLFW_KEY_KP_ENTER)) {
                 saveId();
+                return true;
+            }
+        }
+        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_DELETE
+                && !(groupIdField != null && groupIdField.isFocused())
+                && !(getFocused() instanceof UiValue v && v.editing())) {
+            boolean hasSel = page == 0 ? !selectedMobs.isEmpty() : !selectedGround.isEmpty();
+            if (hasSel && !entityLocked()) {
+                removeSelected();
                 return true;
             }
         }
@@ -1208,9 +1345,9 @@ public final class EditScreen extends UiScreen {
                 boolean overBadge = hover && mouseX >= lx + 3 && mouseX < lx + 19;
                 if (overBadge) UiKit.fillA(gg, lx + 4, rowY, 14, 14, tier.tint, 55);
                 UiKit.icon(gg, tier.icon, lx + 5, rowY + 1, tier.tint);
-                Integer number = duplicateNumbers.get(item.keys().get(0));
+                Integer number = duplicateNumbers.get(Compat1201.first(item.keys()));
                 String suffix = number == null ? "" : " #" + number;
-                String label = UiKit.ellipsis(font, mobName(item.object()), listWidth - 74 - font.width(suffix)) + suffix;
+                String label = UiKit.ellipsis(font, mobName(item.object()), listWidth - (openTeam != null ? 106 : 74) - font.width(suffix)) + suffix;
                 UiKit.text(gg, label, lx + 20, rowY + 3, openTeam == null ? UiTheme.text : GROUP_LIST_TEXT);
                 continue;
             }
@@ -1267,8 +1404,8 @@ public final class EditScreen extends UiScreen {
                 String badge = hasTarget ? "+ " + groupId(boundGroups, dropGroup)
                         : tr("edit.drag_move", dragMoveKeys.size());
                 int bw = Math.min(136, font.width(badge) + 12);
-                int bx = Java17.clamp((int)dragToX + 8, 4, width - bw - 4);
-                int by = Java17.clamp((int)dragToY - 7, 4, height - 18);
+                int bx = Compat1201.clamp((int)dragToX + 8, 4, width - bw - 4);
+                int by = Compat1201.clamp((int)dragToY - 7, 4, height - 18);
                 int borderColor = hasTarget ? GROUP_LIST_ACCENT : listAccent();
                 gg.flush();
                 gg.pose().pushPose();
@@ -1404,7 +1541,7 @@ public final class EditScreen extends UiScreen {
             }
             return;
         }
-        var weight = hovered == null ? null : hovered.object();
+        var weight = FieldPreview.idle(hovered == null ? null : hovered.object(), emitter, openTeam);
         if (weight == null) {
             UiKit.icon(gg, UiIcons.STAT_PEOPLE, x + previewWidth / 2 - 6, y + 20, openTeam == null ? UiTheme.dim : listAccent());
             UiKit.textCenter(gg, openTeam == null ? tr("edit.model_preview") : tr("team.open"), x + previewWidth / 2, y + 40, UiTheme.dim);
@@ -1417,9 +1554,7 @@ public final class EditScreen extends UiScreen {
         var sizeTier = CrowdSizes.get(emitter, weight);
 
         if (AppearanceModes.isDefault(weight)) {
-            UiKit.icon(gg, UiIcons.MODE_WALK, x + previewWidth / 2 - 6,
-                    y + Math.max(18, listHeight / 2 - 4), UiTheme.muted);
-            if (listHeight >= 64) UiKit.textCenter(gg, tr(sizeTier.key), x + previewWidth / 2, y + listHeight - 16, sizeTier.tint);
+            FieldPreview.editor(gg, weight, sizeTier, x, y, previewWidth, listHeight);
             return;
         }
         if (SkinPackFiles.isPackRow(weight.id)) {

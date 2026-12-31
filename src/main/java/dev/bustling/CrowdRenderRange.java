@@ -1,43 +1,64 @@
 package dev.bustling;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.phys.Vec3;
 
 final class CrowdRenderRange {
+    private static Vec3 camera;
+
     private CrowdRenderRange() {}
 
-    private static net.minecraft.world.phys.Vec3 camera;
+    static double distance(CrowdData.Emitter emitter) {
+        return WorldSystem.visibleRadius;
+    }
+
     static boolean distant(double x, double y, double z) {
-        int range = WorldSystem.detailRange;
-        return range > 0 && camera != null && CrowdRenderSpace.camera(camera).distanceToSqr(x, y, z) > range * range;
+        int detail = WorldSystem.detailRange;
+        if (detail <= 0 || camera == null) return false;
+        return CrowdRenderSpace.camera(camera).distanceToSqr(x, y, z) > (double) (detail * detail);
     }
 
     static void draw(WorldRenderContext event) {
-        if (!WorldSystem.enabled) return;
-        long start = System.nanoTime();
-        VoxyCrowdDepth.merge();
-        float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
-        RenderSystem.setShaderFogStart(WorldSystem.visibleRadius);
-        RenderSystem.setShaderFogEnd(WorldSystem.visibleRadius + 12);
+        if (!WorldSystem.enabled
+                
+                || !RenderPolicy.allowRender()) {
+            return;
+        }
+        long startNs = System.nanoTime();
+        boolean voxyDepthMerged = VoxyCrowdDepth.beginCrowdOcclusion();
+        float prevFogStart = RenderSystem.getShaderFogStart();
+        float prevFogEnd = RenderSystem.getShaderFogEnd();
+        RenderSystem.setShaderFogStart((float) WorldSystem.visibleRadius);
+        RenderSystem.setShaderFogEnd((float) (WorldSystem.visibleRadius + 12));
         try {
             camera = event.camera().getPosition();
-            try { CrowdRenderer.onRenderLevel(event); }
-            finally { camera = null; UmbrellaMesh.flush(); }
+            try {
+                CrowdRenderer.onRenderLevel(event);
+            } finally {
+                camera = null;
+                UmbrellaMesh.flush();
+            }
         } finally {
-            RenderSystem.setShaderFogStart(fogStart);
-            RenderSystem.setShaderFogEnd(fogEnd);
-            ModPerfHud.addRenderNs(System.nanoTime() - start);
+            if (voxyDepthMerged) {
+                VoxyCrowdDepth.endCrowdOcclusion();
+            }
+            RenderSystem.setShaderFogStart(prevFogStart);
+            RenderSystem.setShaderFogEnd(prevFogEnd);
+            ModPerfHud.addRenderNs(System.nanoTime() - startNs);
         }
     }
 
     static int light(BlockAndTintGetter level, BlockPos pos) {
-        if (level instanceof ClientLevel client && !CrowdNavigation.terrainLoaded(client, pos.getX(), pos.getZ())) {
-            return LightTexture.pack(0, client.dimensionType().hasSkyLight() ? 15 : 0);
+        if (level instanceof ClientLevel clientLevel
+                && !CrowdNavigation.terrainLoaded(clientLevel, pos.getX(), pos.getZ())) {
+            int sky = clientLevel.dimensionType().hasSkyLight() ? 15 : 0;
+            return LightTexture.pack(0, sky);
         }
         return LevelRenderer.getLightColor(level, pos);
     }

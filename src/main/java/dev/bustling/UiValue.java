@@ -1,5 +1,8 @@
 package dev.bustling;
 
+import java.util.Locale;
+import java.util.function.DoubleConsumer;
+import java.util.function.DoubleSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -8,20 +11,8 @@ import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
-import java.util.Locale;
-import java.util.function.DoubleConsumer;
-import java.util.function.DoubleSupplier;
-
-/**
- * 数值控件：[−][ 数值 ][+]。
- *
- * <p>点击箭头或滚轮步进。点击数值可直接替换，回车或失焦提交，Esc 取消。</p>
- */
 public class UiValue extends AbstractWidget {
-    record Colors(int field, int text, int muted, int dim, int highlight) {}
-
     private final double min;
     private final double max;
     private final double step;
@@ -29,6 +20,7 @@ public class UiValue extends AbstractWidget {
     private final DoubleConsumer setter;
     private final int decimals;
     private final boolean compact;
+    private boolean fractional;
     private String tooltip;
     private String disabledTip;
     private Colors colors;
@@ -38,14 +30,14 @@ public class UiValue extends AbstractWidget {
     private long displayedBits = Long.MIN_VALUE;
     private String displayed;
 
-    public UiValue(int x, int y, int w, int h, double min, double max, double step,
+    public UiValue(int x, int y, int width, int height, double min, double max, double step,
                    DoubleSupplier getter, DoubleConsumer setter, int decimals) {
-        this(x, y, w, h, min, max, step, getter, setter, decimals, false);
+        this(x, y, width, height, min, max, step, getter, setter, decimals, false);
     }
 
-    public UiValue(int x, int y, int w, int h, double min, double max, double step,
+    public UiValue(int x, int y, int width, int height, double min, double max, double step,
                    DoubleSupplier getter, DoubleConsumer setter, int decimals, boolean compact) {
-        super(x, y, w, h, Component.empty());
+        super(x, y, width, height, Component.empty());
         this.min = min;
         this.max = max;
         this.step = step;
@@ -55,7 +47,15 @@ public class UiValue extends AbstractWidget {
         this.compact = compact;
     }
 
-    boolean editing() { return editing; }
+    public UiValue fractional() {
+        this.fractional = true;
+        this.displayed = null;
+        return this;
+    }
+
+    boolean editing() {
+        return this.editing;
+    }
 
     public UiValue tip(String tip) {
         this.tooltip = tip;
@@ -63,7 +63,7 @@ public class UiValue extends AbstractWidget {
     }
 
     public String tip() {
-        return !active && disabledTip != null ? disabledTip : tooltip;
+        return !this.active && this.disabledTip != null ? this.disabledTip : this.tooltip;
     }
 
     UiValue colors(Colors colors) {
@@ -71,242 +71,301 @@ public class UiValue extends AbstractWidget {
         return this;
     }
 
-    /** Cancel pending edits before focus loss so locking never commits a hidden value. */
     public UiValue lock(boolean locked, String reason) {
-        disabledTip = locked ? reason : null;
-        active = !locked;
-        if (locked) { cancelEdit(); super.setFocused(false); }
+        this.disabledTip = locked ? reason : null;
+        this.active = !locked;
+        if (locked) {
+            this.cancelEdit();
+            super.setFocused(false);
+        }
         return this;
     }
 
-    // —— 渲染 ——
-
     @Override
     protected void renderWidget(GuiGraphics gg, int mouseX, int mouseY, float partialTick) {
-        if (!active) cancelEdit();
-        boolean hover = active && isHovered();
-        boolean leftHover = hover && mouseX < getX() + hotZone();
-        boolean rightHover = hover && mouseX >= getX() + width - hotZone();
-        int text = colors == null ? UiTheme.text : colors.text();
-        int muted = colors == null ? UiTheme.muted : colors.muted();
-        int dim = colors == null ? UiTheme.dim : colors.dim();
-        int highlight = colors == null ? UiTheme.hover : colors.highlight();
-        UiKit.field(gg, getX(), getY(), width, height, colors == null ? UiTheme.field : colors.field());
-        if (colors != null) gg.renderOutline(getX(), getY(), width, height, UiTheme.alpha(muted, 105));
-        if (editing) {
-            UiKit.fillA(gg, getX() + hotZone(), getY() + 2, width - 2 * hotZone(), height - 4,
-                    highlight, replaceOnType ? 115 : 55);
+        if (!this.active) {
+            this.cancelEdit();
         }
-        if (leftHover) {
-            UiKit.fillA(gg, getX() + 1, getY() + 1, hotZone() - 1, height - 2, highlight, 70);
+        boolean hover = this.active && this.isHovered();
+        boolean leftHot = hover && mouseX < this.getX() + this.hotZone();
+        boolean rightHot = hover && mouseX >= this.getX() + this.width - this.hotZone();
+        int textColor = this.colors == null ? UiTheme.text : this.colors.text();
+        int mutedColor = this.colors == null ? UiTheme.muted : this.colors.muted();
+        int dimColor = this.colors == null ? UiTheme.dim : this.colors.dim();
+        int highlightColor = this.colors == null ? UiTheme.hover : this.colors.highlight();
+        PanelSkin.number(gg, this.getX(), this.getY(), this.width, this.height,
+                this.colors == null ? UiTheme.field : this.colors.field(), this, this.hotZone(), this.editing);
+        if (this.colors != null) {
+            gg.renderOutline(this.getX(), this.getY(), this.width, this.height, UiTheme.alpha(mutedColor, 105));
         }
-        if (rightHover) {
-            UiKit.fillA(gg, getX() + width - hotZone(), getY() + 1, hotZone() - 1, height - 2, highlight, 70);
+        if (this.editing) {
+            UiKit.fillA(gg, this.getX() + this.hotZone(), this.getY() + 2,
+                    this.width - 2 * this.hotZone(), this.height - 4, highlightColor, this.replaceOnType ? 115 : 55);
         }
-        int chevY = getY() + (height - 6) / 2;
-        if (active) {
-            int chevTint = hover ? text : muted;
-            UiKit.chevron(gg, 0, getX() + (hotZone() - 6) / 2, chevY, chevTint);
-            UiKit.chevron(gg, 1, getX() + width - hotZone() + (hotZone() - 6) / 2, chevY, chevTint);
+        if (leftHot) {
+            UiKit.fillA(gg, this.getX() + 1, this.getY() + 1, this.hotZone() - 1, this.height - 2, highlightColor, 70);
+        }
+        if (rightHot) {
+            UiKit.fillA(gg, this.getX() + this.width - this.hotZone(), this.getY() + 1,
+                    this.hotZone() - 1, this.height - 2, highlightColor, 70);
+        }
+        int chevY = this.getY() + (this.height - 6) / 2;
+        if (this.active) {
+            int chevColor = hover ? textColor : mutedColor;
+            UiKit.chevron(gg, 0, this.getX() + (this.hotZone() - 6) / 2, chevY, chevColor);
+            UiKit.chevron(gg, 1, this.getX() + this.width - this.hotZone() + (this.hotZone() - 6) / 2, chevY, chevColor);
         } else {
-            UiKit.fillA(gg, getX()+1, getY()+1, width-2, height-2, colors == null ? UiTheme.shade : colors.field(), 100);
-            UiKit.lock(gg,getX()+(compact?3:4),getY()+(height-6)/2,dim);
+            UiKit.fillA(gg, this.getX() + 1, this.getY() + 1, this.width - 2, this.height - 2,
+                    this.colors == null ? UiTheme.shade : this.colors.field(), 100);
+            UiKit.lock(gg, this.getX() + (this.compact ? 3 : 4), this.getY() + (this.height - 6) / 2, dimColor);
         }
-
         Font font = Minecraft.getInstance().font;
-        String shown = editing && !replaceOnType ? buffer + "_" : text();
-        int centerX = getX() + width / 2;
-        int tx = centerX - font.width(shown) / 2;
-        // 输入态中心可能超出箭头区，做一次裁剪
-        int scissorL = getX() + hotZone();
-        int scissorR = getX() + width - hotZone();
-        gg.enableScissor(scissorL, getY(), scissorR, getY() + height);
+        String label = this.editing && !this.replaceOnType ? this.buffer + "_" : this.text();
+        int centerX = this.getX() + this.width / 2;
+        int drawX = centerX - font.width(label) / 2;
+        int clipLeft = this.getX() + this.hotZone();
+        int clipRight = this.getX() + this.width - this.hotZone();
+        gg.enableScissor(clipLeft, this.getY(), clipRight, this.getY() + this.height);
         try {
-            // Keep the most recent digits visible while typing into a narrow field.
-            int drawX = editing && !replaceOnType && font.width(shown) > scissorR - scissorL
-                    ? scissorR - font.width(shown) : Math.max(tx, scissorL);
-            gg.drawString(font, shown, drawX, getY() + (height - 8) / 2,
-                    active ? text : dim, false);
+            int xPos = this.editing && !this.replaceOnType && font.width(label) > clipRight - clipLeft
+                    ? clipRight - font.width(label)
+                    : Math.max(drawX, clipLeft);
+            gg.drawString(font, label, xPos, this.getY() + (this.height - 8) / 2, this.active ? textColor : dimColor, false);
         } finally {
             gg.disableScissor();
         }
     }
 
     private int hotZone() {
-        return compact ? 10 : 12;
+        return this.compact ? 10 : 12;
     }
 
     private String text() {
-        double value = getter.getAsDouble();
+        double value = this.getter.getAsDouble();
         long bits = Double.doubleToLongBits(value);
-        if (displayed == null || bits != displayedBits) {
-            displayedBits = bits;
-            displayed = decimals <= 0 ? Long.toString(Math.round(value))
-                    : String.format(Locale.ROOT, "%." + decimals + "f", value);
+        if (this.displayed == null || bits != this.displayedBits) {
+            this.displayedBits = bits;
+            if (this.fractional) {
+                this.displayed = DensityMath.format(value);
+            } else {
+                this.displayed = this.decimals <= 0
+                        ? Long.toString(Math.round(value))
+                        : String.format(Locale.ROOT, "%." + this.decimals + "f", value);
+            }
         }
-        return displayed;
+        return this.displayed;
     }
-
-    // —— 交互 ——
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (!(active && visible) || !isMouseOver(mouseX, mouseY)) {
-            return false;
-        }
-        if (button != 0) {
-            return false;
-        }
-        if (mouseX < getX() + hotZone()) {
-            nudge(-1, Screen.hasShiftDown() ? 10 : 1);
+        if (this.active && this.visible && this.isMouseOver(mouseX, mouseY)) {
+            if (button != 0) return false;
+            if (mouseX < this.getX() + this.hotZone()) {
+                this.nudge(-1.0, Screen.hasShiftDown() ? 10 : 1);
+                return true;
+            }
+            if (mouseX >= this.getX() + this.width - this.hotZone()) {
+                this.nudge(1.0, Screen.hasShiftDown() ? 10 : 1);
+                return true;
+            }
+            this.beginEdit();
             return true;
         }
-        if (mouseX >= getX() + width - hotZone()) {
-            nudge(1, Screen.hasShiftDown() ? 10 : 1);
-            return true;
-        }
-        beginEdit();
-        return true;
+        return false;
     }
 
     private void beginEdit() {
-        if (!active || !visible) return;
-        if (editing) return;
-        editing = true;
-        replaceOnType = true;
-        buffer = text();
+        if (this.active && this.visible && !this.editing) {
+            this.editing = true;
+            this.replaceOnType = true;
+            this.buffer = this.text();
+        }
     }
 
-    private void nudge(double direction, int multiplier) {
-        if (!active || !visible) return;
-        cancelEdit();
-        double current = getter.getAsDouble();
-        double scale = Math.pow(10, decimals);
-        double value = clamp(Math.round((current + direction * step * multiplier) * scale) / scale);
-        if (Double.compare(current, value) != 0) setter.accept(value);
+    private void nudge(double dir, int mult) {
+        if (!this.active || !this.visible) return;
+        this.cancelEdit();
+        double current = this.getter.getAsDouble();
+        double next;
+        if (this.fractional) {
+            next = DensityMath.step(current, dir, mult, this.min, this.max);
+        } else {
+            double scale = Math.pow(10.0, this.decimals);
+            next = this.clamp(Math.round((current + dir * this.step * mult) * scale) / scale);
+        }
+        if (Double.compare(current, next) != 0) {
+            this.setter.accept(next);
+        }
     }
 
     private double clamp(double value) {
-        return Math.max(min, Math.min(max, value));
+        return Math.max(this.min, Math.min(this.max, value));
     }
 
     private void commit() {
-        boolean changed = !replaceOnType;
-        cancelEdit();
-        if (!active || !visible || !changed) return;
-        double parsed;
-        try {
-            parsed = Double.parseDouble(buffer);
-        } catch (NumberFormatException ignored) {
-            return;
+        boolean modified = !this.replaceOnType;
+        this.cancelEdit();
+        if (!this.active || !this.visible || !modified) return;
+        double next;
+        if (this.fractional) {
+            next = DensityMath.parse(this.buffer, this.min, this.max);
+            if (!Double.isFinite(next)) return;
+        } else {
+            double parsed;
+            try {
+                parsed = Double.parseDouble(this.buffer);
+            } catch (NumberFormatException ignored) {
+                return;
+            }
+            if (!Double.isFinite(parsed)) return;
+            double scale = Math.pow(10.0, this.decimals);
+            next = this.clamp(Math.round(this.clamp(parsed) * scale) / scale);
         }
-        if (!Double.isFinite(parsed)) return;
-        double scale = Math.pow(10, decimals);
-        double value = clamp(Math.round(clamp(parsed) * scale) / scale);
-        if (Double.compare(value, getter.getAsDouble()) != 0) setter.accept(value);
+        if (Double.compare(next, this.getter.getAsDouble()) != 0) {
+            this.setter.accept(next);
+        }
     }
 
     void cancelEdit() {
-        editing = false;
-        replaceOnType = false;
+        this.editing = false;
+        this.replaceOnType = false;
     }
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (!active || !visible) { editing = false; return false; }
-        if (keyCode == GLFW.GLFW_KEY_V && Screen.hasControlDown()) {
-            beginEdit();
-            String pasted = Minecraft.getInstance().keyboardHandler.getClipboard().trim().replace(',', '.');
-            String combined = (replaceOnType ? "" : buffer) + pasted;
-            if (combined.length() <= 12 && combined.matches(min < 0 ? "-?[0-9]+(?:\\.[0-9]+)?" : "[0-9]+(?:\\.[0-9]+)?")
-                    && (decimals > 0 || !combined.contains("."))) {
-                buffer = combined;
-                replaceOnType = false;
+        if (!this.active || !this.visible) {
+            this.editing = false;
+            return false;
+        }
+        if (keyCode == 86 && Screen.hasControlDown()) {
+            this.beginEdit();
+            String clip = Minecraft.getInstance().keyboardHandler.getClipboard().trim().replace(',', '.').replace('／', '/');
+            String next = (this.replaceOnType ? "" : this.buffer) + clip;
+            if (next.length() <= 12) {
+                boolean valid = this.fractional
+                        ? next.matches("[0-9]+(?:[./][0-9]+)?")
+                        : next.matches(this.min < 0.0 ? "-?[0-9]+(?:\\.[0-9]+)?" : "[0-9]+(?:\\.[0-9]+)?")
+                            && (this.decimals > 0 || !next.contains("."));
+                if (valid) {
+                    this.buffer = next;
+                    this.replaceOnType = false;
+                }
             }
             return true;
         }
-        if (!editing) {
-            if (keyCode != 257 && keyCode != 335 && keyCode != 32) return false;
-            beginEdit();
+        if (!this.editing) {
+            if (keyCode == 257 || keyCode == 335 || keyCode == 32) {
+                this.beginEdit();
+                return true;
+            }
+            return false;
+        }
+        if (keyCode == 257 || keyCode == 335) {
+            this.commit();
             return true;
         }
-        if (keyCode == 257 || keyCode == 335) { // Enter / 小键盘回车
-            commit();
-            return true;
-        }
-        if (keyCode == 256) { // Esc
-            cancelEdit();
+        if (keyCode == 256) {
+            this.cancelEdit();
             return true;
         }
         if (keyCode == 65 && Screen.hasControlDown()) {
-            replaceOnType = true;
+            this.replaceOnType = true;
             return true;
         }
-        if (keyCode == 259) { // Backspace
-            if (replaceOnType) {
-                buffer = "";
-                replaceOnType = false;
+        if (keyCode == 259) {
+            if (this.replaceOnType) {
+                this.buffer = "";
+                this.replaceOnType = false;
+            } else if (!this.buffer.isEmpty()) {
+                this.buffer = this.buffer.substring(0, this.buffer.length() - 1);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean charTyped(char ch, int modifiers) {
+        if (!this.active || !this.visible) {
+            this.editing = false;
+            return false;
+        }
+        boolean allowSlash = this.fractional && (ch == '/' || ch == '／');
+        boolean allowDot = (this.decimals > 0 || this.fractional) && (ch == '.' || ch == ',');
+        if (!this.editing) {
+            if (!this.isFocused()
+                    || ((ch < '0' || ch > '9') && (ch != '-' || !(this.min < 0.0)) && !allowDot && !allowSlash)) {
+                return false;
+            }
+            this.beginEdit();
+        }
+        if (ch == '-' && this.min < 0.0) {
+            if (this.replaceOnType) {
+                this.buffer = "-";
+            } else if (!this.buffer.startsWith("-") && this.buffer.length() < 12) {
+                this.buffer = "-" + this.buffer;
+            }
+            this.replaceOnType = false;
+            return true;
+        }
+        if (allowSlash) {
+            if (this.replaceOnType) {
+                this.buffer = "1/";
+                this.replaceOnType = false;
                 return true;
             }
-            if (!buffer.isEmpty()) {
-                buffer = buffer.substring(0, buffer.length() - 1);
+            if (this.buffer.length() < 12 && !this.buffer.contains("/") && !this.buffer.contains(".")) {
+                this.buffer = (this.buffer.isEmpty() ? "1" : this.buffer) + "/";
             }
             return true;
         }
-        return false;
-    }
-
-    @Override
-    public boolean charTyped(char chr, int modifiers) {
-        if (!active || !visible) { editing = false; return false; }
-        if (!editing) {
-            if (!isFocused() || !(chr >= '0' && chr <= '9' || chr == '-' && min < 0
-                    || decimals > 0 && (chr == '.' || chr == ','))) return false;
-            beginEdit();
-        }
-        if (chr == '-' && min < 0) {
-            if (replaceOnType) buffer = "-";
-            else if (!buffer.startsWith("-") && buffer.length() < 12) buffer = "-" + buffer;
-            replaceOnType = false;
-            return true;
-        }
-        if ((chr >= '0' && chr <= '9') || chr == '.' || chr == ',') {
-            if (replaceOnType) {
-                buffer = "";
-                replaceOnType = false;
-            }
-            if (buffer.length() < 12 && (chr != '.' && chr != ',' || decimals > 0 && !buffer.contains("."))) {
-                buffer += chr == ',' ? '.' : chr;
-            }
-            return true;
-        }
-        return false;
-    }
-
-    @Override
-    public void setFocused(boolean focused) {
-        if (!active || !visible) { editing = false; super.setFocused(false); return; }
-        if (!focused && editing) {
-            commit();
-        }
-        super.setFocused(focused);
-    }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-        if (!(active && visible) || !isMouseOver(mouseX, mouseY)) {
+        if ((ch < '0' || ch > '9') && ch != '.' && ch != ',') {
             return false;
         }
-        double dir = Math.signum(scrollY);
-        if (dir == 0) {
-            return false;
+        if (this.replaceOnType) {
+            this.buffer = "";
+            this.replaceOnType = false;
         }
-        nudge(dir, Screen.hasShiftDown() ? 10 : 1);
+        if (this.buffer.length() < 12) {
+            if (ch == '.' || ch == ',') {
+                if ((this.decimals > 0 || this.fractional) && !this.buffer.contains(".") && !this.buffer.contains("/")) {
+                    this.buffer = this.buffer + ".";
+                }
+            } else {
+                this.buffer = this.buffer + ch;
+            }
+        }
         return true;
     }
 
     @Override
-    protected void updateWidgetNarration(NarrationElementOutput output) {
-        output.add(NarratedElementType.TITLE, Component.literal(text()));
+    public void setFocused(boolean focused) {
+        if (this.active && this.visible) {
+            if (!focused && this.editing) {
+                this.commit();
+            }
+            super.setFocused(focused);
+        } else {
+            this.editing = false;
+            super.setFocused(false);
+        }
     }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
+        if (this.active && this.visible && this.isMouseOver(mouseX, mouseY)) {
+            double dir = Math.signum(scrollY);
+            if (dir == 0.0) return false;
+            this.nudge(dir, Screen.hasShiftDown() ? 10 : 1);
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    protected void updateWidgetNarration(NarrationElementOutput output) {
+        output.add(NarratedElementType.TITLE, Component.literal(this.text()));
+    }
+
+    static record Colors(int field, int text, int muted, int dim, int highlight) {}
 }

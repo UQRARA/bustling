@@ -82,8 +82,6 @@ public final class ToolParticles {
    }
 
    public static void tick() {
-
-
       if (ringTicks > 0) {
          Minecraft var1 = Minecraft.getInstance();
          LocalPlayer var2 = var1.player;

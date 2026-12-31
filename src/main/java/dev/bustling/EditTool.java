@@ -14,7 +14,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class EditTool {
-   private static CrowdData.Emitter selected = null;
+   private static CrowdData.Emitter selected = PathBranches.owner(null);
    public static boolean selectMode = false;
    public static boolean groundMode = false;
    public static String pickTargetId;
@@ -37,19 +37,19 @@ public final class EditTool {
             }
          }
 
-         selected = null;
+         selected = PathBranches.owner(null);
       }
    }
 
    public static void clear() {
-      selected = null;
+      selected = PathBranches.owner(null);
    }
 
    public static void selectAt(Vec3 var0) {
-      CrowdData.Emitter var1 = PathBranches.owner(ToolAim.editShapeAt(var0));
+      CrowdData.Emitter var1 = ToolAim.editShapeAt(var0);
       Minecraft var2 = Minecraft.getInstance();
       if (var1 != null) {
-         selected = var1;
+         selected = PathBranches.owner(var1);
          ToolUi.flash();
          ToolConfig.density = var1.density;
          ToolConfig.width = var1.width;

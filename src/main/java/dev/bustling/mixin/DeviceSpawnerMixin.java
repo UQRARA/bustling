@@ -13,24 +13,33 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(SpawnerBlockEntity.class)
+@Mixin({SpawnerBlockEntity.class})
 public abstract class DeviceSpawnerMixin {
-    @Unique private boolean bustling$classified;
-    @Unique private boolean bustling$device;
+   @Unique
+   private boolean bustling$classified;
+   @Unique
+   private boolean bustling$device;
 
-    @Inject(method = "serverTick", at = @At("HEAD"), cancellable = true, require = 1)
-    private static void bustling$skipDeviceTick(Level level, BlockPos pos, BlockState state,
-                                                 SpawnerBlockEntity spawner, CallbackInfo callback) {
-        DeviceSpawnerMixin self = (DeviceSpawnerMixin)(Object)spawner;
-        if (!self.bustling$classified) {
-            self.bustling$classified = true;
-            ServerLevel server = (ServerLevel)level;
-            self.bustling$device = ServerCrowdStore.hasDevice(server, pos);
-            if (self.bustling$device) {
-                DeviceBlocks.disableSpawner(server, pos, spawner);
-                ServerCrowdStore.refreshDevicePower(server, pos);
-            }
-        }
-        if (self.bustling$device) callback.cancel();
-    }
+   @Inject(
+      method = {"serverTick"},
+      at = {@At("HEAD")},
+      cancellable = true,
+      require = 1
+   )
+   private static void bustling$skipDeviceTick(Level var0, BlockPos var1, BlockState var2, SpawnerBlockEntity var3, CallbackInfo var4) {
+      DeviceSpawnerMixin var5 = (DeviceSpawnerMixin)(Object)var3;
+      if (!var5.bustling$classified) {
+         var5.bustling$classified = true;
+         ServerLevel var6 = (ServerLevel)var0;
+         var5.bustling$device = ServerCrowdStore.hasDevice(var6, var1);
+         if (var5.bustling$device) {
+            DeviceBlocks.disableSpawner(var6, var1, var3);
+            ServerCrowdStore.refreshDevicePower(var6, var1);
+         }
+      }
+
+      if (var5.bustling$device) {
+         var4.cancel();
+      }
+   }
 }

@@ -2,113 +2,146 @@ package dev.bustling;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Locale;
-import net.minecraft.server.MinecraftServer;
+import java.util.stream.Stream;
 
-import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
-
-/** Makes explicitly installed packs available to YSM's normal custom model loader. */
 final class YsmModelImports {
-    private static final String GENERATED = "bustling_skin_packs";
-    private static final String MARKER = ".bustling-managed";
+   private static final String GENERATED = "bustling_skin_packs";
+   private static final String MARKER = ".bustling-managed";
 
-    private YsmModelImports() {}
+   private YsmModelImports() {
+   }
 
-    static void prepare(MinecraftServer server) {
-        if (!YsmSupport.available()) return;
-        try {
-            int count = stageModels(SkinPackFiles.root(), YsmSupport.customFolder());
-            if (count > 0) Bustling.LOGGER.info("Prepared {} Bustling model pack(s) for YSM", count);
-        } catch (IOException | RuntimeException failure) {
-            Bustling.LOGGER.warn("Could not prepare Bustling's YSM model directory", failure);
-        }
-    }
+   static void prepare(net.minecraft.server.MinecraftServer var0) {
+      if (YsmSupport.available()) {
+         try {
+            int var1 = stageModels(SkinPackFiles.root(), YsmSupport.customFolder());
+            if (var1 > 0) {
+               Bustling.LOGGER.info("Prepared {} Bustling model pack(s) for YSM", var1);
+            }
+         } catch (RuntimeException | IOException var2) {
+            Bustling.LOGGER.warn("Could not prepare Bustling's YSM model directory", var2);
+         }
+      }
+   }
 
-    static int stageModels(Path root, Path custom) throws IOException {
-        Path destination = custom.resolve(GENERATED);
-        boolean exists = Files.exists(destination, NOFOLLOW_LINKS);
-        if (exists && (!Files.isDirectory(destination, NOFOLLOW_LINKS)
-                || !Files.isRegularFile(destination.resolve(MARKER), NOFOLLOW_LINKS))) {
-            throw new IOException("YSM directory is already in use: " + destination);
-        }
-        Files.createDirectories(root);
-        Path stage = Files.createTempDirectory(root.getParent(), "ysm-import-");
-        Path next = stage.resolve("next");
-        Path prior = stage.resolve("prior");
-        try {
-            Files.createDirectory(next);
-            int count = 0;
-            Path nested = root.resolve("ysm");
-            if (Files.isDirectory(nested, NOFOLLOW_LINKS)) count += copyPacks(nested, next, false);
-            count += copyPacks(root, next, true);
-            if (count > 0) {
-                Files.writeString(next.resolve(MARKER), GENERATED);
-                Files.writeString(next.resolve("ysm-pack.json"), "{\"name\":\"Bustling\"}");
+   static int stageModels(Path var0, Path var1) throws IOException {
+      Path var2 = var1.resolve("bustling_skin_packs");
+      boolean var3 = Files.exists(var2, LinkOption.NOFOLLOW_LINKS);
+      if (!var3 || Files.isDirectory(var2, LinkOption.NOFOLLOW_LINKS) && Files.isRegularFile(var2.resolve(".bustling-managed"), LinkOption.NOFOLLOW_LINKS)) {
+         Files.createDirectories(var0);
+         Path var4 = Files.createTempDirectory(var0.getParent(), "ysm-import-");
+         Path var5 = var4.resolve("next");
+         Path var6 = var4.resolve("prior");
+
+         int var12;
+         try {
+            Files.createDirectory(var5);
+            int var7 = 0;
+            Path var8 = var0.resolve("ysm");
+            if (Files.isDirectory(var8, LinkOption.NOFOLLOW_LINKS)) {
+               var7 += copyPacks(var8, var5, false);
             }
 
-            Files.createDirectories(custom);
-            if (exists) Files.move(destination, prior);
+            var7 += copyPacks(var0, var5, true);
+            if (var7 > 0) {
+               Files.writeString(var5.resolve(".bustling-managed"), "bustling_skin_packs");
+               Files.writeString(var5.resolve("ysm-pack.json"), "{\"name\":\"Bustling\"}");
+            }
+
+            Files.createDirectories(var1);
+            if (var3) {
+               Files.move(var2, var6);
+            }
+
             try {
-                if (count > 0) Files.move(next, destination);
-            } catch (IOException failure) {
-                if (exists) {
-                    try {
-                        Files.move(prior, destination);
-                    } catch (IOException recovery) {
-                        failure.addSuppressed(recovery);
-                        Bustling.LOGGER.warn("Previous YSM model directory is at {}", prior);
-                    }
-                }
-                throw failure;
-            }
-            deleteTree(prior);
-            return count;
-        } finally {
-            // Retain any previous catalog whose restoration failed.
-            if (!Files.exists(prior, NOFOLLOW_LINKS)) deleteTree(stage);
-        }
-    }
+               if (var7 > 0) {
+                  Files.move(var5, var2);
+               }
+            } catch (IOException var17) {
+               if (var3) {
+                  try {
+                     Files.move(var6, var2);
+                  } catch (IOException var16) {
+                     var17.addSuppressed(var16);
+                     Bustling.LOGGER.warn("Previous YSM model directory is at {}", var6);
+                  }
+               }
 
-    private static int copyPacks(Path source, Path target, boolean root) throws IOException {
-        int count = 0;
-        try (var candidates = Files.list(source)) {
-            for (Path path : candidates.sorted().toList()) {
-                String name = path.getFileName().toString();
-                String extension = name.toLowerCase(Locale.ROOT);
-                Path output = target.resolve(name);
-                if (Files.exists(output, NOFOLLOW_LINKS)) continue;
-                if (Files.isRegularFile(path, NOFOLLOW_LINKS)
-                        && (extension.endsWith(".ysm")
-                            || !root && (extension.endsWith(".zip") || extension.endsWith(".7z")))) {
-                    Files.copy(path, output, NOFOLLOW_LINKS);
-                } else if (!root && Files.isDirectory(path, NOFOLLOW_LINKS)
-                        && Files.isRegularFile(path.resolve("ysm.json"), NOFOLLOW_LINKS)) {
-                    copyModelDirectory(path, output);
-                } else {
-                    continue;
-                }
-                count++;
+               throw var17;
             }
-        }
-        return count;
-    }
 
-    private static void copyModelDirectory(Path source, Path target) throws IOException {
-        try (var entries = Files.walk(source)) {
-            for (Path child : entries.toList()) {
-                Path output = target.resolve(source.relativize(child));
-                if (Files.isDirectory(child, NOFOLLOW_LINKS)) Files.createDirectories(output);
-                else if (Files.isRegularFile(child, NOFOLLOW_LINKS)) Files.copy(child, output, NOFOLLOW_LINKS);
+            deleteTree(var6);
+            var12 = var7;
+         } finally {
+            if (!Files.exists(var6, LinkOption.NOFOLLOW_LINKS)) {
+               deleteTree(var4);
             }
-        }
-    }
+         }
 
-    private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root, NOFOLLOW_LINKS)) return;
-        try (var entries = Files.walk(root)) {
-            for (Path child : entries.sorted(Comparator.reverseOrder()).toList()) Files.delete(child);
-        }
-    }
+         return var12;
+      } else {
+         throw new IOException("YSM directory is already in use: " + var2);
+      }
+   }
+
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   private static int copyPacks(Path var0, Path var1, boolean var2) throws IOException {
+      int var3 = 0;
+      try (Stream<Path> var6 = Files.list(var0)) {
+         for (Path var7 : var6.sorted().toList()) {
+            String var9 = var7.getFileName().toString();
+            String var10 = var9.toLowerCase(Locale.ROOT);
+            Path var11 = var1.resolve(var9);
+            if (!Files.exists(var11, LinkOption.NOFOLLOW_LINKS)) {
+               if (!Files.isRegularFile(var7, LinkOption.NOFOLLOW_LINKS)
+                  || !var10.endsWith(".ysm") && (var2 || !var10.endsWith(".zip") && !var10.endsWith(".7z"))) {
+                  if (var2
+                     || !Files.isDirectory(var7, LinkOption.NOFOLLOW_LINKS)
+                     || !Files.isRegularFile(var7.resolve("ysm.json"), LinkOption.NOFOLLOW_LINKS)) {
+                     continue;
+                  }
+
+                  copyModelDirectory(var7, var11);
+               } else {
+                  Files.copy(var7, var11, LinkOption.NOFOLLOW_LINKS);
+               }
+
+               var3++;
+            }
+         }
+         return var3;
+      }
+   }
+
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   private static void copyModelDirectory(Path var0, Path var1) throws IOException {
+      try (Stream<Path> var4 = Files.walk(var0)) {
+         for (Path var5 : var4.toList()) {
+            Path var7 = var1.resolve(var0.relativize(var5));
+            if (Files.isDirectory(var5, LinkOption.NOFOLLOW_LINKS)) {
+               Files.createDirectories(var7);
+            } else if (Files.isRegularFile(var5, LinkOption.NOFOLLOW_LINKS)) {
+               Files.copy(var5, var7, LinkOption.NOFOLLOW_LINKS);
+            }
+         }
+      }
+   }
+
+   // $VF: Could not inline inconsistent finally blocks
+   // Please report this to the Vineflower issue tracker, at https://github.com/Vineflower/vineflower/issues with a copy of the class file (if you have the rights to distribute it!)
+   private static void deleteTree(Path var0) throws IOException {
+      if (Files.exists(var0, LinkOption.NOFOLLOW_LINKS)) {
+         try (Stream<Path> var3 = Files.walk(var0)) {
+            for (Path var4 : var3.sorted(Comparator.reverseOrder()).toList()) {
+               Files.delete(var4);
+            }
+         }
+      }
+   }
 }
