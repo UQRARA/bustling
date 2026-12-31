@@ -22,6 +22,7 @@ final class CrowdSettings {
         Scope scope() { return scope; }
 
         boolean supported(CrowdData.Emitter row) {
+            if (SoundDeviceData.isSoundDevice(row)) return false;
             return switch (scope) {
                 case SHARED -> true;
                 case LAYOUT -> !DiffuserData.isDiffuser(row);
@@ -62,7 +63,6 @@ final class CrowdSettings {
 
     static void paste(CrowdData.Emitter target, CrowdData.Emitter template) {
         var fields = EnumSet.allOf(Field.class);
-        // Redstone mode is handled by the clipboard's negotiated client path.
         fields.remove(Field.REDSTONE);
         paste(target, template, fields);
     }
@@ -77,7 +77,9 @@ final class CrowdSettings {
                     || applicable.contains(Field.DEVICE_RADIUS) || applicable.contains(Field.DEVICE_LIMIT)) {
                 DiffuserData.refresh(target);
             }
-        } else if (applicable.contains(Field.DENSITY)) target.applyDensity();
+        } else if (applicable.contains(Field.DENSITY)) {
+            target.applyDensity();
+        }
         return true;
     }
 
@@ -88,7 +90,10 @@ final class CrowdSettings {
 
     private static void copy(CrowdData.Emitter target, CrowdData.Emitter source, Set<Field> fields) {
         for (Field field : fields) switch (field) {
-            case DENSITY -> target.density = source.density;
+            case DENSITY -> {
+                target.density = source.density;
+                target.densityExact = source.densityExact;
+            }
             case SPEED -> {
                 target.speed = source.speed;
                 target.speedMin = source.speedMin;
@@ -147,7 +152,10 @@ final class CrowdSettings {
                 target.diffuserLimit = source.diffuserLimit;
                 target.diffuserDecay = source.diffuserDecay;
             }
-            case REDSTONE -> target.redstoneControlled = Boolean.TRUE.equals(source.redstoneControlled);
+            case REDSTONE -> {
+                target.redstoneControlled = Boolean.TRUE.equals(source.redstoneControlled);
+                target.redstoneTiered = source.redstoneTiered;
+            }
         }
     }
 

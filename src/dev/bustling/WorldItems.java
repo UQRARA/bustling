@@ -31,19 +31,21 @@ public final class WorldItems {
         alias(items, "copy_tool", "shulker_shell");
         alias(items, "world_panel", "heart_of_the_sea");
         alias(items, "client_settings", "heart_of_the_sea");
+        alias(items, "district_tool", "heart_of_the_sea");
         alias(items, "crowd_diffuser", "spawner");
         alias(items, "diffusion_device", "spawner");
+        alias(items, "sound_device", "spawner");
         items.register(bus);
 
         var blocks = DeferredRegister.create(Registries.BLOCK, "bustling");
         alias(blocks, "crowd_diffuser", "spawner");
         alias(blocks, "diffusion_device", "spawner");
+        alias(blocks, "sound_device", "spawner");
         blocks.register(bus);
 
-        // Concrete entity types are part of NeoForge's mandatory registry handshake.
-        // Crowd actors, including combatants, are virtual and need no registry entry.
         if (FMLEnvironment.dist.isClient()) registerToolsTab(bus);
         bus.addListener(DiffuserPowerPayload::register);
+        bus.addListener(DistrictDispatchPayload::register);
         bus.addListener(LayoutPayloads::register);
         NeoForge.EVENT_BUS.addListener(WorldItems::registerCommands);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPermissionNodes);
@@ -53,6 +55,11 @@ public final class WorldItems {
         NeoForge.EVENT_BUS.addListener(LevelNavigation::chunkUnloaded);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onExplosionDetonate);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onCrowdProjectileImpact);
+        WantedTracker.SERVER.setScopeResolver((emitter, x, z) -> JurisdictionZones.scopeKey(ServerCrowdStore.emitters(), emitter, x, z));
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onServerProjectileSweep);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobSpawnPlacementCheck);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobSpawnPositionCheck);
+        NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onMobFinalizeSpawn);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(ServerCrowdCompute::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(DeviceBlocks::drop);
@@ -79,8 +86,19 @@ public final class WorldItems {
         tabs.register(bus);
     }
 
+    private static final ToolItems.Kind[] TAB_ORDER = {
+            ToolItems.Kind.REGION,
+            ToolItems.Kind.POINT,
+            ToolItems.Kind.OBJECT,
+            ToolItems.Kind.COPY,
+            ToolItems.Kind.SETTINGS,
+            ToolItems.Kind.DISTRICT,
+            ToolItems.Kind.DEVICE,
+            ToolItems.Kind.SOUND_DEVICE
+    };
+
     private static void addTools(CreativeModeTab.Output output) {
-        for (ToolItems.Kind kind : ToolItems.Kind.values()) {
+        for (ToolItems.Kind kind : TAB_ORDER) {
             output.accept(kind.stack(), CreativeModeTab.TabVisibility.PARENT_TAB_ONLY);
         }
     }

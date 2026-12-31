@@ -6,17 +6,20 @@ final class CrowdExcursion {
     double x, z;
     long unseenSince = -1;
     int observed = -1;
+    int returnStuckTicks;
 
     boolean start(double px, double pz) {
         if (active && !returning) return false;
         if (!active) { x = px; z = pz; }
         active = true;
         returning = false;
+        returnStuckTicks = 0;
         return true;
     }
 
     boolean back(CrowdData.Emitter layout, double px, double pz, double radius) {
-        return Math.hypot(px-x,pz-z) < .55 && PathBranches.insideTravelArea(layout,px,pz,radius);
+        return PathBranches.inside(layout, px, pz, radius)
+                || (Math.hypot(px - x, pz - z) < .55 && PathBranches.insideTravelArea(layout, px, pz, radius));
     }
 
     boolean lost(int target, long now, boolean visible) {
@@ -30,5 +33,6 @@ final class CrowdExcursion {
         active = returning = false;
         unseenSince = -1;
         observed = -1;
+        returnStuckTicks = 0;
     }
 }

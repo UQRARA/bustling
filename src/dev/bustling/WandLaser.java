@@ -30,7 +30,7 @@ public final class WandLaser {
     public static void placed(Vec3 point, ToolConfig.Mode mode) {
         if (!WorldSystem.enabled || mode == ToolConfig.Mode.DELETE) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null || !ToolItems.isRegion(mc.player.getMainHandItem())) return;
+        if (mc.level == null || mc.player == null || !(ToolItems.isRegion(mc.player.getMainHandItem()) || ToolItems.isDistrict(mc.player.getMainHandItem()))) return;
 
         if (shotLevel != mc.level) clear();
         shotLevel = mc.level;
@@ -61,7 +61,7 @@ public final class WandLaser {
         if (shots.isEmpty() || event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
         Minecraft mc = Minecraft.getInstance();
         if (!WorldSystem.enabled || mc.level != shotLevel || mc.player == null
-                || !ToolItems.isRegion(mc.player.getMainHandItem())) {
+                || !(ToolItems.isRegion(mc.player.getMainHandItem()) || ToolItems.isDistrict(mc.player.getMainHandItem()))) {
             clear();
             return;
         }

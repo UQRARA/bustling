@@ -15,9 +15,11 @@ final class DwellHud {
     static void render(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.screen != null || mc.options.hideGui) return;
+        var g = event.getGuiGraphics();
+        JurisdictionClient.renderBanner(g);
+        JurisdictionClient.renderInfoBox(g);
         double progress = CrowdNavigation.dwellProgress(mc);
         if (progress < 0) return;
-        var g = event.getGuiGraphics();
         int left = (g.guiWidth() - SIZE) / 2, top = 8;
         int fill = WorldSystem.playerRadius < 0 ? 0xF8FAFC : 0xFF5D62;
         for (int i = 0; i < CIRCLE.length; i++) {

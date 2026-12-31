@@ -9,6 +9,7 @@ import java.util.UUID;
 /** Separate rows can refer to the same model while retaining their own weight and group. */
 final class ObjectEntries {
     static volatile java.util.function.Consumer<String> clientDropGroup = id -> {};
+    static volatile java.util.function.BiConsumer<CrowdData.Emitter, CrowdData.Emitter.MobWeight> squadPickHook;
     private static final int LIMIT = 512;
 
     private ObjectEntries() {}
@@ -48,11 +49,13 @@ final class ObjectEntries {
         if (row == null || id == null || CrowdRoster.isWhiteAppearance(row)
                 || id.equals("bustling:steve") || id.equals("bustling:alex")) return false;
         if (row.mobs == null) row.mobs = new ArrayList<>();
-        row.mobs.removeIf(mob -> mob == null || mob.id.equals("bustling:steve") || mob.id.equals("bustling:alex"));
+        if (squadPickHook == null) row.mobs.removeIf(mob -> mob == null || mob.id.equals("bustling:steve") || mob.id.equals("bustling:alex"));
         if (row.mobs.size() >= LIMIT) return false;
         var entry = new CrowdData.Emitter.MobWeight(id, 1, nbt == null ? "" : nbt, name == null ? "" : name);
         entry.entryId = UUID.randomUUID().toString();
         row.mobs.add(entry);
+        var hook = squadPickHook;
+        if (hook != null) hook.accept(row, entry);
         return true;
     }
 

@@ -42,7 +42,7 @@ public final class ToolScreen extends UiScreen {
 
     private static CrowdData.Emitter selection() {
         var row = EditTool.selected();
-        return DiffuserData.isDiffuser(row) ? null : row;
+        return (DiffuserData.isDiffuser(row) || SoundDeviceData.isSoundDevice(row)) ? null : row;
     }
 
     @Override protected String titleText() {
@@ -62,15 +62,15 @@ public final class ToolScreen extends UiScreen {
         boolean compact = area.h() < 130;
         int tabH = compact ? 15 : UiMetrics.ROW_H;
         UiRect tabBar = area.topSlice(tabH);
-        area = area.trimTop(tabH, compact ? 3 : 5);
+        area = area.trimTop(tabH, compact ? 3 : UiMetrics.GAP_TIGHT);
         topRule = area.topSlice(2);
-        area = area.trimTop(2, compact ? 3 : 5);
+        area = area.trimTop(2, compact ? 3 : UiMetrics.GAP_TIGHT);
 
         if (area.h() >= 96) {
             footerRect = area.bottomSlice(13);
-            area = area.trimBottom(13, compact ? 3 : 5);
+            area = area.trimBottom(13, compact ? 3 : UiMetrics.GAP_TIGHT);
             footerRule = area.bottomSlice(2);
-            area = area.trimBottom(2, compact ? 3 : 5);
+            area = area.trimBottom(2, compact ? 3 : UiMetrics.GAP_TIGHT);
         } else {
             footerRect = UiRect.EMPTY;
             footerRule = UiRect.EMPTY;
@@ -90,20 +90,21 @@ public final class ToolScreen extends UiScreen {
         leftCard = cols[0];
         rightCard = cols[1];
 
-        UiRect leftInner = leftCard.inset(5, 4);
-        UiRect rightInner = rightCard.inset(5, 4);
-        int rowGap = leftInner.h() >= 84 ? 4 : 2;
+        UiRect leftInner = leftCard.inset(UiMetrics.PAD_COMPACT, UiMetrics.GAP_TIGHT);
+        UiRect rightInner = rightCard.inset(UiMetrics.PAD_COMPACT, UiMetrics.GAP_TIGHT);
+        int rowGap = leftInner.h() >= 84 ? UiMetrics.GAP_TIGHT : 2;
         leftRows = leftInner.rows(4, rowGap);
         rightRows = rightInner.rows(4, rowGap);
         fieldWidth = Math.clamp(leftInner.w() - 56, 36, 62);
 
-        value(leftRows[0], 1, 200, 1, () -> ToolConfig.density, v -> {
-            ToolConfig.density = (int) Math.round(v);
-            apply(row -> {
-                row.density = ToolConfig.density;
-                row.applyDensity();
-            });
-        }, 0, "tool.density_tip");
+        value(leftRows[0], DensityMath.MIN_FRACTION, DensityMath.MAX_DENSITY, 1,
+                ToolConfig::effectiveDensity, v -> {
+                    ToolConfig.setDensity(v);
+                    apply(row -> {
+                        DensityMath.set(row, ToolConfig.effectiveDensity());
+                        row.applyDensity();
+                    });
+                }, 0, "tool.density_tip").fractional();
         value(leftRows[1], 1, 20, .5, () -> ToolConfig.width, v -> {
             ToolConfig.width = v;
             apply(row -> {
@@ -113,11 +114,11 @@ public final class ToolScreen extends UiScreen {
         }, 1, "tool.width_tip");
         value(leftRows[2], CrowdSpeed.MIN, CrowdSpeed.MAX, .05, ToolConfig::lowerSpeed, v -> {
             ToolConfig.setLowerSpeed(v);
-            apply(ToolConfig::applySpeed);
+            apply(ToolConfig::applySpeedOnly);
         }, 2, "tool.speed_min_tip");
         value(leftRows[3], CrowdSpeed.MIN, CrowdSpeed.MAX, .05, ToolConfig::upperSpeed, v -> {
             ToolConfig.setUpperSpeed(v);
-            apply(ToolConfig::applySpeed);
+            apply(ToolConfig::applySpeedOnly);
         }, 2, "tool.speed_max_tip");
 
         value(rightRows[0], 0, 2, .1, () -> selection() == null ? PathSettings.get() : DiffuserData.climb(selection()), v -> {
@@ -162,13 +163,14 @@ public final class ToolScreen extends UiScreen {
         ToolHud.notify(tr(ToolConfig.invertedArea ? "notice.inverted_on" : "notice.inverted_off"));
     }
 
-    private void value(UiRect row, double min, double max, double step,
-                       DoubleSupplier get, DoubleConsumer set, int decimals, String tip) {
+    private UiValue value(UiRect row, double min, double max, double step,
+                          DoubleSupplier get, DoubleConsumer set, int decimals, String tip) {
         int h = Math.min(UiMetrics.ROW_H, Math.max(12, row.h()));
         int y = row.y() + (row.h() - h) / 2;
         var val = new UiValue(row.right() - fieldWidth, y, fieldWidth, h,
                 min, max, step, get, set, decimals, fieldWidth < 58).tip(tr(tip));
         fields.add(addRenderableWidget(val));
+        return val;
     }
 
     private static void apply(Consumer<CrowdData.Emitter> update) {

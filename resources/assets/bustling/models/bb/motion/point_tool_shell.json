@@ -1,11 +1,10 @@
 {
   "ambientocclusion": false,
-  "textures": {
-    "atlas": "bustling:block/bustling_models/tools",
-    "particle": "bustling:block/bustling_models/tools",
-    "finish": "bustling:block/bustling_models/point_glass"
-  },
   "render_type": "minecraft:translucent",
+  "textures": {
+    "atlas": "bustling:block/bustling_models/workshop_tools",
+    "particle": "bustling:block/bustling_models/workshop_tools"
+  },
   "elements": [
     {
       "from": [
@@ -18,93 +17,6 @@
         21,
         10.5
       ],
-      "faces": {
-        "north": {
-          "texture": "#finish",
-          "uv": [
-            0.0,
-            0.0,
-            5.0,
-            5.0
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "east": {
-          "texture": "#finish",
-          "uv": [
-            0.0,
-            0.0,
-            5.0,
-            5.0
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "south": {
-          "texture": "#finish",
-          "uv": [
-            0.0,
-            0.0,
-            5.0,
-            5.0
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "west": {
-          "texture": "#finish",
-          "uv": [
-            0.0,
-            0.0,
-            5.0,
-            5.0
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "up": {
-          "texture": "#finish",
-          "uv": [
-            0.0,
-            0.0,
-            5.0,
-            5.0
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        },
-        "down": {
-          "texture": "#finish",
-          "uv": [
-            0.0,
-            0.0,
-            5.0,
-            5.0
-          ],
-          "neoforge_data": {
-            "block_light": 15,
-            "sky_light": 15,
-            "ambient_occlusion": false
-          }
-        }
-      },
-      "shade": false,
       "rotation": {
         "origin": [
           8,
@@ -114,6 +26,93 @@
         "axis": "y",
         "angle": 45,
         "rescale": false
+      },
+      "shade": false,
+      "faces": {
+        "north": {
+          "texture": "#atlas",
+          "uv": [
+            7.125,
+            0.125,
+            8.375,
+            1.375
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "south": {
+          "texture": "#atlas",
+          "uv": [
+            7.125,
+            0.125,
+            8.375,
+            1.375
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "west": {
+          "texture": "#atlas",
+          "uv": [
+            7.125,
+            0.125,
+            8.375,
+            1.375
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "east": {
+          "texture": "#atlas",
+          "uv": [
+            7.125,
+            0.125,
+            8.375,
+            1.375
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "up": {
+          "texture": "#atlas",
+          "uv": [
+            7.125,
+            0.125,
+            8.375,
+            1.375
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        },
+        "down": {
+          "texture": "#atlas",
+          "uv": [
+            7.125,
+            0.125,
+            8.375,
+            1.375
+          ],
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        }
       }
     }
   ]

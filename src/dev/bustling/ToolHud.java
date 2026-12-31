@@ -1,7 +1,7 @@
 package dev.bustling;
 
-import static dev.bustling.Texts.tr;
-
+import dev.bustling.ToolConfig.Mode;
+import dev.bustling.ToolItems.Kind;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -10,158 +10,250 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 
-/** Centered tool HUD above the hotbar; native actionbar and item-name layers remain free. */
 public final class ToolHud {
-    private static final int MARGIN=8, PADDING=6, BOTTOM_CLEARANCE=72;
-    private static final int BACKGROUND=0xE52A313D, OUTLINE=0xEE171B22;
-    private static final int TEXT=0xFFF2EEE6;
-    private static final int AREA=0x86CFD6, PATH=0xE7CF87, DELETE=0xE79A90;
-    private static final int EDIT=0x96CFA4, WORLD=0x91AFDA, COPY=0xC7A57F;
-    private static String notice="";
+    private static final int MARGIN = 8;
+    private static final int PADDING = 6;
+    private static final int BOTTOM_CLEARANCE = 72;
+    private static final int BACKGROUND = -450219715;
+    private static final int OUTLINE = -300475614;
+    private static final int TEXT = -856346;
+    private static final int AREA = 8835030;
+    private static final int PATH = 15191943;
+    private static final int DELETE = 15178384;
+    private static final int EDIT = 9883556;
+    private static final int WORLD = 9547738;
+    private static final int COPY = 13084031;
+    private static String notice = "";
     private static Object noticeWorld;
     private static ToolItems.Kind lastHeldKind;
-    private static long noticeUntilTick,noticeUntilNanos;
+    private static long noticeUntilTick;
+    private static long noticeUntilNanos;
 
-    private ToolHud() {}
-
-    public static void notify(String text) {
-        if(text==null || text.isBlank())return;
-        Minecraft mc=Minecraft.getInstance();
-        if(mc.level==null || mc.player==null)return;
-        String clean=text.replace('\n',' ').replace('\r',' ').trim();
-        int count=clean.codePointCount(0,clean.length());
-        if(count>512)clean=clean.substring(0,clean.offsetByCodePoints(0,512));
-        notice=clean;
-        noticeWorld=mc.level;
-        noticeUntilTick=mc.level.getGameTime()+80;
-        noticeUntilNanos=System.nanoTime()+4_000_000_000L;
+    private ToolHud() {
     }
 
-    /** Replacement for known client-only tool feedback calls; boolean kept for call-site ABI. */
-    public static void message(Player player,Component component,boolean actionbar) {
-        if(component!=null)notify(component.getString());
+    public static void notify(String var0) {
+        if (var0 != null && !var0.isBlank()) {
+            Minecraft var1 = Minecraft.getInstance();
+            if (var1.level != null && var1.player != null) {
+                String var2 = var0.replace('\n', ' ').replace('\r', ' ').trim();
+                int var3 = var2.codePointCount(0, var2.length());
+                if (var3 > 512) {
+                    var2 = var2.substring(0, var2.offsetByCodePoints(0, 512));
+                }
+
+                notice = var2;
+                noticeWorld = var1.level;
+                noticeUntilTick = var1.level.getGameTime() + 80L;
+                noticeUntilNanos = System.nanoTime() + 4000000000L;
+            }
+        }
     }
 
-    /** Keep selection feedback state without forcing vanilla's bottom item-name popup. */
+    public static void message(Player var0, Component var1, boolean var2) {
+        if (var1 != null) {
+            notify(var1.getString());
+        }
+
+    }
+
     public static void flash() {
         SelectionTool.noteStateChanged();
     }
 
-    private static String group(CrowdData.Emitter emitter) {
-        if (emitter == null || emitter.id == null || emitter.id.isBlank()) return tr("common.not_selected");
-        if (NodeGeometry.inverted(emitter)) return tr("common.area_inverted_id", emitter.id);
-        if (InfoPoints.isPoint(emitter)) return tr("point." + InfoPoints.type(emitter).key());
-        if (DiffuserData.isDiffuser(emitter)) return tr("common.device");
-        int total = WorldSystem.enabled ? WorldSystem.count(emitter) : emitter.count;
-        if (total <= 0) return emitter.id;
-        boolean combat = WorldSystem.ragdollCombat;
-        String pop = combat
-                ? tr("common.population_alive", CrowdRagdolls.aliveCount(emitter, total), total)
-                : tr("common.population", total);
-        if (combat && CrowdRagdolls.deadCount(emitter) > 0) {
-            Minecraft mc = Minecraft.getInstance();
-            return emitter.id + " · " + pop + " · " + tr("crowd.respawn_in", CrowdRagdolls.formatRespawnCountdown(mc.level));
-        }
-        return emitter.id + " · " + pop;
-    }
-
-    private static String status(Minecraft mc, ItemStack item) {
-        if (ToolItems.isRegion(item)) {
-            String mode = tr(switch (ToolConfig.mode) {
-                case AREA -> ToolConfig.invertedArea ? "common.area_inverted" : "common.area";
-                case PATH -> "common.path";
-                case DELETE -> "common.delete";
-                case NODES -> "node.title";
-            });
-            if (ToolConfig.mode == ToolConfig.Mode.NODES) return tr("hud.separator", mode, NodeTool.status(mc));
-            CrowdData.Emitter target = ToolAim.current(mc).target();
-            String label = group(target);
-            if (ToolConfig.mode == ToolConfig.Mode.AREA && !SelectionTool.areaPoints().isEmpty()) {
-                label = tr("hud.area_points", SelectionTool.areaPoints().size());
+    private static String group(CrowdData.Emitter var0) {
+        if (var0 != null && var0.id != null && !var0.id.isBlank()) {
+            if (NodeGeometry.inverted(var0)) {
+                return Texts.tr("common.area_inverted_id", new Object[]{var0.id});
+            } else if (InfoPoints.isPoint(var0)) {
+                return Texts.tr("point." + InfoPoints.type(var0).key());
+            } else if (SoundDeviceData.isSoundDevice(var0)) {
+                String code = SoundDeviceData.nodeLabel(var0);
+                return code.isEmpty() ? Texts.tr("common.sound_device") : Texts.tr("sound_device.title_node", code);
+            } else if (DiffuserData.isDiffuser(var0)) {
+                return Texts.tr("common.device");
+            } else {
+                int var1 = WorldSystem.enabled ? WorldSystem.count(var0) : var0.count;
+                if (var1 <= 0) {
+                    return var0.id;
+                } else {
+                    boolean var2 = WorldSystem.ragdollCombat;
+                    String var3 = var2 ? Texts.tr("common.population_alive", new Object[]{CrowdRagdolls.aliveCount(var0, var1), var1}) : Texts.tr("common.population", new Object[]{var1});
+                    if (var2 && CrowdRagdolls.deadCount(var0) > 0) {
+                        Minecraft var4 = Minecraft.getInstance();
+                        return var0.id + " · " + var3 + " · " + Texts.tr("crowd.respawn_in", new Object[]{CrowdRagdolls.formatRespawnCountdown(var4.level)});
+                    } else {
+                        return var0.id + " · " + var3;
+                    }
+                }
             }
-            CrowdData.Emitter active = SelectionTool.activePath;
-            if (ToolConfig.mode == ToolConfig.Mode.PATH && active != null) {
-                label = tr("hud.path_points", group(active), active.path == null ? 0 : active.path.size());
+        } else {
+            return Texts.tr("common.not_selected");
+        }
+    }
+
+    private static String status(Minecraft var0, ItemStack var1) {
+        if (ToolItems.isRegion(var1)) {
+            String var10000;
+            switch (ToolConfig.mode) {
+                case AREA:
+                    var10000 = ToolConfig.invertedArea ? "common.area_inverted" : "common.area";
+                    break;
+                case PATH:
+                    var10000 = "common.path";
+                    break;
+                case DELETE:
+                    var10000 = "common.delete";
+                    break;
+                case NODES:
+                    var10000 = "node.title";
+                    break;
+                default:
+                    throw new MatchException((String)null, (Throwable)null);
             }
-            return tr("hud.separator", mode, label);
+
+            String var6 = Texts.tr(var10000);
+            if (ToolConfig.mode == Mode.NODES) {
+                return Texts.tr("hud.separator", new Object[]{var6, NodeTool.status(var0)});
+            } else {
+                CrowdData.Emitter var7 = ToolAim.current(var0).target();
+                String var4 = group(var7);
+                if (ToolConfig.mode == Mode.AREA && !SelectionTool.areaPoints().isEmpty()) {
+                    var4 = Texts.tr("hud.area_points", new Object[]{SelectionTool.areaPoints().size()});
+                }
+
+                CrowdData.Emitter var5 = SelectionTool.activePath;
+                if (ToolConfig.mode == Mode.PATH && var5 != null) {
+                    var4 = Texts.tr("hud.path_points", new Object[]{group(var5), var5.path == null ? 0 : var5.path.size()});
+                }
+
+                return Texts.tr("hud.separator", new Object[]{var6, var4});
+            }
+        } else if (ToolItems.isObject(var1)) {
+            if (EditTool.groundMode) {
+                return Texts.tr("hud.separator", new Object[]{Texts.tr("hud.ground"), group(EditTool.selected())});
+            } else {
+                return EditTool.selectMode ? Texts.tr("hud.separator", new Object[]{Texts.tr("hud.pick"), group(EditTool.selected())}) : Texts.tr("hud.separator", new Object[]{Texts.tr("common.editor"), group(ToolAim.current(var0).target())});
+            }
+        } else if (ToolItems.kind(var1) == Kind.POINT) {
+            return Texts.tr("hud.separator", new Object[]{Texts.tr(InfoPointTool.modeKey()), InfoPointTool.hudDetail(var0)});
+        } else if (ToolItems.kind(var1) == Kind.DISTRICT) {
+            return DistrictTool.hudStatus(var0);
+        } else if (ToolItems.isCopy(var1)) {
+            return Texts.tr("hud.separator", new Object[]{Texts.tr("common.copy"), CopyTool.stateText()});
+        } else if (ToolItems.isSettings(var1)) {
+            String var2 = WorldSystem.useEmitterCounts ? Texts.tr("world.layout_counts") : Texts.tr("world.local_cap", new Object[]{WorldSystem.maxTotal});
+            String var3 = WorldSystem.activeEnabled ? Texts.tr(WorldSystem.viewPrioritizedActivity() ? "world.focus_readout" : "world.standard_readout", new Object[]{WorldSystem.activeRadius}) : Texts.tr("world.passive");
+            return Texts.tr("hud.separator", new Object[]{Texts.tr("common.settings"), var2 + " · " + var3});
+        } else if (ToolItems.isSoundDevice(var1)) {
+            return Texts.tr("hud.separator", new Object[]{Texts.tr("common.sound_device"), SoundDeviceClient.hudStatus(var0.level)});
+        } else {
+            return null;
         }
-        if (ToolItems.isObject(item)) {
-            if (EditTool.groundMode) return tr("hud.separator", tr("hud.ground"), group(EditTool.selected()));
-            if (EditTool.selectMode) return tr("hud.separator", tr("hud.pick"), group(EditTool.selected()));
-            return tr("hud.separator", tr("common.editor"), group(ToolAim.current(mc).target()));
-        }
-        if (ToolItems.kind(item) == ToolItems.Kind.POINT) return tr("hud.separator", tr(InfoPointTool.modeKey()), InfoPointTool.hudDetail(mc));
-        if (ToolItems.isCopy(item)) return tr("hud.separator", tr("common.copy"), CopyTool.stateText());
-        if (ToolItems.isSettings(item)) {
-            String count = WorldSystem.useEmitterCounts ? tr("world.layout_counts") : tr("world.local_cap", WorldSystem.maxTotal);
-            String active = WorldSystem.activeEnabled
-                    ? tr(WorldSystem.viewPrioritizedActivity() ? "world.view_active_radius" : "common.active_radius",
-                            WorldSystem.activeRadius) : tr("world.passive");
-            return tr("hud.separator", tr("common.settings"), count + " · " + active);
-        }
-        return null;
     }
 
-    private static int accent(ItemStack item){
-        if(ToolItems.kind(item)==ToolItems.Kind.POINT)return InfoPointTool.color();
-        if(ToolItems.isRegion(item))return switch(ToolConfig.mode){case AREA->AREA;case PATH->PATH;case DELETE->DELETE;case NODES->NodeTool.COLOR;};
-        if(ToolItems.isObject(item))return EDIT;
-        return ToolItems.isSettings(item)?WORLD:COPY;
-    }
+    private static int accent(ItemStack var0) {
+        if (ToolItems.kind(var0) == Kind.POINT) {
+            return InfoPointTool.color();
+        } else if (ToolItems.kind(var0) == Kind.DISTRICT) {
+            return DistrictTool.accentColor();
+        } else if (ToolItems.isRegion(var0)) {
+            int var10000;
+            switch (ToolConfig.mode) {
+                case AREA:
+                    var10000 = 8835030;
+                    break;
+                case PATH:
+                    var10000 = 15191943;
+                    break;
+                case DELETE:
+                    var10000 = 15178384;
+                    break;
+                case NODES:
+                    var10000 = 12429805;
+                    break;
+                default:
+                    throw new MatchException((String)null, (Throwable)null);
+            }
 
-    private static int tint(int rgb){
-        int r=((BACKGROUND>>16)&255)*4+(rgb>>16&255),g=((BACKGROUND>>8)&255)*4+(rgb>>8&255),b=(BACKGROUND&255)*4+(rgb&255);
-        return 0xE5000000|(r/5<<16)|(g/5<<8)|(b/5);
-    }
-
-    private static String fit(Font font,String text,int width) {
-        if(text==null || width<=0)return "";
-        if(font.width(text)<=width)return text;
-        String ellipsis="…";
-        if(font.width(ellipsis)>width)return "";
-        int low=0,high=text.codePointCount(0,text.length());
-        while(low<high){
-            int middle=(low+high+1)/2;
-            String prefix=text.substring(0,text.offsetByCodePoints(0,middle));
-            if(font.width(prefix+ellipsis)<=width)low=middle;else high=middle-1;
+            return var10000;
+        } else if (ToolItems.isObject(var0)) {
+            return 9883556;
+        } else if (ToolItems.isSoundDevice(var0)) {
+            return SoundDeviceClient.activeChannelColor();
+        } else {
+            return ToolItems.isSettings(var0) ? 9547738 : 13084031;
         }
-        return text.substring(0,text.offsetByCodePoints(0,low))+ellipsis;
     }
 
-    public static void onRenderGui(RenderGuiEvent.Post event) {
-        Minecraft mc=Minecraft.getInstance();
-        if(mc.level==null || mc.player==null || mc.screen!=null)return;
-        ItemStack held=mc.player.getMainHandItem();
-        ToolItems.Kind heldKind = ToolItems.kind(held);
-        if (heldKind != lastHeldKind) {
-            lastHeldKind = heldKind;
-            notice = "";
-            noticeUntilTick = 0;
-            noticeUntilNanos = 0;
+    private static int tint(int var0) {
+        int var1 = 168 + (var0 >> 16 & 255);
+        int var2 = 196 + (var0 >> 8 & 255);
+        int var3 = 244 + (var0 & 255);
+        return -452984832 | var1 / 5 << 16 | var2 / 5 << 8 | var3 / 5;
+    }
+
+    private static String fit(Font var0, String var1, int var2) {
+        if (var1 != null && var2 > 0) {
+            if (var0.width(var1) <= var2) {
+                return var1;
+            } else {
+                String var3 = "…";
+                if (var0.width(var3) > var2) {
+                    return "";
+                } else {
+                    int var4 = 0;
+                    int var5 = var1.codePointCount(0, var1.length());
+
+                    while(var4 < var5) {
+                        int var6 = (var4 + var5 + 1) / 2;
+                        String var7 = var1.substring(0, var1.offsetByCodePoints(0, var6));
+                        if (var0.width(var7 + var3) <= var2) {
+                            var4 = var6;
+                        } else {
+                            var5 = var6 - 1;
+                        }
+                    }
+
+                    return var1.substring(0, var1.offsetByCodePoints(0, var4)) + var3;
+                }
+            }
+        } else {
+            return "";
         }
-        if(!(ToolItems.isRegion(held) || ToolItems.isObject(held) || ToolItems.isCopy(held) || ToolItems.isSettings(held)
-                || heldKind == ToolItems.Kind.POINT))return;
-        String state=status(mc,held);
-        GuiGraphics gg=event.getGuiGraphics();
-        int available=gg.guiWidth()-MARGIN*2,availableHeight=gg.guiHeight()-MARGIN*2;
-        if(available<=PADDING*2||availableHeight<20)return;
-        String first=fit(mc.font,state,available-PADDING*2);
-        boolean visible=!notice.isEmpty() && noticeWorld==mc.level && mc.level.getGameTime()<noticeUntilTick
-                && System.nanoTime()-noticeUntilNanos<0;
-        String hint = NodeTool.active(mc) ? NodeTool.hint() : "";
-        String second=availableHeight>=34?fit(mc.font,visible ? notice : hint,available-PADDING*2):"";
-        int width=Math.min(available,Math.max(mc.font.width(first),mc.font.width(second))+PADDING*2);
-        int height=second.isEmpty()?20:34;
-        int left=(gg.guiWidth()-width)/2;
-        int bottom=Math.min(gg.guiHeight()-MARGIN,Math.max(MARGIN+height,gg.guiHeight()-BOTTOM_CLEARANCE)),top=bottom-height;
-        int color=0xFF000000|accent(held);
-        gg.fill(left,top,left+width,bottom,OUTLINE);
-        gg.fill(left+1,top+1,left+width-1,bottom-1,tint(color));
-        gg.fill(left+1,top+1,left+width-1,top+2,color);
-        UiKit.fillA(gg, left + 2, bottom - 2, 2, 1, UiTheme.copper, 120);
-        UiKit.fillA(gg, left + width - 4, bottom - 2, 2, 1, UiTheme.copper, 120);
-        int stateY=bottom-13;
-        gg.drawString(mc.font,first,(gg.guiWidth()-mc.font.width(first))/2,stateY,color,false);
-        if(!second.isEmpty())gg.drawString(mc.font,second,(gg.guiWidth()-mc.font.width(second))/2,stateY-13,TEXT,false);
+    }
+
+    public static void onRenderGui(RenderGuiEvent.Post var0) {
+        Minecraft var1 = Minecraft.getInstance();
+        if (var1.level != null && var1.player != null && var1.screen == null) {
+            ItemStack var2 = var1.player.getMainHandItem();
+            ToolItems.Kind var3 = ToolItems.kind(var2);
+            if (var3 != lastHeldKind) {
+                lastHeldKind = var3;
+                notice = "";
+                noticeUntilTick = 0L;
+                noticeUntilNanos = 0L;
+            }
+
+            if (ToolItems.isRegion(var2) || ToolItems.isObject(var2) || ToolItems.isCopy(var2) || ToolItems.isSettings(var2) || var3 == Kind.POINT || var3 == Kind.DISTRICT || var3 == Kind.SOUND_DEVICE) {
+                String var4 = status(var1, var2);
+                GuiGraphics var5 = var0.getGuiGraphics();
+                int var6 = var5.guiWidth() - 16;
+                int var7 = var5.guiHeight() - 16;
+                if (var6 > 12 && var7 >= 20) {
+                    String var8 = fit(var1.font, var4, var6 - 12);
+                    boolean var9 = !notice.isEmpty() && noticeWorld == var1.level && var1.level.getGameTime() < noticeUntilTick && System.nanoTime() - noticeUntilNanos < 0L;
+                    String var10 = NodeTool.active(var1) ? NodeTool.hint() : "";
+                    String var11 = var7 >= 34 ? fit(var1.font, var9 ? notice : var10, var6 - 12) : "";
+                    int var12 = Math.min(var6, Math.max(var1.font.width(var8), var1.font.width(var11)) + 12);
+                    int var13 = var11.isEmpty() ? 20 : 34;
+                    int var14 = (var5.guiWidth() - var12) / 2;
+                    int var15 = Math.min(var5.guiHeight() - 8, Math.max(8 + var13, var5.guiHeight() - 72));
+                    int var16 = var15 - var13;
+                    int var17 = -16777216 | accent(var2);
+                    HudSkin.tool(var5, var8, var11, var16, var15, var17, var3);
+                }
+            }
+        }
     }
 }

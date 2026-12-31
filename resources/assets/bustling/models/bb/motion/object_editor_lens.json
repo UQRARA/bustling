@@ -1,31 +1,33 @@
 {
+  "credit": "Bustling Create 6.0.10 Optical Camera Lenses (1.0 px/unit)",
   "ambientocclusion": false,
-  "textures": {
-    "atlas": "bustling:block/bustling_models/tools",
-    "particle": "bustling:block/bustling_models/tools"
-  },
   "render_type": "minecraft:solid",
+  "textures": {
+    "atlas": "bustling:block/bustling_models/object_editor",
+    "particle": "bustling:block/bustling_models/object_editor"
+  },
   "elements": [
     {
+      "name": "lens_front",
       "from": [
-        6,
-        5.5,
-        1.5
+        6.67,
+        5.67,
+        2.68
       ],
       "to": [
-        10,
-        8.5,
-        1.5
+        9.33,
+        8.33,
+        3.17
       ],
       "faces": {
         "north": {
-          "texture": "#atlas",
           "uv": [
-            15.0,
-            5.375,
-            15.5,
-            5.75
+            0.125,
+            2.375,
+            1.125,
+            3.375
           ],
+          "texture": "#atlas",
           "neoforge_data": {
             "block_light": 15,
             "sky_light": 15,
@@ -36,25 +38,26 @@
       "shade": false
     },
     {
+      "name": "lens_vf_f",
       "from": [
-        4.75,
-        6.15,
-        9
+        7.0,
+        9.85,
+        6.36
       ],
       "to": [
-        4.75,
-        8.9,
-        12
+        9.0,
+        10.85,
+        6.54
       ],
       "faces": {
-        "west": {
-          "texture": "#atlas",
+        "north": {
           "uv": [
-            3.75,
-            6.375,
-            4.125,
-            6.75
+            0.125,
+            3.625,
+            0.875,
+            4.0
           ],
+          "texture": "#atlas",
           "neoforge_data": {
             "block_light": 15,
             "sky_light": 15,
@@ -65,25 +68,56 @@
       "shade": false
     },
     {
+      "name": "lens_vf_b",
       "from": [
-        11.25,
-        6.15,
-        9
+        7.0,
+        9.85,
+        9.58
       ],
       "to": [
-        11.25,
-        8.9,
-        12
+        9.0,
+        10.85,
+        9.75
       ],
       "faces": {
-        "east": {
-          "texture": "#atlas",
+        "south": {
           "uv": [
-            3.75,
-            6.375,
-            4.125,
-            6.75
+            0.125,
+            3.625,
+            0.875,
+            4.0
           ],
+          "texture": "#atlas",
+          "neoforge_data": {
+            "block_light": 15,
+            "sky_light": 15,
+            "ambient_occlusion": false
+          }
+        }
+      },
+      "shade": false
+    },
+    {
+      "name": "lens_rear",
+      "from": [
+        6.17,
+        5.83,
+        10.22
+      ],
+      "to": [
+        9.83,
+        8.17,
+        10.36
+      ],
+      "faces": {
+        "south": {
+          "uv": [
+            1.375,
+            2.375,
+            2.75,
+            3.25
+          ],
+          "texture": "#atlas",
           "neoforge_data": {
             "block_light": 15,
             "sky_light": 15,

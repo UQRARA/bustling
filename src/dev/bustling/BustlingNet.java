@@ -34,6 +34,16 @@ public final class BustlingNet {
         if (!canSend(player)) return;
         if (fragmented(player)) sendDelta(player, ServerCrowdStore.fullSnapshot());
         else sendLegacy(player, ServerCrowdStore.networkJson(0));
+        sendAllDevicePowers(player);
+    }
+
+    static void sendAllDevicePowers(ServerPlayer player) {
+        if (player == null || player.connection == null
+                || !player.connection.hasChannel(DiffuserPowerPayload.TYPE)) return;
+        for (var entry : ServerCrowdStore.devicePowers().entrySet()) {
+            int power = Math.clamp(entry.getValue(), 0, 15);
+            PacketDistributor.sendToPlayer(player, new DiffuserPowerPayload(entry.getKey(), power > 0, power));
+        }
     }
 
     private static void sendLegacy(ServerPlayer player, String json) {
@@ -97,21 +107,47 @@ public final class BustlingNet {
 
     public static void broadcast() {
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        if (server != null) for (ServerPlayer player : server.getPlayerList().getPlayers()) sendLayouts(player);
+        if (server == null) return;
+        List<LayoutTransfer.Part> parts = null;
+        String legacy = null;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!canSend(player)) continue;
+            if (fragmented(player)) {
+                if (parts == null) parts = fragments(ServerCrowdStore.fullSnapshot());
+                sendParts(player, parts);
+            } else {
+                if (legacy == null) legacy = ServerCrowdStore.networkJson(0);
+                sendLegacy(player, legacy);
+            }
+            sendAllDevicePowers(player);
+        }
     }
 
-    public static void broadcastDevicePower(MinecraftServer server, Map<String, Boolean> changes) {
+    public static void broadcastDevicePowerLevels(MinecraftServer server, Map<String, Integer> changes) {
+        if (server == null || changes == null || changes.isEmpty()) return;
         DiffuserPowerPayload[] packets = null;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!canSend(player)) continue;
             if (player.connection.hasChannel(DiffuserPowerPayload.TYPE)) {
                 if (packets == null) {
                     packets = changes.entrySet().stream()
-                            .map(change -> new DiffuserPowerPayload(change.getKey(), change.getValue()))
+                            .map(change -> {
+                                int p = Math.clamp(change.getValue(), 0, 15);
+                                return new DiffuserPowerPayload(change.getKey(), p > 0, p);
+                            })
                             .toArray(DiffuserPowerPayload[]::new);
                 }
                 for (DiffuserPowerPayload packet : packets) PacketDistributor.sendToPlayer(player, packet);
             } else sendLayouts(player);
         }
+    }
+
+    public static void broadcastDevicePower(MinecraftServer server, Map<String, Boolean> changes) {
+        if (server == null || changes == null || changes.isEmpty()) return;
+        Map<String, Integer> levels = new java.util.LinkedHashMap<>();
+        for (var e : changes.entrySet()) {
+            levels.put(e.getKey(), Boolean.TRUE.equals(e.getValue()) ? 15 : 0);
+        }
+        broadcastDevicePowerLevels(server, levels);
     }
 }
